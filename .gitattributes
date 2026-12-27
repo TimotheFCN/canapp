@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+
+packages/api/openapi.json linguist-generated
+packages/api/src/schema.ts linguist-generated
+pnpm-lock.yaml linguist-generated
+Cargo.lock linguist-generated

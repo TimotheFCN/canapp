@@ -2,6 +2,14 @@
   "name": "canapp",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dev": "tools/dev.sh",
+    "build": "pnpm --filter @canapp/web build && cargo build --release -p canapp",
+    "check": "vp check && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "fix": "vp check --fix && cargo fmt --all",
+    "test": "cargo test --workspace",
+    "api": "pnpm --filter @canapp/api generate"
+  },
   "devDependencies": {
     "vite-plus": "catalog:"
   },

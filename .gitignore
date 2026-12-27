@@ -1,7 +1,15 @@
+# Build output
 /target
+node_modules
+dist
+
+# Local data: catalogues, their encryption keys, and the dev environment
 *.db
 *.db-*
 *.db.key
-/private
-node_modules
-/web/dist
+/.dev
+
+# Editors and OS
+.DS_Store
+.idea
+*.swp
