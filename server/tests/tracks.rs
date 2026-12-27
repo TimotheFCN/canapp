@@ -1,7 +1,7 @@
 //! What a person can choose, from what files contain.
 
 use canapp::rules::Purpose::{self, *};
-use canapp::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
+use canapp::tracks::{Facts, Listener, Track, tidy_audio, tidy_subtitles};
 
 const FILM: Option<u32> = Some(7200);
 
@@ -85,4 +85,42 @@ fn a_name_can_tell_the_language() {
     assert_eq!(rules.spoken(&["vfq", "ac3", "2", "0"]), Some("fr"));
     // Not every word is one, and this one is not a language.
     assert_eq!((rules.spoken(&["full"]), rules.spoken(&["surround"])), (None, None));
+}
+
+#[test]
+fn the_sound_never_depends_on_the_order_of_the_file() {
+    let file = |languages: &[&str]| -> Vec<Track> {
+        let track = |(index, l): (usize, &&str)| Track {
+            index,
+            language: Some(l.to_string()).filter(|l| !l.is_empty()),
+            ..Default::default()
+        };
+        languages.iter().enumerate().map(track).collect()
+    };
+    let heard = |original: bool, spoken: Option<&str>, languages: &[&str]| -> String {
+        let person = Listener { language: "fr", market: "fr", original, spoken };
+        languages[person.sound(&file(languages), None).unwrap()].to_owned()
+    };
+    let european = ["de", "en", "es", "fr", "it"];
+
+    // Who likes the original sound hears the language of the film.
+    assert_eq!(heard(true, Some("en"), &european), "en");
+    assert_eq!(heard(true, Some("de"), &european), "de");
+    assert_eq!(heard(true, Some("fr"), &european), "fr");
+    // Nobody knows which one it is.
+    assert_eq!(heard(true, None, &european), "en");
+    assert_eq!(heard(true, None, &["fr", "ja"]), "ja");
+    assert_eq!(heard(true, None, &["de", "es", "fr"]), "fr");
+    // It is not in the file: something this person understands.
+    assert_eq!(heard(true, Some("ja"), &european), "fr");
+    assert_eq!(heard(true, Some("ja"), &["fr", ""]), "");
+    // Others hear their own language, or failing that the original.
+    assert_eq!(heard(false, Some("en"), &european), "fr");
+    assert_eq!(heard(false, Some("es"), &["de", "en", "es"]), "es");
+    assert_eq!(heard(false, None, &["de", "en"]), "en");
+    assert_eq!(heard(false, None, &["de", "es"]), "de");
+
+    // What was chosen before comes first.
+    let person = Listener { language: "fr", market: "fr", original: true, spoken: Some("en") };
+    assert_eq!(person.sound(&file(&european), Some("it")), Some(4));
 }

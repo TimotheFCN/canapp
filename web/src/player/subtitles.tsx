@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ITS_OWN } from './shape'
 
 interface Cue {
   start: number
@@ -20,24 +21,50 @@ function cuesOf(vtt: string): Cue[] {
   })
 }
 
-/** Drawn by us, so that they look the same everywhere. */
-export function Subtitles({ address, position, raised }: { address: string; position: () => number; raised: boolean }) {
+/** An element keeps its tracks for ever: one for each name. */
+const trackOf = (video: HTMLVideoElement, name: string, language: string) =>
+  [...video.textTracks].find((track) => track.label === name) ?? video.addTextTrack('subtitles', name, language)
+
+/** Drawn by us, so that they look the same everywhere. The player of the iPhone
+    (`itsOwn`) only shows those that it is given. */
+export function Subtitles({ address, name, language, video, position, raised, itsOwn }: { address: string; name: string; language: string; video: () => HTMLVideoElement; position: () => number; raised: boolean; itsOwn: boolean }) {
   const [cues, setCues] = useState<Cue[]>([])
   const [text, setText] = useState('')
   useEffect(() => {
+    let next: ReturnType<typeof setTimeout>
     let over = false
-    // The file grows while the film is being received.
-    const read = () => fetch(address).then((r) => (r.ok ? r.text() : '')).then((vtt) => { if (!over && vtt) setCues(cuesOf(vtt)) }, () => {})
+    // The file grows while the film is being received: often read at first, until
+    // it is well ahead.
+    const read = async () => {
+      const vtt = await fetch(address).then((r) => (r.ok ? r.text() : ''), () => '')
+      if (over) return
+      const all = cuesOf(vtt)
+      if (all.length > 0) setCues(all)
+      next = setTimeout(read, (all.at(-1)?.end ?? 0) < position() + 60 ? 2_500 : 15_000)
+    }
     void read()
-    const every = setInterval(read, 15_000)
-    return () => { over = true; clearInterval(every) }
-  }, [address])
+    return () => { over = true; clearTimeout(next) }
+  }, [address, position])
   useEffect(() => {
+    if (itsOwn) return
     const every = setInterval(() => {
       const now = position()
       setText(cues.filter((c) => c.start <= now && now < c.end).map((c) => c.text).join('\n'))
     }, 100)
     return () => clearInterval(every)
-  }, [cues, position])
-  return text ? <p className="player-subtitles" data-raised={raised}><span>{text}</span></p> : null
+  }, [cues, position, itsOwn])
+  // Before it opens, or it has no button for them.
+  useEffect(() => {
+    if (!ITS_OWN || cues.length === 0) return
+    const track = trackOf(video(), name, language)
+    for (const c of cues) track.addCue(new VTTCue(c.start, c.end, c.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')))
+    return () => { for (const cue of [...track.cues ?? []]) track.removeCue(cue) }
+  }, [name, language, video, cues])
+  useEffect(() => {
+    if (!ITS_OWN) return
+    const track = trackOf(video(), name, language)
+    track.mode = itsOwn ? 'showing' : 'hidden'
+    return () => { track.mode = 'disabled' }
+  }, [itsOwn, name, language, video])
+  return text && !itsOwn ? <p className="player-subtitles" data-raised={raised}><span>{text}</span></p> : null
 }

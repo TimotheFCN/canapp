@@ -107,6 +107,62 @@ async fn channels_merge_by_name_and_country_only() {
     assert!(channels.iter().any(|t| t.name == "CHAÎNE UNE" && t.guide.as_deref() == Some("une.fr")));
 }
 
+#[test]
+fn a_channel_of_one_show_is_not_a_general_channel_and_unknown_ones_come_last() {
+    let mut store = Store::temporary(Rules::default()).unwrap();
+    let now = canapp::store::now();
+    let names = [
+        ("FR | LE GRAND JEU FHD", None),
+        ("FR | CHAÎNE DEUX", None),
+        ("FR | CANAL OUEST", None),
+        ("FR | CHAÎNE UNE FHD", Some("une.fr")),
+        ("DE | LE GRAND JEU", None),
+        ("DE | CANAL OUEST", Some("ouest.de")),
+    ];
+    let entry = |(i, (name, guide)): (usize, &(&str, Option<&str>))| -> Entry {
+        let category = format!("{} TNT", &name[..2]);
+        serde_json::from_value(serde_json::json!({
+            "kind": "live", "remote_id": i.to_string(), "name": name, "category": category, "guide": guide
+        }))
+        .unwrap()
+    };
+    let entries: Vec<Entry> = names.iter().enumerate().map(entry).collect();
+    let programme = |guide: &str, title: &str, hour: i64| Programme {
+        guide: guide.into(),
+        start: now + hour * 3600,
+        stop: now + (hour + 1) * 3600,
+        title: title.into(),
+        subtitle: None,
+        description: None,
+    };
+    let topics = |store: &Store, market: &str| -> Vec<(String, String)> {
+        let channels = store.channels(1, market, false).unwrap();
+        channels.into_iter().map(|c| (c.title.name, c.topic.unwrap_or_default())).collect()
+    };
+    let is = |list: &[(&str, &str)]| list.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect::<Vec<_>>();
+    store.import("first", None, &entries, false).unwrap();
+    // "Canal Ouest" is a true channel, even if another one shows it.
+    let guide = [
+        programme("une.fr", "Le Grand Jeu", 0),
+        programme("une.fr", "Canal Ouest", 1),
+        programme("une.fr", "Chaîne deux, le débat", 2),
+        programme("ouest.de", "Heute", 0),
+    ];
+    store.set_guide("first", &guide).unwrap();
+    let french = [
+        ("CHAÎNE UNE", "general"),
+        ("LE GRAND JEU", "nonstop"),
+        ("CHAÎNE DEUX", "general"),
+        ("CANAL OUEST", "general"),
+    ];
+    assert_eq!(topics(&store, "fr"), is(&french));
+    // Nobody shows it there.
+    assert!(topics(&store, "de").contains(&("LE GRAND JEU".into(), "general".into())));
+    // The next import does not forget it.
+    store.import("first", None, &entries, false).unwrap();
+    assert_eq!(topics(&store, "fr"), is(&french));
+}
+
 #[tokio::test]
 async fn the_home_country_comes_first() {
     let store = both().await;
@@ -243,6 +299,37 @@ async fn an_evening_is_its_long_programmes() {
     let evenings = store.evening(channel.market.as_deref().unwrap(), evening).unwrap();
     let titles: Vec<_> = evenings[&channel.id].iter().map(|p| p.title.as_str()).collect();
     assert_eq!(titles, ["Film", "Talk"]);
+}
+
+#[tokio::test]
+async fn a_channel_shows_one_thing_at_a_time() {
+    let mut store = both().await;
+    let channel = find(&store, "chaine une", Kind::Live).into_iter().find(|t| t.guide.is_some()).unwrap();
+    let day = canapp::store::now() + 3600;
+    let mut shown = |programmes: &[(i64, i64, &str)]| -> Vec<(i64, i64, String)> {
+        let of = |&(from, to, title): &(i64, i64, &str)| Programme {
+            guide: channel.guide.clone().unwrap(),
+            start: day + from * 60,
+            stop: day + to * 60,
+            title: title.into(),
+            subtitle: None,
+            description: None,
+        };
+        store.set_guide("first", &programmes.iter().map(of).collect::<Vec<_>>()).unwrap();
+        let programmes = store.schedule(&channel.id).unwrap().programmes;
+        programmes.into_iter().map(|p| ((p.start - day) / 60, (p.stop - day) / 60, p.title)).collect()
+    };
+    let is = |list: &[(i64, i64, &str)]| -> Vec<_> { list.iter().map(|&(a, b, t)| (a, b, t.to_owned())).collect() };
+
+    // The same afternoon, told twice.
+    let twice =
+        [(0, 11, "A"), (4, 6, "A"), (6, 17, "B"), (11, 13, "B"), (13, 24, "C"), (17, 24, "C"), (24, 60, "Film")];
+    assert_eq!(shown(&twice), is(&[(0, 11, "A"), (11, 13, "B"), (13, 24, "C"), (24, 60, "Film")]));
+    // Hours that are only imprecise hide nothing.
+    assert_eq!(shown(&[(0, 65, "Film"), (60, 90, "News")]), is(&[(0, 60, "Film"), (60, 90, "News")]));
+    // Nor does the name of a whole day.
+    let named = shown(&[(0, 600, "Day"), (300, 330, "News"), (330, 600, "Film"), (600, 660, "Night")]);
+    assert_eq!(named, is(&[(0, 300, "Day"), (300, 330, "News"), (330, 600, "Film"), (600, 660, "Night")]));
 }
 
 #[tokio::test]

@@ -1,16 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal, TriangleAlert, Volume2, VolumeX } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { personalChanged, queries, type Programme, type Track } from '../api'
+import { Guide, type Inside } from '../guide'
 import type { Speech } from '../i18n'
 import { useMe, useSpeech } from '../me'
-import { channelPath, playPath, QUALITY, sized } from '../parts'
+import { channelPath, Logo, logoOf, playPath, QUALITY, sized, Swap } from '../parts'
+import { useLight } from '../room'
 import { Broadcast } from './broadcast'
-import { QualitySheet, SoundSheet } from './choices'
+import { nameOf, QualityMenu, SoundMenu } from './choices'
 import { Playback, type Trouble, type Wanted } from './playback'
-import { useFullscreen, useShape } from './shape'
+import { ITS_OWN, useFullscreen, useShape } from './shape'
 import { Subtitles } from './subtitles'
 import { clock, late } from './times'
 import { Timeline } from './timeline'
@@ -35,12 +36,17 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const channel = useChannel(playback, time)
   const episodes = useEpisodes(wanted)
   useProgress(playback)
+  useLight(playback.channel ? logoOf(id, wanted.profile, title?.image) : sized(title?.image, 'w342'))
+  // Until there is a first picture, that of the title.
+  const [begun, setBegun] = useState(false)
+  if (!waiting && !begun) setBegun(true)
 
-  const [menu, setMenu] = useState<'sound' | 'quality'>()
+  const [guide, setGuide] = useState(false)
+  const [menu, setMenu] = useState<{ of: 'sound' | 'quality'; from: HTMLElement }>()
   const [awake, wake, sleep] = useAwake()
   const frame = useRef<HTMLDivElement>(null)
   const shape = useShape(frame)
-  const { full, change: fullscreen, possible: canFill } = useFullscreen(frame)
+  const { full, change: fullscreen, itsOwn } = useFullscreen(frame)
   const shown = shape === 'tall' || awake || paused || !!trouble || waiting || !!menu || ended
 
   const leave = useCallback(() => {
@@ -49,12 +55,26 @@ function Screen({ wanted }: { wanted: Wanted }) {
   }, [go, id, playback, wanted.at])
   const instead = useCallback((path: string | undefined) => { if (path) go(path, { replace: true }) }, [go])
   const { up, down } = channel
+  // Beside the picture the days stay there, to try another programme. A phone
+  // has room for them or for the buttons.
+  const at = channel.programme?.start ?? Math.floor(time / 60) * 60
+  const inside = useMemo<Inside>(() => ({
+    at,
+    play: (p) => {
+      if (p) playback.seek(p.start + 1)
+      else playback.toLive()
+      if (shape !== 'wide') setGuide(false)
+    },
+  }), [at, playback, shape])
   const { next } = episodes
   useEffect(() => { if (ended) instead(next) }, [ended, next, instead])
 
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (menu || e.ctrlKey || e.metaKey || e.altKey) return
+      const [away, among] = [guide && e.key === 'Escape', e.target instanceof Element && e.target.closest('.player-guide')]
+      if (away) return setGuide(false)
+      if (among) return
       const actions: Record<string, () => void> = {
         ' ': playback.toggle, k: playback.toggle, f: fullscreen, m: playback.mute, Escape: leave,
         ArrowLeft: () => playback.jump(e.shiftKey ? -60 : -10), ArrowRight: () => playback.jump(e.shiftKey ? 60 : 10),
@@ -68,7 +88,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
     }
     window.addEventListener('keydown', press)
     return () => window.removeEventListener('keydown', press)
-  }, [menu, playback, fullscreen, instead, up, down, leave, wake])
+  }, [menu, guide, playback, fullscreen, instead, up, down, leave, wake])
 
   // Nothing chosen: what the server suggests.
   const [wish, setWish] = useState<Track | null>()
@@ -106,7 +126,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
   )
   const toLive = playback.channel && !isLive && <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>
   const zapper = up && isLive && (
-    <div className="zapper" role="group" aria-label={t.channel}>
+    <div className="zapper spare" role="group" aria-label={t.channel}>
       <button className="button plain round" onClick={() => instead(down)} aria-label={t.channelDown} title={t.channelDown}><ChevronDown /></button>
       <span aria-hidden="true">{t.channel}</span>
       <button className="button plain round" onClick={() => instead(up)} aria-label={t.channelUp} title={t.channelUp}><ChevronUp /></button>
@@ -125,37 +145,47 @@ function Screen({ wanted }: { wanted: Wanted }) {
     <div className="player-moves">
       {beside && <button className="button clear round" onClick={again} disabled={!again} aria-label={t.fromStart}><SkipBack /></button>}
       <button className="button clear round jump" onClick={() => playback.jump(-10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
-      <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</button>
+      <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}><Swap of={String(paused)}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</Swap></button>
       <button className="button clear round jump" onClick={() => playback.jump(10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={isLive}><RotateCw /><span>10</span></button>
       {beside && <button className="button clear round" onClick={onward} disabled={!onward} aria-label={onwardName}><SkipForward /></button>}
     </div>
   )
 
-  const look = shape === 'tall' ? 'tile' : 'button clear'
+  const look = shape === 'tall' ? 'word-button' : 'button clear'
   const quality = playing && QUALITY[playing.quality]
+  const soundName = !playing?.subtitles.length ? t.sound : playing.audio.length > 1 ? t.soundAndSubtitles : t.subtitles
   const choices = (
     <>
-      {playback.channel && title?.guide && <Link to={channelPath(id)} className={look} aria-label={t.programmes} title={t.programmes}><CalendarDays />{shape !== 'low' && <span>{t.programmes}</span>}</Link>}
-      {playing && playing.qualities.length > 1 && <button className={look} onClick={() => setMenu('quality')} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
-      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className={look} onClick={() => setMenu('sound')} aria-label={t.soundAndSubtitles} title={t.soundAndSubtitles}><Captions />{shape !== 'low' && <span>{shape === 'wide' ? t.soundAndSubtitles : playing.subtitles.length > 0 ? t.subtitles : t.sound}</span>}</button>}
-      {/* Phones have buttons for the sound. */}
-      {shape === 'wide' && <button className="button clear round" onClick={playback.mute} aria-label={muted ? t.unmute : t.mute} title={muted ? t.unmute : t.mute}>{muted ? <VolumeX /> : <Volume2 />}</button>}
-      {canFill && <button className={shape === 'tall' ? look : 'button clear round'} onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}{shape === 'tall' && <span>{t.fullscreen}</span>}</button>}
+      {playback.channel && title?.guide && <button className={look} aria-expanded={guide} onClick={() => setGuide(!guide)} aria-label={t.guide} title={t.guide}><CalendarDays />{shape !== 'low' && <span className="word">{t.guide}</span>}</button>}
+      {playing && playing.qualities.length > 1 && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
+      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })} aria-label={soundName} title={soundName}><Captions />{shape !== 'low' && <span className="word">{soundName}</span>}</button>}
+      <button disabled={ITS_OWN && !begun} className={shape === 'tall' ? look : 'button clear round'} onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}{shape === 'tall' && <span>{t.fullscreen}</span>}</button>
     </>
   )
 
+  const days = guide && (
+    <aside className="player-guide" aria-label={t.guide}>
+      <div className="player-guide-top">
+        <h2>{t.guide}</h2>
+        <button className="button clear round" onClick={() => setGuide(false)} aria-label={t.close}><X /></button>
+      </div>
+      <Guide id={id} inside={inside} />
+    </aside>
+  )
+
   return (
-    <div className="player" ref={frame} data-shape={shape} data-shown={shown} onPointerMove={wake} onPointerDown={wake}>
+    <div className="player" ref={frame} data-shape={shape} data-shown={shown} data-guide={guide} onPointerMove={wake} onPointerDown={wake}>
       <div className="player-picture">
         <video ref={playback.attach} playsInline onClick={() => { if (matchMedia('(hover: hover)').matches) playback.toggle(); else if (shown && awake) sleep() }} />
-        {playing && subtitles !== null && <Subtitles key={`${playing.id} ${subtitles}`} position={playback.position} address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)} raised={shown} />}
-        <AnimatePresence>{waiting && !trouble && <motion.div className="player-wait" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ delay: 0.25 }} role="status"><span className="ring" /><span>{t.loading}</span></motion.div>}</AnimatePresence>
+        {playing && subtitles !== null && <Subtitles key={`${playing.id} ${subtitles}`} name={nameOf(playing.subtitles, subtitles, t)} language={playing.subtitles.find((s) => s.index === subtitles)?.language ?? ''} video={playback.video} itsOwn={itsOwn} position={playback.position} address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)} raised={shown} />}
+        {!trouble && page.data?.details.backdrop && <img className="player-cover" data-over={begun} src={sized(page.data.details.backdrop, 'w1280')} alt="" />}
+        {waiting && !trouble && <div className="player-wait" role="status">{!begun && playback.channel && title && <Logo id={id} name={title.name} profile={wanted.profile} image={title.image} />}<span className="ring" /><span>{t.loading}</span></div>}
       </div>
 
       {shape === 'tall' ? (
         <>
           {back}
-          <div className="player-panel">
+          {days || <div className="player-panel">
             {name}
             {sorry || (
               <>
@@ -167,29 +197,33 @@ function Screen({ wanted }: { wanted: Wanted }) {
                 <div className="player-choices">{choices}</div>
               </>
             )}
-          </div>
+          </div>}
         </>
       ) : (
         <>
+          {days}
           {sorry}
           <div className="player-top">
             {back}
             {name}
             {shape === 'low' && !trouble && choices}
           </div>
-          {!trouble && !waiting && moves}
+          {shape === 'low' && !trouble && !waiting && moves}
           {!trouble && (
             <div className="player-bottom">
-              {shape === 'low' ? (moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div> : moment}
+              {shape === 'low' && (moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div>}
               {line}
               {shape === 'wide' && (
                 <div className="player-buttons">
+                  {moves}
+                  <button className="button clear round" onClick={playback.mute} aria-label={muted ? t.unmute : t.mute} title={muted ? t.unmute : t.mute}>{muted ? <VolumeX /> : <Volume2 />}</button>
+                  {moment}
                   {playback.channel && (toLive || <span className="is-live">{t.isLive}</span>)}
-                  {zapper}
-                  {channel.restart && <button className="button clear" onClick={channel.restart}><SkipBack />{t.fromStart}</button>}
-                  {channel.following && <button className="button clear round" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
-                  {nextEpisode}
                   <span className="space" />
+                  {zapper}
+                  {channel.restart && <button className="button clear spare" onClick={channel.restart} aria-label={t.fromStart} title={t.fromStart}><SkipBack /><span className="word">{t.fromStart}</span></button>}
+                  {channel.following && <button className="button clear round spare" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
+                  {nextEpisode}
                   {choices}
                 </div>
               )}
@@ -198,8 +232,8 @@ function Screen({ wanted }: { wanted: Wanted }) {
         </>
       )}
 
-      {menu === 'quality' && playing && <QualitySheet playing={playing} playback={playback} close={() => setMenu(undefined)} />}
-      {menu === 'sound' && playing && <SoundSheet playing={playing} playback={playback} subtitles={subtitles} chooseSubtitles={setWish} close={() => setMenu(undefined)} />}
+      {menu?.of === 'quality' && playing && <QualityMenu playing={playing} playback={playback} from={menu.from} close={() => setMenu(undefined)} />}
+      {menu?.of === 'sound' && playing && <SoundMenu playing={playing} playback={playback} from={menu.from} subtitles={subtitles} chooseSubtitles={setWish} close={() => setMenu(undefined)} />}
     </div>
   )
 }
@@ -332,20 +366,20 @@ function useAwake() {
 
 function Sorry({ trouble, t, retry, toLive }: { trouble: Trouble; t: Speech; retry: () => void; toLive?: () => void }) {
   const people = trouble.reason === 'busy' ? new Intl.ListFormat(t.language).format(trouble.watching) : ''
-  const [icon, title, hint]: [ReactNode, string, string] = {
-    busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)] as [ReactNode, string, string],
-    unreachable: [<TriangleAlert key="" />, t.unreachable, t.unreachableHint] as [ReactNode, string, string],
-    unsupported: [<TriangleAlert key="" />, t.unsupported, t.unsupportedHint] as [ReactNode, string, string],
-    'not-playable': [<TriangleAlert key="" />, t.notPlayable, t.notPlayableHint] as [ReactNode, string, string],
-    'no-replay': [<TriangleAlert key="" />, t.noReplay, t.noReplayHint] as [ReactNode, string, string],
-    replaced: [<TriangleAlert key="" />, t.wrong, t.wrongHint] as [ReactNode, string, string],
-    wrong: [<TriangleAlert key="" />, t.wrong, t.wrongHint] as [ReactNode, string, string],
-  }[trouble.reason]
+  const [icon, title, hint] = ({
+    busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)],
+    unreachable: [<TriangleAlert key="" />, t.unreachable, t.unreachableHint],
+    unsupported: [<TriangleAlert key="" />, t.unsupported, t.unsupportedHint],
+    'not-playable': [<TriangleAlert key="" />, t.notPlayable, t.notPlayableHint],
+    'no-replay': [<TriangleAlert key="" />, t.noReplay],
+    replaced: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
+    wrong: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
+  } satisfies Record<Trouble['reason'], [ReactNode, string, string?]>)[trouble.reason]
   return (
     <div className="message player-sorry" role="alert">
       {icon}
       <h2>{title}</h2>
-      <p className="quiet">{hint}</p>
+      {hint && <p className="quiet">{hint}</p>}
       <div className="actions">
         {toLive && <button className="button main" onClick={toLive}>{t.toLive}</button>}
         {trouble.reason === 'not-playable'

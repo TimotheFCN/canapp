@@ -93,6 +93,23 @@ fn channel_names() {
 }
 
 #[test]
+fn a_channel_from_elsewhere_is_not_from_the_country_of_its_source() {
+    for (name, market, title) in [
+        ("CHAÎNE UNE HD", "fr", "CHAÎNE UNE"),
+        ("CHAÎNE UNE | HD", "fr", "CHAÎNE UNE"),
+        ("MULTI | CHAÎNE UNE", "fr", "CHAÎNE UNE"),
+        ("UK | CHANNEL ONE", "uk", "CHANNEL ONE"),
+        ("DE-4K | KANAL EINS HD", "de", "KANAL EINS"),
+        ("CA-FR | CHAÎNE UNE", "ca", "CHAÎNE UNE"),
+        ("HINDI | CHANNEL ONE HD", "other", "HINDI | CHANNEL ONE"),
+        ("|PERU| CANAL UNO", "other", "PERU| CANAL UNO"),
+    ] {
+        let Reading::Item(f) = read(&entry(Kind::Live, name), &Rules::default(), Some("fr")) else { panic!("{name}") };
+        assert_eq!((f.market.as_deref(), f.title.as_str()), (Some(market), title), "{name}");
+    }
+}
+
+#[test]
 fn technical_details_beat_labels_unless_they_describe_the_cover() {
     let mut e = entry(Kind::Movie, "FR | Le Lion (1994) 4K");
     let mut quality = |width, codec: &str| {

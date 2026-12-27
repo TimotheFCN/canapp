@@ -1,18 +1,14 @@
 import { useState, type PointerEvent } from 'react'
-import { onLine } from './shape'
 import { clock } from './times'
-
-const HANDLE = 24
 
 /** From the beginning of a film to its end. */
 export function Timeline({ time, duration, seek, label }: { time: number; duration: number; seek: (to: number) => void; label: string }) {
   // While held, the line follows the finger and not the film.
   const [held, setHeld] = useState<number>()
   const at = Math.min(Math.max(held ?? time, 0), duration)
-  // Phones only let go of the exact handle: anywhere on the line is easier.
   const follow = (e: PointerEvent<HTMLElement>) => {
-    const { x, width } = onLine(e)
-    setHeld(Math.min(1, Math.max(0, (x - HANDLE / 2) / (width - HANDLE))) * duration)
+    const { left, width } = e.currentTarget.getBoundingClientRect()
+    setHeld(Math.min(1, Math.max(0, (e.clientX - left) / width)) * duration)
   }
   const release = () => { if (held !== undefined) { seek(held); setHeld(undefined) } }
   return (

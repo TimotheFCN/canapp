@@ -3,7 +3,8 @@ import { Link } from 'react-router'
 import type { Programme, Title } from './api'
 import { present } from './clock'
 import { useMe, useSpeech } from './me'
-import { channelPath, Logo, playPath, Sheet } from './parts'
+import { channelPath, Logo, playPath } from './parts'
+import { Sheet } from './sheet'
 
 const DAY = 86_400
 
@@ -33,18 +34,18 @@ export function ProgrammeSheet({ channel, replayDays, programme: p, close }: { c
   const { when, kept } = stateOf(p, replayDays, present())
   return (
     <Sheet title={p.title} close={close}>
-      <Link to={channelPath(channel.id)} viewTransition className="sheet-channel">
+      <Link to={channelPath(channel.id)} className="sheet-channel">
         <Logo id={channel.id} name={channel.name} profile={profile.id} image={channel.image} />
         <span>
           {channel.name}
-          <span className="quiet numbers">{t.day(dayOf(p.start))}, {t.time(p.start)} – {t.time(p.stop)}</span>
+          <span className="quiet">{t.day(dayOf(p.start))}, {t.time(p.start)} – {t.time(p.stop)}</span>
         </span>
         <ChevronRight aria-hidden="true" />
       </Link>
       {when === 'on' && <OnAir now={p} />}
       {p.subtitle && <p>{p.subtitle}</p>}
       {p.description && <p className="quiet">{p.description}</p>}
-      {(when === 'on' || kept) && <div className="actions-line">
+      {(when === 'on' || kept) && <div className="sheet-end">
         {when === 'on' && <Link to={playPath(channel.id)} className="button main" data-first><Play fill="currentColor" />{t.watchLive}</Link>}
         {when === 'on' && kept && <Link to={fromStart(channel.id, p)} className="button">{t.fromStart}</Link>}
         {when === 'over' && kept && <Link to={fromStart(channel.id, p)} className="button main" data-first><Play fill="currentColor" />{t.watch}</Link>}

@@ -5,6 +5,8 @@ import { useSearchParams } from 'react-router'
 import { api, need, queries, type Sort } from '../api'
 import { useMe, useSpeech } from '../me'
 import { Card, Choices, Failed, Message, PlatformLogo } from '../parts'
+import { useLight } from '../room'
+import { Pick } from '../sheet'
 
 const PAGE = 60
 const SORTS: Sort[] = ['popular', 'recent', 'name']
@@ -19,6 +21,7 @@ export function Browse({ kind }: { kind: 'movie' | 'series' }) {
   const platform = Number(query.get('platform')) || undefined
   const genres = useQuery(queries.genres(profile.id, kind))
   const platforms = useQuery(queries.platforms(profile.id, kind))
+  useLight(platforms.data?.find((p) => p.id === platform)?.logo)
   const titles = useInfiniteQuery({
     queryKey: ['browse', profile.id, kind, genre, sort, platform],
     queryFn: ({ pageParam }) => need(api.GET('/api/search', { params: { query: { profile: profile.id, kind, sort, platform, genre: genre === 'all' ? undefined : genre, limit: PAGE, offset: pageParam } } })),
@@ -36,19 +39,12 @@ export function Browse({ kind }: { kind: 'movie' | 'series' }) {
     return () => seen.disconnect()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
-  const choices = [{ id: 'all', text: t.all }, ...(genres.data ?? []).map((g) => ({ id: g.id, text: t.Genre(g.id) }))]
+  const choices = [{ id: 'all', text: t.all }, ...(genres.data ?? []).map((g) => ({ id: g.id, text: t.genre(g.id) }))]
   return (
     <div className="page">
       <div className="page-top">
         <h1>{kind === 'movie' ? t.films : t.series}</h1>
-        <label className="inline-field">
-          <span>{t.sortBy}</span>
-          <select className="input" value={sort} onChange={(e) => change('sort', e.target.value)}>
-            <option value="popular">{t.popular}</option>
-            <option value="recent">{t.recent}</option>
-            <option value="name">{t.alphabetical}</option>
-          </select>
-        </label>
+        <Pick label={t.sortBy} of={[{ id: 'popular', text: t.popular }, { id: 'recent', text: t.recent }, { id: 'name', text: t.alphabetical }]} value={sort} choose={(id) => change('sort', id)} />
       </div>
       {!!platforms.data?.length && (
         <div className="platform-choices" role="group" aria-label={t.platforms}>

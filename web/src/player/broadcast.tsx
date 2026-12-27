@@ -1,11 +1,9 @@
-import { useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Programme } from '../api'
 import { useSpeech } from '../me'
-import { onLine } from './shape'
 import { late } from './times'
 
-type Block = Pick<Programme, 'start' | 'stop' | 'title'>
+type Block = Pick<Programme, 'start' | 'stop'>
 
 /** Close enough to the start of a programme, or to the present, to mean it. */
 const NEAR = 9
@@ -13,18 +11,14 @@ const NEAR = 9
 const [LEFT, RIGHT] = [0.12, 0.8]
 /** Holding the pointer this close to an end moves the days along. */
 const END = 56
-/** The height of the names, above the line. */
-const NAMES = 30
-/** A name cut shorter than this says nothing. */
-const READABLE = 64
+
+const STILL = matchMedia('(prefers-reduced-motion: reduce)')
 
 /** A phone shows an hour, a television almost three. */
 const perPixel = (width: number) => (width < 700 ? 10 : 7.5)
 
 interface Pointer {
   x: number
-  /** Over the names. */
-  name: boolean
   /** Where the line was pressed, while it is. */
   held?: number
   /** Moved since then. */
@@ -33,12 +27,12 @@ interface Pointer {
 
 /** The days of a channel, side by side, always at the same scale: a small move
     is the same few minutes whether a programme is short or long, and nothing
-    ends where a programme does. */
+    ends where a programme does. The names are under the hand: written along the
+    line, those of short programmes are only noise. */
 export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }: {
   time: number; now: number; oldest: number; programmes: Programme[]; live: boolean; seek: (to: number) => void; toLive: () => void
 }) {
   const t = useSpeech()
-  const still = useReducedMotion()
   const line = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -67,7 +61,7 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
     const target = Math.min(Math.max(left, time - span * RIGHT), time - span * LEFT)
     const far = target - left
     if (view !== undefined && Math.abs(far) < 0.01) return
-    const frame = requestAnimationFrame(() => setView(still || Math.abs(far) < 2 * scale ? target : left + far * 0.2))
+    const frame = requestAnimationFrame(() => setView(STILL.matches || Math.abs(far) < 2 * scale ? target : left + far * 0.2))
     return () => cancelAnimationFrame(frame)
   })
   useEffect(() => {
@@ -105,10 +99,10 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
   }, [])
 
   /** What the pointer means: a moment, the start of a programme, or live. */
-  const aimAt = ({ x, name, moved }: Pointer) => {
+  const aimAt = ({ x }: Pointer) => {
     const moment = left + x * scale
     if (moment > now - NEAR * scale) return { moment: now, live: true }
-    const start = programmes.find((p) => (name && !moved ? p.start <= moment && moment < p.stop : Math.abs(p.start - moment) < NEAR * scale))?.start
+    const start = programmes.find((p) => Math.abs(p.start - moment) < NEAR * scale)?.start
     return { moment: Math.max(oldest, start ?? moment), live: false }
   }
   const aim = pointer && width > 0 ? aimAt(pointer) : undefined
@@ -116,15 +110,15 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
   const place = (moment: number) => (moment - left) / scale
 
   const point = (e: PointerEvent<HTMLElement>, press: boolean) => {
-    const { x, y } = onLine(e)
+    const x = e.clientX - e.currentTarget.getBoundingClientRect().left
     setPointer((before) => {
       const held = press ? x : before?.held
-      return { x, name: y < NAMES, held, moved: held !== undefined && (before?.moved || Math.abs(x - held) > 4) }
+      return { x, held, moved: held !== undefined && (before?.moved || Math.abs(x - held) > 4) }
     })
   }
   const release = (e: PointerEvent<HTMLElement>) => {
     if (!held || !aim) return
-    setPointer(e.pointerType === 'mouse' ? { x, name: pointer!.name } : undefined)
+    setPointer(e.pointerType === 'mouse' ? { x } : undefined)
     setAway(false)
     if (aim.live) toLive()
     else seek(aim.moment)
@@ -152,11 +146,9 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
           const share = (moment: number) => `${Math.min(1, Math.max(0, (moment - p.start) / (p.stop - p.start))) * 100}%`
           return (
             <span
-              key={p.start} className="broadcast-block" data-on={mine}
+              key={p.start} className="broadcast-block"
               style={{ left: start, width: place(p.stop) - start, '--from': share(oldest), '--seen': share(mine ? shown : oldest), '--to': share(now) }}
-            >
-              {Math.min(width, place(p.stop)) - Math.max(0, start) > READABLE && <span style={{ marginLeft: Math.max(0, -start) }}><span className="numbers">{t.time(p.start)}</span> {p.title}</span>}
-            </span>
+            />
           )
         })}
         <span className="broadcast-handle" style={{ left: place(shown) }} />
@@ -175,5 +167,5 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
 function halfHours(from: number, span: number): Block[] {
   const half = 1800
   const first = Math.floor(from / half) * half
-  return Array.from({ length: Math.ceil(span / half) + 1 }, (_, i) => ({ start: first + i * half, stop: first + (i + 1) * half, title: '' }))
+  return Array.from({ length: Math.ceil(span / half) + 1 }, (_, i) => ({ start: first + i * half, stop: first + (i + 1) * half }))
 }

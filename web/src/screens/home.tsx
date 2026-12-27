@@ -1,15 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { Info, Play, Sofa, X } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
-import { Link } from 'react-router'
+import { useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { api, need, personalChanged, queries, type Channel, type Resume } from '../api'
 import { useMe, useSpeech } from '../me'
 import type { Speech } from '../i18n'
-import { Card, Failed, Logo, Message, Picture, playPath, PosterRowSkeleton, Row, sized, titlePath } from '../parts'
+import { Card, Failed, Logo, Message, Picture, playPath, PosterRowSkeleton, Row, sized, titlePath, travel } from '../parts'
 import type { components } from '../api-types'
 import { Platforms } from '../platforms'
 import { OnAir } from '../programme'
+import { useLight } from '../room'
 
 type Featured = components['schemas']['Featured']
 type HomeRow = components['schemas']['Row']
@@ -22,7 +22,7 @@ export function Home() {
   if (!home.data) {
     return (
       <>
-        <div className="hero" aria-hidden="true" />
+        <div className="hero" aria-hidden="true"><div className="hero-in"><div className="hero-waiting"><div className="skeleton" /></div></div></div>
         <PosterRowSkeleton />
         <PosterRowSkeleton />
       </>
@@ -48,11 +48,7 @@ export function Home() {
       {featured.length > 0 ? <Hero featured={featured} /> : <div className="under-top" />}
       {resume.length > 0 && (
         <Row title={t.keepWatching} className="wide">
-          <AnimatePresence initial={false} mode="popLayout">
-            {resume.map((r) => (
-              <motion.li key={r.title.id} layout exit={{ opacity: 0, scale: 0.96 }}><ResumeCard resume={r} /></motion.li>
-            ))}
-          </AnimatePresence>
+          {resume.map((r) => <li key={r.title.id}><ResumeCard resume={r} /></li>)}
         </Row>
       )}
       {live.length > 0 && (
@@ -84,45 +80,69 @@ function described(theme: HomeRow['theme'], series: boolean, t: Speech): { name:
     case 'because': return { name: t.because(theme.name) }
     case 'popular': return { name: series ? t.popularSeries : t.popularFilms, query: { sort: 'popular' } }
     case 'new': return { name: series ? t.newSeries : t.newFilms, query: { sort: 'recent' } }
-    case 'genre': return { name: (series ? t.seriesOf : t.filmsOf)(t.genre(theme.genre)), query: { genre: theme.genre } }
+    case 'genre': return { name: t.genreRow(theme.genre, series), query: { genre: theme.genre } }
   }
 }
 
+/** What is worth watching. A computer shows the picture of one, and the posters
+    of the others beside it; a phone has the posters pass under the finger. */
 function Hero({ featured }: { featured: Featured[] }) {
   const t = useSpeech()
+  const go = useNavigate()
   const [index, setIndex] = useState(0)
+  const list = useRef<HTMLUListElement>(null)
   const { title, details } = featured[index] ?? featured[0]!
-  const facts = [title.year, details.minutes && title.kind === 'movie' ? t.minutes(details.minutes) : null, ...details.genres.slice(0, 2).map(t.Genre)]
+  const to = titlePath(title.id)
+  const leave = () => { const li = list.current!.children[index]; if (li) travel(li) }
+  useLight(sized(details.backdrop, 'w300'))
+  // The one before stays under the one that comes up.
+  const picture = sized(details.backdrop, 'w1280')
+  const [pictures, setPictures] = useState([picture])
+  if (pictures.at(-1) !== picture) setPictures([...pictures.filter((p) => p !== picture).slice(-1), picture])
+  const facts = [title.year, details.minutes && title.kind === 'movie' ? t.minutes(details.minutes) : null, ...details.genres.slice(0, 2).map(t.genre)]
+
+  const passing = () => {
+    const ul = list.current!
+    if (ul.scrollWidth <= ul.clientWidth + 1) return
+    const middle = ul.scrollLeft + ul.clientWidth / 2
+    const far = [...ul.children].map((li) => Math.abs((li as HTMLElement).offsetLeft + (li as HTMLElement).offsetWidth / 2 - middle))
+    setIndex(far.indexOf(Math.min(...far)))
+  }
+  const press = (i: number) => {
+    if (i === index) {
+      leave()
+      return void go(to, { viewTransition: true })
+    }
+    const ul = list.current!
+    if (ul.scrollWidth <= ul.clientWidth + 1) return setIndex(i)
+    const li = ul.children[i] as HTMLElement
+    ul.scrollTo({ left: li.offsetLeft + li.offsetWidth / 2 - ul.clientWidth / 2, behavior: 'smooth' })
+  }
   return (
     <section className="hero" aria-label={title.name}>
-      <AnimatePresence initial={false}>
-        <motion.div key={title.id} className="hero-picture" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }}>
-          <img src={sized(details.backdrop, 'w1280')} alt="" fetchPriority="high" />
-        </motion.div>
-      </AnimatePresence>
+      <div className="hero-picture">
+        {pictures.map((src) => <img key={src} src={src} alt="" loading="lazy" fetchPriority="high" />)}
+      </div>
       <div className="hero-in">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div key={title.id} className="hero-text" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} transition={{ duration: 0.3 }}>
-            <h2>{title.name}</h2>
-            <Facts of={facts} />
-            <p className="hero-plot">{details.plot}</p>
-            <div className="actions">
-              <Link to={title.kind === 'movie' ? playPath(title.id) : titlePath(title.id)} className="button main" viewTransition><Play fill="currentColor" />{t.watch}</Link>
-              <Link to={titlePath(title.id)} className="button clear" viewTransition><Info />{t.more}</Link>
-            </div>
-          </motion.div>
-        </AnimatePresence>
-        {featured.length > 1 && (
-          <ul className="hero-others">
-            {featured.map((f, i) => (
-              <li key={f.title.id}>
-                <button onClick={() => setIndex(i)} aria-pressed={i === index} aria-label={f.title.name} title={f.title.name}>
-                  <Picture src={sized(f.details.backdrop, 'w342')} eager />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <ul className="hero-posters" ref={list} onScroll={passing}>
+          {featured.map((f, i) => (
+            <li key={f.title.id}>
+              <button onClick={() => press(i)} aria-pressed={i === index} aria-label={f.title.name} title={f.title.name}>
+                <Picture src={sized(f.title.image, 'w500')} className="poster" eager />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div key={title.id} className="hero-text">
+          <h2>{title.name}</h2>
+          <Facts of={facts} />
+          <p className="hero-plot">{details.plot}</p>
+        </div>
+        {/* Always in the same place, whatever is above. */}
+        <div className="actions">
+          <Link to={title.kind === 'movie' ? playPath(title.id) : to} className="button main" viewTransition={title.kind === 'series'} onClick={leave}><Play fill="currentColor" />{t.watch}</Link>
+          <Link to={to} className="button clear" viewTransition onClick={leave}><Info />{t.more}</Link>
+        </div>
       </div>
     </section>
   )
@@ -137,23 +157,23 @@ function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
   const t = useSpeech()
   const { profile } = useMe()
   const left = Math.ceil((watch.duration - watch.position) / 60)
-  const more = [watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, t.left(t.minutes(left))].filter(Boolean).join(', ')
+  const more = [watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, t.left(left)].filter(Boolean).join(', ')
   const forget = async () => {
     await need(api.DELETE('/api/progress', { params: { query: { profile: profile.id, id: title.id } } }))
     personalChanged()
   }
   return (
-    <div className="tile">
-      <Link to={playPath(title.id, watch, { at: watch.position })} className="tile-link">
-        <span className="tile-picture">
+    <div className="wide-card">
+      <Link to={playPath(title.id, watch, { at: watch.position })} className="card">
+        <span className="still">
           <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />
-          <span className="tile-play"><Play fill="currentColor" aria-hidden="true" /></span>
+          <span className="still-play"><Play fill="currentColor" aria-hidden="true" /></span>
           <span className="bar"><span style={{ width: `${(watch.position / watch.duration) * 100}%` }} /></span>
         </span>
         <span className="card-name">{title.name}</span>
         <span className="card-more">{more}</span>
       </Link>
-      <button className="tile-remove" onClick={() => void forget()} aria-label={`${t.remove} ${title.name}`} title={t.remove}><X /></button>
+      <button className="wide-card-remove" onClick={() => void forget()} aria-label={`${t.remove} ${title.name}`} title={t.remove}><X /></button>
     </div>
   )
 }
@@ -162,8 +182,8 @@ function OnNow({ channel: { title, now } }: { channel: Channel }) {
   const t = useSpeech()
   const { profile } = useMe()
   return (
-    <Link to={playPath(title.id)} className="tile tile-link">
-      <span className="tile-picture channel">
+    <Link to={playPath(title.id)} className="card">
+      <span className="still">
         <Logo id={title.id} name={title.name} profile={profile.id} image={title.image} />
         {now && <OnAir now={now} />}
       </span>

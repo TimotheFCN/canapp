@@ -52,6 +52,26 @@ macro_rules! regex {
     }};
 }
 
+/// The market of channels that say they are from somewhere we do not know.
+pub const ELSEWHERE: &str = "other";
+
+/// Where a channel is from and its name, when `split_market` does not know:
+/// "DE-4K | Name" is from "DE". Whatever else stands there is a language, a region
+/// or a sport: it stays in the name, and is not from the country of the source.
+fn elsewhere<'a>(name: &'a str, rules: &Rules) -> Option<(String, &'a str)> {
+    let c = regex!(r"^[\s|\[(]*(\p{Lu}[\p{Lu}\d -]{1,14}?)\s*[|\])]+\s*(\S.*)$").captures(name)?;
+    let only_labels = |s: &str| rules.whole_label(&text::key(s).split_whitespace().collect::<Vec<_>>()).is_some();
+    // "MULTI | Name", "Name | HD"
+    if only_labels(&c[1]) || only_labels(&c[2]) {
+        return None;
+    }
+    let first = c[1].split('-').next().and_then(|first| rules.market(first));
+    Some(match first {
+        Some(market) => (market.to_owned(), c.get(2).unwrap().as_str()),
+        None => (ELSEWHERE.to_owned(), name),
+    })
+}
+
 /// Splits "FR | Name", "|FR| Name", "[FR] Name" or "FR - Name".
 fn split_market<'a>(name: &'a str, rules: &Rules) -> (Option<String>, &'a str) {
     let re = regex!(r"^[\s|\[(]*([\p{Lu}][\p{Lu}-]{1,5})(?:\s*[|\]):]+\s*|\s+-\s+)(.*)$");
@@ -113,7 +133,15 @@ pub fn read(entry: &Entry, rules: &Rules, default_market: Option<&str>) -> Readi
     }
     let category: String = entry.category.as_deref().unwrap_or("").nfkc().collect();
     let (market, rest) = split_market(name.trim(), rules);
-    let market = market.or_else(|| split_market(&category, rules).0).or_else(|| default_market.map(str::to_owned));
+    let away = (entry.kind == Kind::Live && market.is_none()).then(|| elsewhere(name.trim(), rules)).flatten();
+    let (market, rest) = match &away {
+        Some((from, rest)) if from != ELSEWHERE => (Some(from.clone()), *rest),
+        _ => (market, rest),
+    };
+    let market = market
+        .or_else(|| split_market(&category, rules).0)
+        .or(away.map(|(from, _)| from))
+        .or_else(|| default_market.map(str::to_owned));
     let mut label = Label::default();
     // "MULTI | Name"
     let rest = match rest.split_once(" | ") {

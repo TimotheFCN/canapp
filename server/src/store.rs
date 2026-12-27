@@ -794,6 +794,43 @@ pub(crate) fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
                AND {table}.title_id NOT IN (SELECT id FROM title)"
         ))?;
     }
+    set_apart(tx)
+}
+
+/// A channel with the name of a programme that another one shows, and nothing
+/// known about its own, carries only that show: it is not one of the general
+/// channels, whatever its category says. To call when channels or programmes
+/// change.
+pub(crate) fn set_apart(tx: &Transaction) -> Result<()> {
+    // Elsewhere, the same name can be a true channel.
+    let mut true_channels = BTreeSet::new();
+    let mut unknown = HashMap::new();
+    let mut stmt = tx.prepare(
+        "SELECT t.rowid, t.name, t.market, EXISTS (SELECT 1 FROM programme p WHERE p.guide = t.guide),
+             EXISTS (SELECT 1 FROM title_genre g WHERE g.title = t.rowid AND g.genre <> 'general')
+         FROM title t WHERE t.kind = 'live' AND NOT t.event",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let key = text::key(&r.get::<_, String>(1)?);
+        match (r.get(3)?, r.get(4)?) {
+            (true, _) => _ = true_channels.insert(key),
+            (false, false) => _ = unknown.insert((r.get::<_, Option<String>>(2)?, key), r.get::<_, i64>(0)?),
+            // Among the channels for children or about sport, it is well placed.
+            (false, true) => {}
+        }
+    }
+    unknown.retain(|(_, key), _| !true_channels.contains(key));
+    let mut stmt = tx.prepare(
+        "SELECT DISTINCT t.market, p.data ->> 'title' FROM programme p JOIN title t ON t.guide = p.guide AND NOT t.event",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if let Some(channel) = unknown.remove(&(r.get(0)?, text::key(&r.get::<_, String>(1)?))) {
+            tx.execute("DELETE FROM title_genre WHERE title = ?1", [channel])?;
+            tx.execute("INSERT INTO title_genre (genre, title) VALUES ('nonstop', ?1)", [channel])?;
+        }
+    }
     Ok(())
 }
 

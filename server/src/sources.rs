@@ -1,13 +1,13 @@
 //! The subscriptions and files the catalogue comes from.
 
 use crate::entry::{Details, Kind, Programme};
-use crate::store::{DAY, Store, json, kind_of, now, rebuild};
+use crate::store::{DAY, Store, json, kind_of, now, rebuild, set_apart};
 use crate::text;
 use crate::xtream::{About, Login};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use utoipa::ToSchema;
 
 #[derive(Clone, Deserialize, ToSchema)]
@@ -74,6 +74,38 @@ fn put_programme(tx: &Transaction, source: i64, p: &Programme) -> Result<()> {
             .execute(params![tx.last_insert_rowid(), text::key(&p.title)])?;
     }
     Ok(())
+}
+
+/// Longer than this, it is the name of a whole evening and not a programme.
+const EVENING: i64 = 4 * 3600;
+
+/// A channel shows one thing at a time, but some guides contain the same day
+/// twice, a few minutes apart. What starts when a programme ends goes on with
+/// it, and what starts meanwhile is of the other telling. Without anything that
+/// goes on, the hours are only imprecise: a programme ends when the next starts.
+fn one_at_a_time(programmes: &[Programme]) -> Vec<Programme> {
+    let mut guides: BTreeMap<&str, BTreeMap<i64, &Programme>> = BTreeMap::new();
+    for p in programmes {
+        guides.entry(&p.guide).or_default().entry(p.start).or_insert(p);
+    }
+    let mut all: Vec<Programme> = Vec::with_capacity(programmes.len());
+    for guide in guides.values() {
+        let mut current: Option<Programme> = None;
+        for (&start, &p) in guide {
+            if let Some(mut on) = current.take() {
+                let overlaps = start < on.stop;
+                if overlaps && on.stop - on.start <= EVENING && guide.contains_key(&on.stop) {
+                    current = Some(on);
+                    continue;
+                }
+                on.stop = on.stop.min(start);
+                all.push(on);
+            }
+            current = Some(p.clone());
+        }
+        all.extend(current);
+    }
+    all
 }
 
 impl Store {
@@ -215,8 +247,8 @@ impl Store {
 
     /// Replaces the past of one guide with what a source remembers of it.
     pub fn set_past(&mut self, guide: &str, programmes: &[Programme]) -> Result<()> {
-        let past = || programmes.iter().filter(|p| p.stop <= now());
-        let Some(first) = past().map(|p| p.start).min() else { return Ok(()) };
+        let past: Vec<_> = one_at_a_time(programmes).into_iter().filter(|p| p.stop <= now()).collect();
+        let Some(first) = past.iter().map(|p| p.start).min() else { return Ok(()) };
         let tx = self.db.transaction()?;
         // The one source whose programmes are shown for this guide.
         let source: Option<i64> =
@@ -226,7 +258,7 @@ impl Store {
             "DELETE FROM programme WHERE guide = ?1 AND source_id = ?2 AND start >= ?3 AND stop <= ?4",
             params![guide, source, first, now()],
         )?;
-        for p in past() {
+        for p in &past {
             put_programme(&tx, source, p)?;
         }
         tx.commit()?;
@@ -252,9 +284,10 @@ impl Store {
             tx.prepare_cached("DELETE FROM programme WHERE source_id = ?1 AND guide = ?2 AND stop > ?3")?
                 .execute(params![id, guide, first])?;
         }
-        for p in programmes {
+        for p in &one_at_a_time(programmes) {
             put_programme(&tx, id, p)?;
         }
+        set_apart(&tx)?;
         tx.commit()?;
         Ok(())
     }

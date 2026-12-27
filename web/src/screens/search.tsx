@@ -54,25 +54,17 @@ export function Search() {
       <h1 className="hidden">{t.search}</h1>
       <div className="search-box">
         <Glass aria-hidden="true" />
-        <input ref={input} className="input" type="search" enterKeyHint="search" autoComplete="off" spellCheck={false} aria-label={t.searchHint} placeholder={t.searchHint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+        <input ref={input} type="search" enterKeyHint="search" autoComplete="off" spellCheck={false} aria-label={t.searchHint} placeholder={t.searchHint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
         {text && <button className="button plain round" onClick={() => { setText(''); input.current?.focus() }} aria-label={t.clear}><X /></button>}
       </div>
       {q.length < 2 ? (
-        <Message icon={<Glass />} title={t.searchEmpty}>
-          <p className="quiet">{t.searchEmptyHint}</p>
-          {recent().length > 0 && (
-            <div className="recent">
-              <p className="quiet">{t.recentSearches}</p>
-              {recent().map((s) => <button key={s} className="button" onClick={() => setText(s)}>{s}</button>)}
-            </div>
-          )}
-        </Message>
+        <Before choose={setText} />
       ) : all.some((r) => r.isError) ? (
         <Failed retry={() => all.forEach((r) => void r.refetch())} />
       ) : waiting && !found ? (
         <PosterRowSkeleton />
       ) : !found ? (
-        <Message icon={<SearchX />} title={t.nothing(q)}><p className="quiet">{t.nothingHint}</p></Message>
+        <Message icon={<SearchX />} title={t.nothing(q)} />
       ) : (
         <div onClickCapture={remember} className="results">
           {live.length > 0 && (
@@ -102,13 +94,36 @@ export function Search() {
   )
 }
 
+/** While nothing is typed: what was looked for, and what everyone watches. */
+function Before({ choose }: { choose: (text: string) => void }) {
+  const t = useSpeech()
+  const { profile } = useMe()
+  const films = useQuery(queries.offered(profile.id, 'movie', undefined, 'popular'))
+  const series = useQuery(queries.offered(profile.id, 'series', undefined, 'popular'))
+  const [searches] = useState(recent)
+  return (
+    <>
+      {searches.length > 0 && (
+        <section className="recent">
+          <h2>{t.recentSearches}</h2>
+          <div>{searches.map((s) => <button key={s} className="button" onClick={() => choose(s)}><Glass aria-hidden="true" />{s}</button>)}</div>
+        </section>
+      )}
+      <div className="results">
+        {[[t.popularFilms, films] as const, [t.popularSeries, series] as const].map(([name, titles]) => titles.isPending ? <PosterRowSkeleton key={name} />
+          : !!titles.data?.length && <Row key={name} title={name}>{titles.data.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>)}
+      </div>
+    </>
+  )
+}
+
 function OnTv({ showing: { channel, replay_days, programme: p }, open }: { showing: Showing; open: () => void }) {
   const t = useSpeech()
   const { profile } = useMe()
   const on = stateOf(p, replay_days, present()).when === 'on'
   return (
-    <button className="tile tile-link" onClick={open}>
-      <span className="tile-picture channel">
+    <button className="card" onClick={open}>
+      <span className="still">
         <Logo id={channel.id} name={channel.name} profile={profile.id} image={channel.image} />
         {on && <OnAir now={p} />}
       </span>

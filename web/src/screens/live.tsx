@@ -5,8 +5,9 @@ import { Link, useSearchParams } from 'react-router'
 import { queries, setFavourite, type Channel, type Programme } from '../api'
 import { present } from '../clock'
 import { useMe, useSpeech } from '../me'
-import { channelPath, Choices, Failed, Logo, Message, playPath } from '../parts'
+import { channelPath, Choices, Failed, Logo, Message, playPath, Swap } from '../parts'
 import { eveningOf, OnAir, ProgrammeSheet } from '../programme'
+import { Pick } from '../sheet'
 
 const TOPICS = ['general', 'news', 'sport', 'movies', 'kids', 'animation', 'documentary', 'entertainment', 'music', 'nonstop', 'other']
 
@@ -18,6 +19,7 @@ export function Live() {
   const market = query.get('country') ?? profile.market
   const markets = useQuery(queries.markets())
   const places = markets.data?.filter((m) => m.titles > 0 || m.id === market) ?? []
+  places.sort((a, b) => Number(a.id === 'other') - Number(b.id === 'other'))
   const tonight = query.get('when') === 'tonight'
   const events = !tonight && query.get('topic') === 'events'
   const normal = useQuery(queries.channels(profile.id, market, false))
@@ -37,7 +39,7 @@ export function Live() {
   const topics = ['favourites', ...TOPICS].filter((x) => byTopic.has(x))
   const wanted = query.get('topic')
   const topic = events ? 'events' : wanted && topics.includes(wanted) ? wanted : (topics[0] ?? 'general')
-  const choices = topics.map((id) => ({ id, text: id === 'favourites' ? t.favourites : t.Genre(id) }))
+  const choices = topics.map((id) => ({ id, text: id === 'favourites' ? t.favourites : t.genre(id) }))
   if (!tonight && special.data?.length) choices.push({ id: 'events', text: t.events })
   const channels = events ? special : tonight && !evening.data ? evening : normal
   const shown = events ? (special.data ?? []) : (byTopic.get(topic) ?? [])
@@ -46,18 +48,10 @@ export function Live() {
     <div className="page">
       <div className="page-top">
         <h1>{t.live}</h1>
-        <Choices className="switch" of={[{ id: 'now', text: t.now }, { id: 'tonight', text: t.tonight }]} value={tonight ? 'tonight' : 'now'} choose={(id) => change('when', id)} label={t.programmes} />
-        {places.length > 1 && (
-          <label className="inline-field">
-            <span>{t.country}</span>
-            <select className="input" value={market} onChange={(e) => change('country', e.target.value)}>
-              {places.map((m) => <option key={m.id} value={m.id}>{t.market(m.id)}</option>)}
-            </select>
-          </label>
-        )}
+        <Choices className="switch" of={[{ id: 'now', text: t.now }, { id: 'tonight', text: t.tonight }]} value={tonight ? 'tonight' : 'now'} choose={(id) => change('when', id)} label={t.guide} />
+        {places.length > 1 && <Pick label={t.country} of={places.map((m) => ({ id: m.id, text: t.market(m.id) }))} value={market} choose={(id) => change('country', id)} />}
       </div>
       {choices.length > 1 && <Choices of={choices} value={topic} choose={(id) => change('topic', id)} label={t.channels} />}
-      {events && <p className="quiet page-hint">{t.eventsHint}</p>}
       {channels.isError ? (
         <Failed retry={() => void channels.refetch()} />
       ) : !channels.data ? (
@@ -65,7 +59,7 @@ export function Live() {
       ) : shown.length === 0 && tonight ? (
         <Message icon={<Tv />} title={t.nothingTonight} />
       ) : shown.length === 0 ? (
-        <Message icon={<Tv />} title={t.noChannels}><p className="quiet">{t.noChannelsHint}</p></Message>
+        <Message icon={<Tv />} title={t.noChannels} />
       ) : (
         <ul className="channels" key={`${topic} ${tonight}`}>
           {shown.map((c) => tonight ? <EveningRow key={c.title.id} channel={c} programmes={evening.data![c.title.id]!} open={(programme) => setOpen({ channel: c, programme })} /> : <ChannelRow key={c.title.id} channel={c} />)}
@@ -88,18 +82,20 @@ function ChannelRow({ channel: { title, now, next, favourite } }: { channel: Cha
           {now ? (
             <>
               <span className="channel-now">{now.title}</span>
-              <span className="channel-time numbers">{t.time(now.start)}<OnAir now={now} />{t.time(now.stop)}</span>
+              <span className="channel-time">{t.time(now.start)}<OnAir now={now} />{t.time(now.stop)}</span>
             </>
           ) : (
             !title.event && <span className="channel-now quiet">{t.noGuide}</span>
           )}
-          {next && <span className="channel-next"><span className="numbers">{t.time(next.start)}</span> {next.title}</span>}
+          {next && <span className="channel-next">{t.time(next.start)} {next.title}</span>}
         </span>
       </Link>
-      {title.guide && <Link to={channelPath(title.id)} viewTransition className="button plain round star" aria-label={`${t.programmes}: ${title.name}`} title={t.programmes}><CalendarDays /></Link>}
-      <button className="button plain round star" aria-pressed={favourite} onClick={() => void setFavourite(profile.id, title.id, !favourite)} aria-label={`${favourite ? t.removeFavourite : t.addFavourite}: ${title.name}`} title={favourite ? t.removeFavourite : t.addFavourite}>
-        <Star fill={favourite ? 'currentColor' : 'none'} />
-      </button>
+      <div className="channel-more">
+        {title.guide && <Link to={channelPath(title.id)} className="button plain round" aria-label={`${t.guide}: ${title.name}`} title={t.guide}><CalendarDays /></Link>}
+        <button className="button plain round star" aria-pressed={favourite} onClick={() => void setFavourite(profile.id, title.id, !favourite)} aria-label={`${favourite ? t.removeFavourite : t.addFavourite}: ${title.name}`} title={favourite ? t.removeFavourite : t.addFavourite}>
+          <Swap of={String(favourite)}><Star fill={favourite ? 'currentColor' : 'none'} /></Swap>
+        </button>
+      </div>
     </li>
   )
 }
@@ -110,12 +106,12 @@ function EveningRow({ channel: { title }, programmes, open }: { channel: Channel
   const { profile } = useMe()
   return (
     <li className="evening-row">
-      <Link to={channelPath(title.id)} viewTransition aria-label={`${t.programmes}: ${title.name}`}><Logo id={title.id} name={title.name} profile={profile.id} image={title.image} /></Link>
+      <Link to={channelPath(title.id)} aria-label={`${t.guide}: ${title.name}`}><Logo id={title.id} name={title.name} profile={profile.id} image={title.image} /></Link>
       <div>
         <p className="channel-name">{title.name}</p>
         {programmes.map((p) => (
           <button key={p.start} className="evening-programme" onClick={() => open(p)}>
-            <span className="numbers">{t.time(p.start)}</span>
+            <span>{t.time(p.start)}</span>
             <span>{p.title}</span>
           </button>
         ))}

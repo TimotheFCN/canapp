@@ -1,23 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { queries, type Kinds, type Sort } from '../api'
 import { useMe, useSpeech } from '../me'
-import { Card, Failed, NotFound, PlatformLogo, PosterRowSkeleton, Row } from '../parts'
+import { Back, Card, Failed, NotFound, PlatformLogo, PosterRowSkeleton, Row } from '../parts'
+import { useLight } from '../room'
 
 /** What one streaming platform offers, among what can be watched here. */
 export function PlatformPage() {
   const t = useSpeech()
-  const go = useNavigate()
   const { profile } = useMe()
   const id = Number(useParams().id)
   const platforms = useQuery(queries.platforms(profile.id))
   const platform = platforms.data?.find((p) => p.id === id)
+  useLight(platform?.logo)
   if (platforms.isError) return <div className="page"><Failed retry={() => void platforms.refetch()} /></div>
   if (platforms.data && !platform) return <NotFound />
   return (
     <div className="page">
-      <button className="button clear" onClick={() => (history.state?.idx > 0 ? go(-1) : go('/', { viewTransition: true }))}><ArrowLeft />{t.back}</button>
+      <Back to="/" />
       <div className="platform-top">
         {platform && <PlatformLogo platform={platform} eager />}
         <h1>{platform?.name}</h1>

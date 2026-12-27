@@ -1,12 +1,11 @@
-import { ChevronLeft, ChevronRight, CloudOff, Eye, EyeOff, X } from 'lucide-react'
-import { motion } from 'motion/react'
+import { ArrowLeft, ChevronLeft, ChevronRight, CloudOff, Eye, EyeOff } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link, useViewTransitionState } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { expectTitle, type NewProfile, type Platform, type Title } from './api'
 import { useMe, useSpeech } from './me'
 
 /** Large pictures come from a service that offers several sizes. */
-export function sized(url: string | null | undefined, size: 'w342' | 'w500' | 'w780' | 'w1280'): string | undefined {
+export function sized(url: string | null | undefined, size: 'w300' | 'w342' | 'w500' | 'w780' | 'w1280'): string | undefined {
   return url?.replace(/^http:\/\/image\.tmdb/, 'https://image.tmdb').replace(/(image\.tmdb\.org\/t\/p\/)[^/]+/, `$1${size}`)
 }
 
@@ -21,7 +20,9 @@ export function Picture({ src, name, className = '', style, eager }: { src?: str
       {state === 'missing' ? (
         <span className="instead">{name || <Mark />}</span>
       ) : (
-        <img ref={image} src={src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" className={state} onLoad={() => setState('there')} onError={() => setState('missing')} />
+        <>
+          <img ref={image} src={src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" className={state} onLoad={() => setState('there')} onError={() => setState('missing')} />
+        </>
       )}
     </div>
   )
@@ -52,23 +53,32 @@ export function playPath(id: string, episode?: { season: number; number: number 
   return `/play/${encodeURIComponent(id)}${query.size ? `?${query}` : ''}`
 }
 
-/** A film or series. Its poster travels to its page and back. */
+/** The poster in `from` travels to the page that opens. Only this one: the same
+    title can be there twice, and one page can lead to another of its kind. */
+export function travel(from: Element) {
+  for (const poster of document.querySelectorAll<HTMLElement>('.poster')) poster.style.viewTransitionName = ''
+  const poster = from.querySelector<HTMLElement>('.poster')
+  if (poster) poster.style.viewTransitionName = 'poster'
+}
+
+/** A film or series. */
 export function Card({ title }: { title: Title }) {
   const { profile } = useMe()
   const to = titlePath(title.id)
-  const travelling = useViewTransitionState(to)
   return (
-    <Link to={to} viewTransition className="card" onPointerDown={() => expectTitle(profile.id, title.id)}>
-      <Picture src={sized(title.image, 'w342')} className="poster" style={travelling ? { viewTransitionName: 'poster' } : undefined} />
+    <Link to={to} viewTransition className="card" onPointerDown={() => expectTitle(profile.id, title.id)} onClick={(e) => travel(e.currentTarget)}>
+      <Picture src={sized(title.image, 'w342')} className="poster" />
       <span className="card-name" title={title.name}>{title.name}</span>
       {title.year && <span className="card-more">{title.year}</span>}
     </Link>
   )
 }
 
+/** The picture of a channel, through our server. */
+export const logoOf = (id: string, profile: number, image?: string | null) => (image ? `/api/picture?${new URLSearchParams({ profile: String(profile), id })}` : undefined)
+
 export function Logo({ id, name, profile, image }: { id: string; name: string; profile: number; image?: string | null }) {
-  const src = image ? `/api/picture?${new URLSearchParams({ profile: String(profile), id })}` : undefined
-  return <Picture src={src} name={name} className="logo" />
+  return <Picture src={logoOf(id, profile, image)} name={name} className="logo" />
 }
 
 export const platformPath = (id: number) => `/platform/${id}`
@@ -102,7 +112,7 @@ export function Row({ title, to, action, children, className = '' }: { title: st
     <section className={`row ${className}`} aria-labelledby={heading}>
       <div className="row-top">
         <h2 id={heading}>{title}</h2>
-        {to && <Link to={to} viewTransition className="see-all">{t.seeAll}</Link>}
+        {to && <Link to={to} className="see-all">{t.seeAll}</Link>}
         {action}
       </div>
       <div className="row-frame">
@@ -115,7 +125,6 @@ export function Row({ title, to, action, children, className = '' }: { title: st
 }
 
 export function Choices<T extends string>({ of, value, choose, label, className = 'choices' }: { of: { id: T; text: string }[]; value: T; choose: (id: T) => void; label: string; className?: string }) {
-  const group = useId()
   const chosen = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const button = chosen.current
@@ -126,47 +135,10 @@ export function Choices<T extends string>({ of, value, choose, label, className 
     <div className={className} role="group" aria-label={label}>
       {of.map((c) => (
         <button key={c.id} ref={c.id === value ? chosen : undefined} className="choice" aria-pressed={c.id === value} onClick={() => choose(c.id)}>
-          {c.id === value && <motion.span layoutId={group} className="mark" />}
           {c.text}
         </button>
       ))}
     </div>
-  )
-}
-
-/** A question or a list over the page. Escape and the outside close it. */
-export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const t = useSpeech()
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    dialog.current?.showModal()
-    // Opening moves the focus to the first button, which closes.
-    dialog.current?.querySelector<HTMLElement>('[data-first]')?.focus()
-  }, [])
-  const leave = () => {
-    const d = dialog.current
-    if (!d || d.classList.contains('leaving')) return
-    d.classList.add('leaving')
-    const done = () => d.close()
-    Promise.all(d.getAnimations().map((a) => a.finished)).then(done, done)
-  }
-  return (
-    <dialog
-      ref={dialog}
-      className="sheet"
-      aria-label={title}
-      onClose={close}
-      onCancel={(e) => { e.preventDefault(); leave() }}
-      onClick={(e) => { if (e.target === dialog.current) leave() }}
-    >
-      <div className="sheet-in">
-        <div className="sheet-top">
-          <h2>{title}</h2>
-          <button className="button plain round" onClick={leave} aria-label={t.close}><X /></button>
-        </div>
-        {children}
-      </div>
-    </dialog>
   )
 }
 
@@ -188,30 +160,28 @@ export function PasswordField({ label, hint, value, change, fresh, focus }: { la
   )
 }
 
-/** Asks before something that cannot be undone. */
-export function Sure({ title, hint, button, yes, close }: { title: string; hint: string; button: string; yes: () => Promise<void>; close: () => void }) {
-  const t = useSpeech()
-  const [failed, setFailed] = useState(false)
-  return (
-    <Sheet title={title} close={close}>
-      <p className="quiet">{hint}</p>
-      {failed && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
-      <div className="form-end">
-        <button className="button danger" onClick={() => { setFailed(false); yes().catch(() => setFailed(true)) }}>{button}</button>
-        <button className="button" onClick={close}>{t.cancel}</button>
-      </div>
-    </Sheet>
-  )
-}
-
-export const PALETTE = ['oklch(0.72 0.14 25)', 'oklch(0.78 0.13 65)', 'oklch(0.76 0.13 150)', 'oklch(0.76 0.1 210)', 'oklch(0.72 0.12 265)', 'oklch(0.74 0.13 335)']
+/** What a person chooses among. It lights their pages. */
+export const PALETTE = ['oklch(0.7 0.18 27)', 'oklch(0.77 0.16 58)', 'oklch(0.77 0.17 152)', 'oklch(0.77 0.125 205)', 'oklch(0.69 0.16 262)', 'oklch(0.71 0.18 340)']
+export const colourOf = (profile: { colour: number }) => PALETTE[profile.colour % PALETTE.length]!
 
 export function Avatar({ profile, large }: { profile: Pick<NewProfile, 'name' | 'colour'>; large?: boolean }) {
   return (
-    <span className="avatar" data-large={large} style={{ background: PALETTE[profile.colour % PALETTE.length] }} aria-hidden="true">
+    <span className="avatar" data-large={large} style={{ '--colour': colourOf(profile) }} aria-hidden="true">
       {[...profile.name.trim()][0]?.toLocaleUpperCase() ?? ''}
     </span>
   )
+}
+
+/** One icon becomes another. `of` names the one that is shown. */
+export function Swap({ of, children }: { of: string; children: ReactNode }) {
+  return <span className="swap-icon"><span key={of}>{children}</span></span>
+}
+
+/** To where one comes from, or to `to` when the page was opened directly. */
+export function Back({ to }: { to: string }) {
+  const t = useSpeech()
+  const go = useNavigate()
+  return <button className="button clear way-back" onClick={() => (history.state?.idx > 0 ? go(-1) : go(to))}><ArrowLeft />{t.back}</button>
 }
 
 export function Message({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {

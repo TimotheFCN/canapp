@@ -341,8 +341,21 @@ impl Store {
 
     /// Asked in this language, even if the service had nothing.
     fn knows(&self, kind: Kind, tmdb: u32, language: &str) -> Result<bool> {
-        let mut stmt = self.db.prepare_cached("SELECT 1 FROM known WHERE kind = ?1 AND tmdb = ?2 AND language = ?3")?;
+        let mut stmt = self.db.prepare_cached(
+            "SELECT 1 FROM known WHERE kind = ?1 AND tmdb = ?2 AND language = ?3
+               AND (data IS NULL OR data ->> '$.about.original' IS NOT NULL)",
+        )?;
         Ok(stmt.exists(params![kind.as_str(), tmdb, language])?)
+    }
+
+    /// The language a film or series was made in.
+    pub fn original_language(&self, title_id: &str) -> Result<Option<String>> {
+        let Some((kind, tmdb)) = identify::tmdb_of(title_id) else { return Ok(None) };
+        let mut stmt =
+            self.db.prepare_cached("SELECT data ->> '$.about.original' FROM known WHERE kind = ?1 AND tmdb = ?2")?;
+        let language: Option<Option<String>> = stmt.query_row(params![kind.as_str(), tmdb], |r| r.get(0)).optional()?;
+        // "xx" is a film without words.
+        Ok(language.flatten().filter(|l| !l.is_empty() && l != "xx"))
     }
 
     /// The IDs to ask about: those never asked first, starting with what people

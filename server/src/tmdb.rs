@@ -94,6 +94,9 @@ pub struct About {
     pub for_children: bool,
     /// How many people rated it: the well-known titles have many.
     pub votes: u32,
+    /// The language it was made in, or a code that is none. Nothing in what was
+    /// kept before anyone needed it.
+    pub original: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,6 +394,11 @@ impl Item {
                 adult: self.adult,
                 for_children,
                 votes: self.vote_count,
+                original: Some(match self.original_language.as_str() {
+                    // Their own code for Cantonese, which files call Chinese.
+                    "cn" => "zh".to_owned(),
+                    _ => self.original_language,
+                }),
             },
         }
     }

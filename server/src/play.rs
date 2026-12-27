@@ -7,11 +7,11 @@ use crate::entry::Kind;
 use crate::pictures::Wanted;
 use crate::refresh::Refresher;
 use crate::relay::{Address, Enough, Relay, Sent};
-use crate::rules::{Purpose, Quality};
+use crate::rules::Quality;
 use crate::sources::Origin;
 use crate::store::{DAY, Version, Viewer, now};
 use crate::tools::{Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage};
-use crate::tracks::Track;
+use crate::tracks::{Listener, Track};
 use crate::xtream::{Client, Login};
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
@@ -349,11 +349,12 @@ impl Players {
             refresher.first_answer(viewer, &request.title).await?;
             refresher.every_answer(viewer, &request.title, ALL_VERSIONS_WITHIN).await?;
         }
-        let (profile, channel, versions, episodes) = {
+        let (profile, channel, versions, episodes, spoken) = {
             let store = self.store.seen_by(viewer);
             let profile = store.profile(request.profile)?.context("no such profile")?;
             let channel = store.title(&request.title)?.is_some_and(|t| t.kind == Kind::Live);
-            (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?)
+            let spoken = store.original_language(&request.title)?;
+            (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?, spoken)
         };
         if request.season.is_some() && episodes.is_empty() {
             return Ok(Err(Refusal::Unreachable));
@@ -481,9 +482,12 @@ impl Players {
                 remote_id,
                 address,
                 request: &request,
-                language: &person.language,
-                market: &person.market,
-                original: person.original,
+                listener: Listener {
+                    language: &person.language,
+                    market: &person.market,
+                    original: person.original,
+                    spoken: spoken.as_deref(),
+                },
                 patience: if past || failed.contains(&version.id) || request.avoid.contains(&version.id) {
                     START_AGAIN
                 } else if versions.is_empty() {
@@ -678,6 +682,7 @@ impl Players {
         match started.await {
             Ok(Some((media, at))) => {
                 let audio_playing = chosen.audio(&media);
+                let sound = media.audio.iter().find(|t| Some(t.index) == audio_playing);
                 Ok(Some(Playing {
                     address: format!("/api/stream/{viewer}/{PLAYLIST}"),
                     id: viewer,
@@ -688,7 +693,7 @@ impl Players {
                     duration: media.duration,
                     quality: Quality::Sd,
                     qualities: Vec::new(),
-                    subtitles_suggested: chosen.subtitles(&media, audio_playing),
+                    subtitles_suggested: chosen.listener.subtitles(&media.subtitles, sound),
                     audio: media.audio,
                     audio_playing,
                     subtitles: media.subtitles,
@@ -913,49 +918,15 @@ struct Chosen<'a> {
     remote_id: String,
     address: Box<dyn Fn(Start) -> Address + Send + Sync>,
     request: &'a Request,
-    language: &'a str,
-    market: &'a str,
-    original: bool,
+    listener: Listener<'a>,
     /// How long to wait for a picture.
     patience: Duration,
 }
 
 impl Chosen<'_> {
-    /// The best of `tracks` made for one of these purposes, the first being
-    /// preferred, then the person's own country.
-    fn best<'t>(&self, tracks: impl Iterator<Item = &'t Track>, purposes: &[Purpose]) -> Option<usize> {
-        let foreign = |t: &Track| match &t.market {
-            Some(m) if m == self.market => 0,
-            Some(m) if t.language.as_ref() != Some(m) => 2,
-            _ => 1,
-        };
-        let rank = |t: &'t Track| Some(((purposes.iter().position(|p| *p == t.purpose)?, foreign(t)), t.index));
-        tracks.filter_map(rank).min().map(|(_, index)| index)
-    }
-
     fn audio(&self, media: &Media) -> Option<usize> {
-        const USUAL: &[Purpose] = &[Purpose::Everything, Purpose::Described];
-        let mine = |t: &&Track| (t.language.as_deref() == Some(self.language)) != self.original;
         let asked = media.audio.iter().find(|t| Some(t.index) == self.request.audio).map(|t| t.index);
-        let language = |t: &&Track| t.language.is_some() && t.language == self.request.sound;
-        asked
-            .or_else(|| self.best(media.audio.iter().filter(language), USUAL))
-            .or_else(|| self.best(media.audio.iter().filter(mine), USUAL))
-            .or_else(|| self.best(media.audio.iter(), USUAL))
-            .or(media.audio.first().map(|t| t.index))
-    }
-
-    /// Everything that is said if the sound is in another language, otherwise
-    /// only the foreign parts.
-    fn subtitles(&self, media: &Media, audio: Option<usize>) -> Option<usize> {
-        let sound = media.audio.iter().find(|t| Some(t.index) == audio).and_then(|t| t.language.as_deref());
-        let purposes: &[Purpose] = match sound {
-            Some(language) if language == self.language => &[Purpose::Forced],
-            // Unknown: most likely what the person asked for.
-            None if !self.original => return None,
-            _ => &[Purpose::Everything, Purpose::Hearing, Purpose::Forced],
-        };
-        self.best(media.subtitles.iter().filter(|t| t.language.as_deref() == Some(self.language)), purposes)
+        asked.or_else(|| self.listener.sound(&media.audio, self.request.sound.as_deref()))
     }
 }
 

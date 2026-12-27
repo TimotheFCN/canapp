@@ -5,6 +5,7 @@
 use crate::rules::Purpose;
 use serde::Serialize;
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
@@ -104,4 +105,66 @@ pub fn tidy_subtitles(mut tracks: Vec<Track>, duration: Option<u32>) -> Vec<Trac
     tracks
         .retain(|t| t.market.is_some() || t.language.is_none() || !precise.contains(&(t.language.clone(), t.purpose)));
     without_repeats(tracks)
+}
+
+/// Whose film it is: what they understand and prefer.
+#[derive(Debug, Clone, Copy)]
+pub struct Listener<'a> {
+    pub language: &'a str,
+    pub market: &'a str,
+    /// Prefers the original sound with subtitles.
+    pub original: bool,
+    /// The language the film was made in, if anyone knows.
+    pub spoken: Option<&'a str>,
+}
+
+impl Listener<'_> {
+    /// The best of `tracks` made for one of these purposes, the first being
+    /// preferred, then the person's own country.
+    fn best<'t>(&self, tracks: impl Iterator<Item = &'t Track>, purposes: &[Purpose]) -> Option<usize> {
+        let foreign = |t: &Track| match &t.market {
+            Some(m) if m == self.market => 0,
+            Some(m) if t.language.as_ref() != Some(m) => 2,
+            _ => 1,
+        };
+        let rank = |t: &'t Track| Some(((purposes.iter().position(|p| *p == t.purpose)?, foreign(t)), t.index));
+        tracks.filter_map(rank).min().map(|(_, index)| index)
+    }
+
+    /// What to hear, `asked` being a language that was chosen before. The order
+    /// of the file means nothing: the first track is often the one of the country
+    /// where it was made.
+    pub fn sound(&self, tracks: &[Track], asked: Option<&str>) -> Option<usize> {
+        const USUAL: &[Purpose] = &[Purpose::Everything, Purpose::Described];
+        let own = Some(self.language);
+        let first = if self.original { self.spoken.or_else(|| self.likely_original(tracks)) } else { own };
+        // A track that does not say its language is most likely the usual one of
+        // this file. After that, what most people understand.
+        let order = asked.into_iter().map(Some).chain([first, None, own, self.spoken, Some("en")]);
+        let of = |language: Option<&str>| self.best(tracks.iter().filter(|t| t.language.as_deref() == language), USUAL);
+        order
+            .into_iter()
+            .find_map(of)
+            .or_else(|| self.best(tracks.iter(), USUAL))
+            .or_else(|| tracks.first().map(|t| t.index))
+    }
+
+    /// English among several languages, or the only one that is not the person's.
+    fn likely_original<'t>(&self, tracks: &'t [Track]) -> Option<&'t str> {
+        let others: BTreeSet<&str> =
+            tracks.iter().filter_map(|t| t.language.as_deref()).filter(|l| *l != self.language).collect();
+        others.get("en").or(others.first().filter(|_| others.len() == 1)).copied()
+    }
+
+    /// Everything that is said if the sound is in another language, otherwise
+    /// only the foreign parts.
+    pub fn subtitles(&self, tracks: &[Track], sound: Option<&Track>) -> Option<usize> {
+        let purposes: &[Purpose] = match sound.and_then(|t| t.language.as_deref()) {
+            Some(language) if language == self.language => &[Purpose::Forced],
+            // Unknown: most likely what the person asked for.
+            None if !self.original => return None,
+            _ => &[Purpose::Everything, Purpose::Hearing, Purpose::Forced],
+        };
+        self.best(tracks.iter().filter(|t| t.language.as_deref() == Some(self.language)), purposes)
+    }
 }

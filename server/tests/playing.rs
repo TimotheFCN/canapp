@@ -373,6 +373,12 @@ async fn a_version_that_is_another_film_is_left_for_later() {
     let playing = house.play(json!({"profile": 1, "title": film})).await.unwrap().0;
     let versions = house.store.read().versions(&film).unwrap();
     assert_eq!(versions.iter().find(|v| v.id == playing["version"]).unwrap().doubt, None);
+
+    // It was made in French: that is the original sound, although there is an
+    // English one.
+    let original = house.play(json!({"profile": 2, "title": film, "player": "1"})).await.unwrap().0;
+    let heard = original["audio"].as_array().unwrap().iter().find(|t| t["index"] == original["audio_playing"]).unwrap();
+    assert_eq!(heard["language"], "fr");
 }
 
 /// Watches a channel until it fails, then plays it again.

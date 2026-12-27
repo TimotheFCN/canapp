@@ -1,9 +1,11 @@
 import '@fontsource-variable/onest/index.css'
 import './tokens.css'
 import './base.css'
+import './sheet.css'
 import './screens.css'
+import './settings.css'
+import './player.css'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { MotionConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { client } from './api'
@@ -19,6 +21,14 @@ import { NotFound, Oops } from './parts'
 import { Search } from './screens/search'
 import { Settings } from './screens/settings'
 import { TitlePage } from './screens/title'
+
+/** Swiping back on an iPhone already moves the page: the poster does not travel
+    on top of that. Before the router, which acts on the same event. */
+window.addEventListener('popstate', (e) => {
+  if (!e.hasUAVisualTransition) return
+  document.documentElement.toggleAttribute('data-swiped', true)
+  setTimeout(() => document.documentElement.toggleAttribute('data-swiped', false), 600)
+})
 
 const router = createBrowserRouter([
   {
@@ -47,9 +57,7 @@ const router = createBrowserRouter([
 ])
 
 createRoot(document.getElementById('root')!).render(
-  <MotionConfig reducedMotion="user" transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}>
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  </MotionConfig>,
+  <QueryClientProvider client={client}>
+    <RouterProvider router={router} />
+  </QueryClientProvider>,
 )

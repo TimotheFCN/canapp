@@ -410,10 +410,12 @@ impl Store {
         })
     }
 
+    /// Those whose programmes are known come first: the others are rarely what
+    /// people look for.
     pub fn channels(&self, profile: i64, market: &str, event: bool) -> Result<Vec<Channel>> {
         let titles = self.titles(
             "FROM title t WHERE t.kind = 'live' AND t.event = ?2 AND (t.market = ?1 OR t.market IS NULL) AND NOT t.adult
-             ORDER BY t.position",
+             ORDER BY NOT t.event AND NOT EXISTS (SELECT 1 FROM programme p WHERE p.guide = t.guide), t.position",
             params![market, event],
         )?;
         titles.into_iter().map(|t| self.channel(profile, t)).collect()

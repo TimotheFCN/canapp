@@ -1,40 +1,64 @@
-/* The living room at night: cool dark walls, one warm lamp. The lamp colour
-   means "act here" or "selected", nothing else. */
+/* The living room at night: what is on the screen lights the room. Surfaces are
+   quiet, without rims, shine or glow: the pictures are what shines. The
+   colour of the lamp means "act here" and where one is in time. What is chosen is white. */
 :root {
   color-scheme: dark;
-  --wall: oklch(0.165 0.014 265);
-  --raised: oklch(0.225 0.016 265);
-  --higher: oklch(0.285 0.018 265);
-  --highest: oklch(0.35 0.02 265);
+  --wall: oklch(0.15 0.014 275);
+  --text: oklch(0.985 0.003 275);
+  --quiet: oklch(0.82 0.014 275);
+  --ink: oklch(0.2 0.02 275);
+  --lamp: oklch(0.875 0.168 90);
+  --on-lamp: oklch(0.25 0.055 75);
+  --alert: oklch(0.77 0.14 22);
+  --good: oklch(0.8 0.16 155);
+
+  /* Light on a surface: what is under it stays visible. */
+  --fill: rgb(255 255 255 / 0.07);
+  --fill-more: rgb(255 255 255 / 0.12);
+  --fill-most: rgb(255 255 255 / 0.2);
   --line: rgb(255 255 255 / 0.1);
-  --text: oklch(0.97 0.004 265);
-  --quiet: oklch(0.77 0.015 265);
-  --lamp: oklch(0.895 0.158 95);
-  --lamp-hover: oklch(0.935 0.13 97);
-  --on-lamp: oklch(0.23 0.045 95);
-  --alert: oklch(0.74 0.15 25);
+
+  /* What stays while the page moves under it is dark glass: the colours come
+     through, the words do not. One or two at a time: Safari draws each of them
+     again on every frame. What moves with the page is opaque. */
+  --glass: oklch(0.21 0.018 275 / 0.72);
+  --through: blur(28px) saturate(1.8);
+  --panel: oklch(0.255 0.016 275);
+  --over: oklch(0.26 0.016 275 / 0.8);
+  --shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+  --shadow-high: 0 16px 48px rgb(0 0 0 / 0.45);
 
   --font: 'Onest Variable', system-ui, sans-serif;
   --small: 0.9375rem;
   --body: 1.0625rem;
-  --large: 1.25rem;
-  --heading: clamp(1.375rem, 1.1rem + 0.9vw, 1.75rem);
-  --title: clamp(2rem, 1.2rem + 3.2vw, 3.75rem);
+  --heading: clamp(1.4375rem, 1.15rem + 0.95vw, 1.9375rem);
+  --page: clamp(2.375rem, 1.7rem + 2.2vw, 3.5rem);
+  --title: clamp(2.375rem, 1.2rem + 4.2vw, 5rem);
 
   --radius: 14px;
-  --radius-small: 10px;
-  --edge: clamp(1.125rem, 4.2vw, 4rem);
+  --radius-button: 16px;
+  --radius-large: 24px;
+  --edge: clamp(1.125rem, 4.2vw, 4.5rem);
   --top: 76px;
   --bottom: 0px;
 
-  --out: cubic-bezier(0.32, 0.72, 0, 1);
-  --in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
-  --shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 16px 40px rgb(0 0 0 / 0.45);
+  --out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Arrives quickly and settles, without going past. */
+  --settle: cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 @media (max-width: 760px) {
   :root {
     --top: 64px;
-    --bottom: calc(68px + env(safe-area-inset-bottom));
+    --bottom: calc(70px + env(safe-area-inset-bottom));
+    --radius: 12px;
   }
+}
+
+/* A phone on its side. */
+@media (max-height: 520px) { :root { --top: 64px; } }
+
+/* For who finds it hard to read over a picture. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --glass: oklch(0.21 0.018 275); --through: none; --over: oklch(0.26 0.016 275); --quiet: oklch(0.88 0.01 275); }
 }

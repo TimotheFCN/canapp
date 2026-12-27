@@ -1,0 +1,94 @@
+/* The settings: groups of lines, in the middle of the page. */
+.settings > :not(dialog) { max-width: 47rem; margin-inline: auto; }
+.settings > .way-back { display: flex; width: fit-content; margin: 0 max(0px, 50% - 23.5rem) 1.5rem; }
+.me { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1.5rem; padding: 1.25rem; border-radius: var(--radius-large); background: var(--fill); }
+.me .avatar { width: 84px; height: 84px; font-size: 2.25rem; }
+.me > div { flex: 1 1 10rem; padding-left: 0.5rem; }
+.group { margin-top: 2.25rem; }
+.group > h2 { font-size: 1.3125rem; margin: 0 0 0.875rem 1.25rem; }
+.group > .quiet { margin: 0.875rem 1.25rem 0; font-size: var(--small); max-width: 38rem; }
+.lines { display: grid; border-radius: 20px; overflow: clip; background: var(--fill); }
+.line { position: relative; display: flex; align-items: center; gap: 1rem; width: 100%; min-height: 66px; padding: 0.75rem 1.25rem; line-height: 1.35; transition: background-color 180ms; }
+.lines > li + li > .line::before { content: ''; position: absolute; inset: 0 1.25rem auto 3.875rem; height: 1px; background: var(--line); }
+.line > svg { width: 26px; height: 26px; flex: none; stroke-width: 2; }
+.line-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.line-name > span { display: block; font-weight: 400; font-size: var(--small); }
+.line-value { flex: 0 1 auto; max-width: 48%; text-align: right; color: var(--quiet); }
+.line > .line-on { width: 20px; height: 20px; margin: 0 -0.25rem 0 -0.375rem; color: var(--quiet); opacity: 0.8; stroke-width: 2.4; }
+.line.danger { color: var(--alert); }
+.line .button { min-height: 44px; margin-right: -0.75rem; }
+label.line, a.line, button.line { cursor: pointer; }
+:is(label, a, button).line:active { background: var(--fill-more); }
+@media (hover: hover) { :is(label, a, button).line:hover { background: var(--fill); } }
+.line:focus-visible { outline-offset: -3px; border-radius: 24px; }
+.toggle { appearance: none; flex: none; width: 58px; height: 34px; margin: 0; padding: 3px; border-radius: 17px; background: rgb(255 255 255 / 0.2); cursor: pointer; transition: background-color 220ms; }
+.toggle::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: white; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); transition: translate 260ms var(--out); }
+.toggle:checked { background: var(--good); }
+.toggle:checked::before { translate: 24px; }
+.credit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.875rem; min-height: 44px; margin-top: 2.75rem; padding: 0 1.25rem; color: var(--quiet); font-size: var(--small); }
+@media (max-width: 480px) { .me { justify-content: center; text-align: center; } .me > div { flex-basis: 100%; padding: 0; order: 0; } .me .button { flex: 1 1 auto; } .line { gap: 0.875rem; padding-inline: 1.125rem; } }
+
+/* Forms */
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.form fieldset { border: 0; padding: 0; min-width: 0; }
+.form legend { padding: 0; margin-bottom: 0.5rem; }
+.form > .avatar { justify-self: center; width: 88px; font-size: 2.375rem; transition: background 200ms; }
+@media (max-height: 520px) { .form > .avatar { display: none; } }
+.framed .options { padding: 6px; border-radius: 20px; background: rgb(0 0 0 / 0.22); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1.375rem 0.875rem; align-items: end; }
+.colours { display: grid; grid-template-columns: repeat(6, minmax(0, 50px)); justify-content: space-between; gap: 0.75rem; }
+.colours label { position: relative; aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; background: var(--colour); cursor: pointer; transition: scale 200ms var(--out), box-shadow 200ms; }
+.colours label:has(:checked) { box-shadow: 0 0 0 3px var(--wall), 0 0 0 6px white; }
+.colours label:active { scale: 0.92; }
+.colours label:has(:focus-visible) { outline: 3px solid white; outline-offset: 8px; }
+.colours input { position: absolute; opacity: 0; }
+.colours svg { color: oklch(0.2 0.04 275); stroke-width: 3.5; }
+.switch.numbers .choice { flex: 1; padding: 0; min-height: 48px; }
+.sheet-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.75rem; margin-top: 0.375rem; }
+.sheet-end > .danger { margin-right: auto; }
+@media (max-width: 480px) { .sheet-end > .button:not(.plain) { flex: 1 1 auto; } }
+.steps { display: grid; gap: 0.75rem; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 2rem 1fr; gap: 0.75rem; counter-increment: step; }
+.steps li::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--fill-more); font-size: var(--small); font-weight: 700; }
+.steps li { align-items: start; line-height: 1.45; padding-top: 0; }
+.secret { position: relative; }
+.secret .input { padding-right: 3.75rem; }
+.secret button { position: absolute; inset: 0 0 0 auto; width: 58px; display: grid; place-items: center; color: var(--quiet); border-radius: var(--radius); }
+.secret button:hover { color: var(--text); }
+.code-input { font-size: 2.125rem; font-weight: 700; letter-spacing: 0.08em; min-height: 80px; text-align: center; }
+/* Four digits, that nobody reads over the shoulder. */
+.pin { position: relative; display: flex; justify-content: center; gap: 1.25rem; padding: 1.75rem 1rem; border-radius: 24px; background: rgb(0 0 0 / 0.28); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+.pin:has(:focus) { box-shadow: inset 0 0 0 2px white; }
+.pin.wrong { animation: shake 360ms var(--out); }
+.pin span { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 2.5px rgb(255 255 255 / 0.45); transition: background-color 120ms, scale 200ms var(--out); }
+.pin span[data-on='true'] { background: white; scale: 1.15; }
+.pin + .alert { text-align: center; }
+.pin input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 1rem; cursor: pointer; }
+.well-done { display: grid; justify-items: center; gap: 1rem; padding: 1rem 0 0.5rem; text-align: center; }
+.well-done svg { width: 88px; height: 88px; padding: 22px; border-radius: 50%; background: var(--good); color: oklch(0.25 0.06 155); stroke-width: 3; animation: rise 500ms var(--out); }
+.well-done svg path { stroke-dasharray: 30; animation: draw 450ms 150ms var(--out) both; }
+.well-done .button { min-width: 12rem; }
+@keyframes draw { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+
+/* Who is there */
+.who, .welcome { min-height: 100dvh; display: grid; align-content: center; padding: 3rem var(--edge); }
+.who { justify-items: center; gap: clamp(2.25rem, 7vh, 4.5rem); text-align: center; }
+.who > h1 { font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem); }
+.who > ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 2rem clamp(1.5rem, 3.4vw, 3.25rem); }
+.who > ul > li { animation: rise 350ms var(--settle) both; width: max(7.75rem, 14vw); max-width: 10.25rem; }
+.who > ul > li > button { width: 100%; line-height: 1.25; display: grid; justify-items: center; gap: 1.125rem; font-size: 1.3125rem; font-weight: 700; border-radius: 28px; }
+.who > ul .avatar { transition: scale 300ms var(--out), box-shadow 300ms; }
+.who > ul button:is(:hover, :focus-visible) .avatar:not(.new) { scale: 1.07; box-shadow: 0 0 0 4px var(--wall), 0 0 0 8px white; }
+.who > ul button:hover .avatar.new { background: var(--fill-most); }
+.who > ul button:focus-visible { outline: 0; }
+.who > ul button:active .avatar { scale: 0.97; }
+.who-name { display: inline-flex; align-items: center; gap: 0.375rem; }
+.who-name svg { width: 18px; height: 18px; color: var(--quiet); }
+.welcome { width: min(38rem, 100%); margin: 0 auto; gap: 1.75rem; padding-block: 2.5rem; grid-template-columns: minmax(0, 1fr); }
+.welcome .brand { justify-self: center; font-size: 2rem; }
+.welcome .mark-sofa { width: 54px; }
+.welcome-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding: clamp(1.5rem, 5vw, 2.75rem); border-radius: var(--radius-large); background: var(--fill); }
+.welcome-panel h1 { font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem); }
+.welcome-panel .sheet-end .button { flex: 1; min-height: 60px; font-size: 1.125rem; }
+.other-way { display: grid; justify-items: center; gap: 0.75rem; margin-top: 0.75rem; padding-top: 1.75rem; border-top: 1px solid var(--line); text-align: center; }
+.code { font-size: clamp(3.25rem, 2rem + 8vw, 6rem); font-weight: 800; line-height: 1.1; letter-spacing: 0; white-space: pre; text-align: center; margin: 0.25rem 0 0.5rem; }

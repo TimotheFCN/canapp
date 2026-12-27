@@ -1,4 +1,4 @@
-import Hls, { type HlsConfig } from 'hls.js'
+import Hls, { type HlsConfig, type LevelDetails } from 'hls.js/light'
 import { api, type Playing, type PlayRequest, type Quality, type Refusal } from '../api'
 import { present } from '../clock'
 
@@ -14,15 +14,21 @@ function screenQuality(): Quality {
   return lines > 1500 ? 'uhd' : lines > 800 ? 'fhd' : 'hd'
 }
 
-/** hls.js asks for the list again after the length of a part. A film is received
-    faster than that, and its parts can be long: ask every two seconds, or the
-    picture stops at the end of the first one. */
-class EagerLoader extends Hls.DefaultConfig.loader {
+/** Loads the list of something that ends. hls.js asks for it again after the
+    length of a part. A film is received faster than that, and its parts can be
+    long: ask every two seconds, or the picture stops at the end of the first one.
+
+    A film that starts in the middle has a gap before: the time of the video
+    element is then that of the film, for whoever shows it. */
+const listLoader = (gap: number) => class extends Hls.DefaultConfig.loader {
   override load(...[context, config, callbacks]: Parameters<InstanceType<typeof Hls.DefaultConfig.loader>['load']>) {
     super.load(context, config, {
       ...callbacks,
       onSuccess: (response, ...rest) => {
-        if (typeof response.data === 'string') response.data = response.data.replace(/(?<=#EXT-X-TARGETDURATION:)\d+/, '2')
+        if (typeof response.data === 'string') {
+          const list = response.data.replace(/(?<=#EXT-X-TARGETDURATION:)\d+/, '2')
+          response.data = gap > 0 ? list.replace('#EXTINF:', `#EXTINF:${gap},\n#EXT-X-GAP\nbefore.m4s\n#EXTINF:`) : list
+        }
         callbacks.onSuccess(response, ...rest)
       },
     })
@@ -42,6 +48,8 @@ const SETTLES_WITHIN = 8
 const BEHIND = 40
 /** Not live any more, on top of what the player keeps ready. */
 const LATE = 8
+/** At most, for full screen to close on an iPhone. */
+const CLOSING = 1000
 /** Several presses in a row are one jump. */
 const PRESSES = 400
 
@@ -57,6 +65,8 @@ export interface State {
   playing?: Playing
   trouble?: Trouble
   waiting: boolean
+  /** Wished by the person, or by the phone: the element also stops by itself
+      each time it changes stream, and says nothing when it recovers. */
   paused: boolean
   muted: boolean
   ended: boolean
@@ -81,6 +91,10 @@ export class Playback {
   #listeners = new Set<() => void>()
   #video!: HTMLVideoElement
   #hls: Hls | undefined
+  /** What was received of a film, in the time of the element. */
+  #list: LevelDetails | undefined
+  /** Where the element starts. */
+  #first = 0
   /** The number of the latest request: earlier ones are dropped. */
   #latest = 0
   /** The picture stands still until the new one is there. */
@@ -97,8 +111,6 @@ export class Playback {
   #settled = false
   /** How long a channel takes to arrive, once the server knows. */
   #delay = 0
-  /** Paused by the person, and not by a fault. */
-  #held = false
   #failures = 0
   /** Versions that failed here. */
   #avoid: number[] = []
@@ -126,13 +138,27 @@ export class Playback {
     const over = new AbortController()
     const on = (name: string, act: () => void) => video.addEventListener(name, act, over)
     on('play', () => this.#set({ paused: false }))
-    on('pause', () => { this.#settled = true; this.#set({ paused: true }) })
+    // The iPhone pauses as its full screen starts to close, and once more when it
+    // has. Who watched goes on watching.
+    let [stopped, left] = [-Infinity, -Infinity]
+    on('pause', () => {
+      if (this.#changing()) return
+      stopped = performance.now()
+      if (stopped - left < CLOSING && !this.#state.paused) return this.#play()
+      this.#settled = true
+      this.#set({ paused: true })
+    })
+    on('webkitendfullscreen', () => {
+      if (!video.paused || performance.now() - stopped > 100) return
+      left = performance.now()
+      this.#play()
+    })
     on('waiting', () => this.#set({ waiting: true }))
     on('playing', () => this.#set({ waiting: false }))
     on('canplay', () => this.#set({ waiting: false }))
     on('volumechange', () => this.#set({ muted: video.muted }))
     on('timeupdate', () => {
-      if (this.#moving) return
+      if (this.#changing()) return
       const time = this.position()
       if (this.#state.live && !this.#settled) {
         this.#behind = Math.min(this.now() - time, BEHIND)
@@ -148,6 +174,12 @@ export class Playback {
       void this.start(at > this.#newest() ? undefined : at)
     })
     for (const name of ['loadeddata', 'canplay', 'seeked']) on(name, this.#begin)
+    // Moved by the player of the phone or the lock screen, which know nothing of
+    // what was received.
+    on('seeking', () => {
+      if (this.channel || this.#moving || this.#starting || this.#received(video.currentTime) !== undefined) return
+      this.#soon(this.position(), video.currentTime)
+    })
     // hls.js says nothing when the browser's decoder gives up.
     on('error', () => { if (video.error?.code === MediaError.MEDIA_ERR_DECODE) this.#repair(true) })
     const leave = () => { if (this.#state.playing) stop(this.#state.playing.id) }
@@ -175,13 +207,17 @@ export class Playback {
 
   /** The moment at which the video element counts zero. */
   #origin() {
+    if (!this.channel) return 0
     const { playing, time } = this.#state
     return playing ? playing.at ?? (this.#zero ?? present() - this.#video.currentTime) - this.#delay : time
   }
 
+  /** The element has no picture of its own yet, or not the right one. */
+  #changing = () => this.#moving || this.#starting
+
   position = () => {
     if (this.#going) return this.#going.to
-    if (this.#moving) return this.#state.time
+    if (this.#changing()) return this.#state.time
     const at = this.#origin() + (this.#video?.currentTime ?? 0)
     return this.channel ? Math.min(at, this.now()) : at
   }
@@ -218,12 +254,17 @@ export class Playback {
 
   /** Plays from there: by default from the beginning, or a channel live. Who
       goes back on a channel says what was watched before. */
-  start = async (at?: number, audio?: number, before?: number) => {
+  start = (at?: number, audio?: number, before?: number) => {
+    this.#set({ paused: false })
+    return this.#load(at, audio, before)
+  }
+
+  /** The same, for who paused and did not ask to go on. */
+  async #load(at?: number, audio?: number, before?: number) {
     const mine = ++this.#latest
     clearTimeout(this.#going?.soon)
     this.#going = undefined
     this.#moving = true
-    this.#held = false
     // The old picture stops where it is while the new one is on its way, and the
     // server ends its stream.
     this.#video.pause()
@@ -235,7 +276,7 @@ export class Playback {
     if (answer?.data) this.#show(answer.data)
     // Nothing was kept until now.
     else if (answer?.error?.reason === 'no-replay' && at! > this.now() - NOTHING_FOR) {
-      await this.start()
+      await this.#load()
       if (this.#latest !== mine + 1) return
       this.#set({ missed: true })
       setTimeout(() => this.#set({ missed: false }), 8000)
@@ -249,17 +290,20 @@ export class Playback {
     this.#moving = false
     const live = this.channel && playing.at == null
     this.#set({ playing, live })
+    const gap = this.channel ? 0 : playing.at ?? 0
+    this.#list = undefined
+    this.#first = gap + playing.from
     const hls = new Hls({
       backBufferLength: 120, maxBufferLength: 60,
       ...live
-        ? { startPosition: -1, liveSyncDurationCount: 2 }
+        ? { startPosition: -1, liveSyncDurationCount: 2, liveDurationInfinity: true }
         : {
             // Safari can fail to start at the very first moment of a picture.
-            startPosition: playing.from + 0.05,
+            startPosition: this.#first + 0.05,
             // A list that still grows looks live to hls.js, which goes near its end
             // when the first picture is after the start: this is its beginning.
             liveSyncDurationCount: 1e6,
-            pLoader: EagerLoader as unknown as HlsConfig['pLoader'],
+            pLoader: listLoader(gap) as unknown as HlsConfig['pLoader'],
           },
     })
     this.#hls = hls
@@ -273,10 +317,24 @@ export class Playback {
       const zero = present() - details.edge
       if (this.#zero === undefined || zero < this.#zero || zero > this.#zero + 8) this.#zero = zero
     })
+    if (!this.channel) {
+      hls.on(Hls.Events.LEVEL_UPDATED, (_, { details }) => { this.#list = details })
+      // All of it, and not only what was received.
+      const { duration } = playing
+      if (duration) hls.on(Hls.Events.MEDIA_ATTACHED, (_, { mediaSource }) => { if (mediaSource?.readyState === 'open') mediaSource.duration = duration })
+    }
+    // hls.js empties the element and fills it again when a part does not fit. That
+    // stops it without a word: it starts once more, about where it was.
+    let again = false
+    hls.on(Hls.Events.MEDIA_DETACHING, () => {
+      if (!this.#starting) this.#first = Math.max(0, this.#video.currentTime - 1)
+      this.#starting = again = true
+    })
     // The sound can start a little before the picture, and Safari waits for one.
+    // The part that did not fit is left out: then it would wait for ever.
     hls.on(Hls.Events.FRAG_BUFFERED, () => {
       const v = this.#video
-      if (this.#starting && !v.seeking && v.buffered.length > 0 && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0) + 0.05
+      if (this.#starting && (again || !v.seeking) && v.buffered.length > 0 && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0) + 0.05
     })
     hls.on(Hls.Events.ERROR, (_, e) => {
       // "Not found" is the server saying that the stream failed. hls.js would
@@ -292,10 +350,15 @@ export class Playback {
       moved while it starts, its time can stay still for ever. */
   #begin = () => {
     const v = this.#video
-    if (!this.#starting || v.readyState < v.HAVE_CURRENT_DATA || v.seeking || v.currentTime < (this.#state.playing?.from ?? 0)) return
+    if (!this.#starting || v.readyState < v.HAVE_CURRENT_DATA || v.seeking || v.currentTime < this.#first) return
     this.#starting = false
+    if (!this.#state.paused) this.#play()
+  }
+
+  #play() {
+    this.#set({ paused: false })
     // Some browsers want a press first.
-    if (!this.#held) v.play().catch((e: DOMException) => { if (e.name === 'NotAllowedError') this.#set({ paused: true, waiting: false }) })
+    this.#video.play().catch((e: DOMException) => { if (e.name === 'NotAllowedError') this.#set({ paused: true, waiting: false }) })
   }
 
   #repair(picture: boolean) {
@@ -308,7 +371,7 @@ export class Playback {
     if (picture && this.#failures === 1) return this.#hls?.recoverMediaError()
     // The decoder can also break by itself, whatever it is given.
     if (!picture || this.#failures > 3) this.#avoid.push(playing.version)
-    if (picture) void this.start(this.#from(this.position()))
+    if (picture) void this.#load(this.#from(this.position()))
     else void this.#replace()
   }
 
@@ -327,19 +390,21 @@ export class Playback {
     if (over()) return void (playing && stop(playing.id))
     if (playing) this.#show(playing)
     // Perhaps it was only a bad moment: once more, now that nothing is left.
-    else void this.start(this.#from(this.position()))
+    else void this.#load(this.#from(this.position()))
   }
 
   /** Where this moment is in what was received, if it is there. */
   #received(moment: number) {
+    if (this.#moving) return
+    if (!this.channel) return this.#list && moment >= (this.#state.playing?.at ?? 0) && moment <= this.#list.edge ? moment : undefined
     const { seekable } = this.#video
-    if (this.#moving || seekable.length === 0) return
+    if (seekable.length === 0) return
     const inside = moment - this.#origin()
     if (inside >= seekable.start(0) && inside <= seekable.end(0)) return inside
   }
 
-  /** Moves inside what was received, or asks for a stream from there. Close to
-      the present is not live: that is `toLive`. */
+  /** Moves inside what was received, or asks for a stream from there, and plays.
+      Close to the present is not live: that is `toLive`. */
   seek = (to: number) => {
     clearTimeout(this.#going?.soon)
     const from = this.#going?.from ?? this.position()
@@ -360,6 +425,11 @@ export class Playback {
     if (past && by > 0 && from > this.#newest() - 2) return this.toLive()
     const to = Math.max(this.oldest(), Math.min(from + by, this.channel && !past ? Infinity : this.#newest()))
     if (this.#received(to) !== undefined || (this.channel && !past && by > 0)) return this.seek(to)
+    this.#soon(from, to)
+  }
+
+  /** Goes there once nobody asks for another moment. */
+  #soon(from: number, to: number) {
     clearTimeout(this.#going?.soon)
     this.#going = { from: this.#going?.from ?? from, to, soon: setTimeout(() => this.seek(to), PRESSES) }
     this.#set({ time: to })
@@ -368,16 +438,23 @@ export class Playback {
   #move(to: number) {
     this.#settled = true
     this.#video.currentTime = to
-    this.#set({ time: this.position(), ended: false })
+    this.#set({ time: this.#origin() + to, ended: false })
+    if (this.#starting) this.#set({ paused: false })
+    else this.#play()
   }
+
+  video = () => this.#video
 
   toggle = () => {
     const v = this.#video
-    this.#held = !v.paused
-    if (!v.paused) return v.pause()
+    const paused = !this.#state.paused
+    this.#set({ paused })
+    if (paused) return v.pause()
+    // It plays once it is there.
+    if (this.#changing()) return
     // Paused for longer than the server remembers.
     if (this.#state.live && v.seekable.length > 0 && v.currentTime < v.seekable.start(0)) void this.start(this.#from(this.position()))
-    else void v.play().catch(() => {})
+    else this.#play()
   }
 
   toLive = () => {
@@ -386,7 +463,6 @@ export class Playback {
     const edge = this.#hls?.liveSyncPosition
     if (!this.#state.live || this.#moving || edge == null) return void this.start()
     this.#move(edge)
-    if (this.#video.paused) this.toggle()
   }
 
   mute = () => { this.#video.muted = !this.#video.muted }
@@ -400,14 +476,14 @@ export class Playback {
   chooseQuality = (quality?: Quality) => {
     const changes = quality !== Playback.quality && quality !== this.#state.playing?.quality
     Playback.quality = quality
-    if (changes) void this.start(this.#from(this.position()))
+    if (changes) void this.#load(this.#from(this.position()))
   }
 
   chooseSound = (index: number) => {
     const { playing } = this.#state
     if (!playing || index === playing.audio_playing) return
     this.#sound = playing.audio.find((track) => track.index === index)?.language ?? undefined
-    void this.start(this.#from(this.position()), index)
+    void this.#load(this.#from(this.position()), index)
   }
 }
 

@@ -1,0 +1,90 @@
+import { useQuery } from '@tanstack/react-query'
+import { Play, Tv } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { queries, type Programme, type Title } from './api'
+import { present } from './clock'
+import { useMe, useSpeech } from './me'
+import { Choices, Failed, Message, playPath } from './parts'
+import { dayOf, fromStart, OnAir, ProgrammeSheet, stateOf } from './programme'
+
+/** Inside the player: what plays, and how to play something else there. */
+export interface Inside {
+  /** A moment of the programme that is watched. */
+  at: number
+  /** Without a programme: live. */
+  play: (programme?: Programme) => void
+}
+
+/** What a channel showed and will show, by day. It opens where the picture is,
+    or on what is on now. */
+export const Guide = memo(function Guide({ id, channel, inside }: { id: string; channel?: Title; inside?: Inside }) {
+  const t = useSpeech()
+  const { profile } = useMe()
+  const schedule = useQuery(queries.schedule(profile.id, id))
+  const [now, setNow] = useState(present)
+  useEffect(() => {
+    const every = setInterval(() => setNow(present()), 30_000)
+    return () => clearInterval(every)
+  }, [])
+  const [chosen, setChosen] = useState<string>()
+  const [open, setOpen] = useState<Programme>()
+  const days = useMemo(() => [...Map.groupBy(schedule.data?.programmes ?? [], (p) => dayOf(p.start))].sort(([a], [b]) => a - b), [schedule.data])
+
+  if (schedule.isError) return <Failed retry={() => void schedule.refetch()} />
+  if (!schedule.data) return <div className="programmes" aria-hidden="true">{Array.from({ length: 7 }, (_, i) => <div key={i} className="skeleton programme" />)}</div>
+  if (days.length === 0) return <Message icon={<Tv />} title={t.noGuide} />
+
+  const at = inside?.at ?? now
+  // After midnight, it can still be a programme of the evening before.
+  const current = schedule.data.programmes.find((p) => p.start <= at && at < p.stop)
+  const here = String(dayOf(current?.start ?? at))
+  const day = chosen ?? (days.some(([d]) => String(d) === here) ? here : String(days[0]![0]))
+  const shown = days.find(([d]) => String(d) === day)?.[1] ?? []
+  return (
+    <>
+      <div className="days"><Choices of={days.map(([d]) => ({ id: String(d), text: t.day(d) }))} value={day} choose={setChosen} label={t.guide} /></div>
+      <ol className="programmes" key={day}>
+        {shown.map((p) => <OneProgramme key={p.start} id={id} programme={p} current={p === current} now={now} replayDays={schedule.data.replay_days} play={inside?.play} open={setOpen} />)}
+      </ol>
+      {open && channel && <ProgrammeSheet channel={channel} replayDays={schedule.data.replay_days} programme={open} close={() => setOpen(undefined)} />}
+    </>
+  )
+})
+
+/** What is watched is what people look for first, often far down the day. */
+function centre(li: HTMLElement) {
+  const list = li.closest('.player-guide .programmes')
+  if (list) list.scrollTop += li.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - li.offsetHeight) / 2
+  else if (li.getBoundingClientRect().bottom > innerHeight) li.scrollIntoView({ block: 'center' })
+}
+
+function OneProgramme({ id, programme: p, current, now, replayDays, play, open }: { id: string; programme: Programme; current: boolean; now: number; replayDays: number; play?: Inside['play']; open: (p: Programme) => void }) {
+  const t = useSpeech()
+  const { when, kept } = stateOf(p, replayDays, now)
+  const on = when === 'on'
+  const show = useCallback((li: HTMLLIElement | null) => { if (current && li) centre(li) }, []) // eslint-disable-line -- only when the list appears
+  const text = (
+    <>
+      <span className="programme-time">{t.time(p.start)}</span>
+      <span className="programme-text">
+        <span className="programme-name">{p.title}</span>
+        {p.subtitle && <span className="quiet">{p.subtitle}</span>}
+        {p.description && <span className="programme-plot">{p.description}</span>}
+        {on && <OnAir now={p} />}
+        {on && play && <span className="is-live">{t.isLive}</span>}
+      </span>
+    </>
+  )
+  const icon = <Play className="programme-play" fill="currentColor" aria-hidden="true" />
+  return (
+    <li ref={show} className="programme" data-on={current} aria-current={current || undefined}>
+      {play
+        ? on || kept ? <button className="programme-link" onClick={() => play(on ? undefined : p)}>{text}{!on && !current && icon}</button> : <div className="programme-link quiet">{text}</div>
+        : on ? <Link to={playPath(id)} className="programme-link">{text}</Link>
+          : kept ? <Link to={fromStart(id, p)} className="programme-link">{text}{icon}</Link>
+            : <button className="programme-link quiet" onClick={() => open(p)}>{text}</button>}
+      {on && kept && (play ? <button className="button" onClick={() => play(p)}>{t.fromStart}</button> : <Link to={fromStart(id, p)} className="button">{t.fromStart}</Link>)}
+    </li>
+  )
+}

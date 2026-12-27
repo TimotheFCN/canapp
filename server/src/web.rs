@@ -603,7 +603,12 @@ async fn play(
 ) -> Result<Response, Failure> {
     // In its own task, so that a person who leaves early does not leave a
     // stream half started.
-    let playing = tokio::spawn(async move { app.players.play(view.viewer, request, &app.refresher).await }).await??;
+    let playing = tokio::spawn(async move {
+        // The language it was made in decides which sound is the original one.
+        app.metadata.ask_about(&request.title).await;
+        app.players.play(view.viewer, request, &app.refresher).await
+    });
+    let playing = playing.await??;
     Ok(match playing {
         Ok(playing) => Json(playing).into_response(),
         Err(refusal) => (StatusCode::CONFLICT, Json(refusal)).into_response(),

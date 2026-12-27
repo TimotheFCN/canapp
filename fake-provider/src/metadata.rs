@@ -151,7 +151,7 @@ fn describe(t: &Title, language: &str) -> Value {
     };
     let ratings = if t.kind == "movie" { "release_dates" } else { "content_ratings" };
     json!({
-        "id": t.id, field: name, original: t.original, date: format!("{}-01-06", t.year), "original_language": "xx",
+        "id": t.id, field: name, original: t.original, date: format!("{}-01-06", t.year), "original_language": if t.id == 19 { "fr" } else { "en" },
         "overview": if french { format!("L'histoire de « {} ».", t.name) } else { String::new() },
         "runtime": t.minutes, "genres": [{"id": t.genre, "name": "?"}], "adult": t.adult, "vote_count": 100,
         "poster_path": format!("/poster-{}.jpg", t.id), "backdrop_path": null,

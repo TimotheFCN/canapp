@@ -195,8 +195,21 @@ Nothing about a country is written in code.
   they are optional.
 - Guide times are stored in UTC and shown in the device's time zone.
 - Texts of the web app are typed: a language that misses one does not compile.
+- They use the words of streaming apps ("Profile", "Audio and subtitles",
+  "Loading…"), each written in its own language rather than translated. No sentence
+  explains what is clear without it, and the app does not speak of itself.
 - Later: right-to-left languages, titles and descriptions in each profile's
-  language, channel numbers.
+  language.
+- No channel numbers. They are only the same for everybody for some thirty free
+  channels in a few countries; each operator has its own for the rest, and the only
+  complete lists found are paid and may not be used by an app like this one.
+- A channel is from the country of its source only if its name says nothing else.
+  "DE-4K | ..." is from Germany, and a mark nobody knows ("HINDI | ...") puts it
+  with the other countries, the last of the list.
+- No channel is named in the code. One without programmes that has the name of a
+  programme of another channel of its country carries only that show: it goes with
+  the non-stop channels. On a real source this finds 16 channels of 11,000, all of
+  one show. In every list, channels without programmes come after the others.
 
 ### Adult content
 
@@ -381,6 +394,9 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
   second is.
 - The player moves there first and plays after: Safari can stand still when it is
   moved while it starts.
+- "Paused" is what the person asked, never what the video element says. The element
+  stops at each change of stream, and hls.js empties it when a part does not fit:
+  nothing tells either, and the player plays again by itself.
 - Not solved: when whole pictures are followed by some that lean on the group
   before ("open" groups), Safari damages the picture where a new part starts.
   Seen with a pretend channel in the simulator, not with a real one.
@@ -395,6 +411,10 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
 - By default: the sound of the person's language and country, without audio
   description. With it, the subtitles for only the foreign parts, if there are
   any; with a sound in another language, the complete ones.
+- Who prefers the original sound hears the language the film was made in, which the
+  metadata service knows; without it, English among several. If the file has
+  neither, what the person understands. Never just the first track, which is
+  often the one of the country the file comes from.
 - Jumping inside what was received is immediate. Further away, the server starts
   again from there, at the nearest key frame before. Subtitles keep the film's
   own times, and the server measures where the playlist really starts, so that
@@ -407,18 +427,51 @@ For everyone at home, including people who do not like computers.
 - Four places, always visible, always named: home, live, films, series. Search
   and the profile are apart.
 - One main button per screen, in the only bright colour. Yellow means "act here"
-  or "selected", nothing else.
+  or shows how far something is. What is chosen is white: a white pill among a
+  few, a mark in a list.
+- What is on the screen lights the room: a film, a channel or a platform colours
+  the whole page, and a person their own pages. It is one picture of 48 points,
+  painted once and made as large as the screen.
+- Surfaces are quiet: no rims, shine, glow or gradients on buttons and panels.
+  The pictures are what shines. What stays while the page moves under it (the bar
+  at the top, the places at the bottom of a phone, a menu) is dark glass: one
+  tint and one blur, with straight edges and without a fade.
+- iPhones come first when it is about speed, and Safari draws differently from
+  Chrome: measure there. No blur, mask or filter on what scrolls, at most the two bars and
+  one menu of glass at a time, and movements only of `transform` and `opacity`.
+  WebKit for Linux does not draw glass at all: look at it on a simulator.
+- The place where one is stays marked inside it: a film is among the films.
+- One kind of menu for every choice: it grows from its button on a large screen,
+  comes from below on a phone, where it can be pulled down, and from the side on
+  a phone held sideways. The names are short, without a sentence under them.
+- Settings are lines in groups. A line shows its value and opens its choice, which
+  is saved at once.
 - Words before icons. Text of 17 px or more, targets of 44 px or more.
-- Technical words only where someone asked for them ("Choose a version").
+- Technical words only where someone asked for them, and second. For the versions
+  of a film, the questions are which language, then which quality. Several files
+  that answer the same are one line, with the others behind it.
 - Every problem says what happened and what to do next.
-- Movement explains: a poster travels to its page and back, sheets come from where
+- Movement explains: a poster travels to its page, sheets come from where
   they were opened. Nothing moves by itself. Reduced motion is respected.
+- The controls of the player lie on the picture itself: a thin line and one row of
+  buttons without a panel. The line of a channel has no names, which overlap as
+  soon as programmes are short: they appear under the hand.
+- Around the line and the buttons, nothing is pressed: a press that misses the line
+  by a little must not pause the picture behind.
+- The programmes of a channel open in the player, at the one that is watched:
+  beside the picture, and they stay to try another; under it on a phone held
+  upright, where they give their place back to the buttons.
+- Sound and subtitles are two tabs that say what is chosen in both, never two
+  lists that look the same one after the other.
 - The keyboard's media keys and the lock screen control the player.
 - On a phone held upright, the controls are under the picture and always there.
   On its side they are over the picture, and leave like everywhere else.
-- iPhones only put the bare video in full screen: same size when the phone does
-  not turn, and none of our controls. There, full screen is the player turned on
-  its side.
+- Full screen on an iPhone is the phone's own player, the same in every browser. It
+  only knows the video element, so that one tells the truth: its time is that of
+  the film (a gap in the playlist stands for what is before the start), its length
+  is that of the whole film, and it carries the subtitles. A jump to what was not
+  received asks for another stream. iOS pauses twice while it closes: who watched
+  goes on watching.
 - Dark only for now, like a room where one watches television.
 
 ## Event channels (version 1)

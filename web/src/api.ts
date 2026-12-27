@@ -138,7 +138,8 @@ export const queries = {
     queryKey: ['search', profile, q, kind, home],
     queryFn: () => need(api.GET('/api/search', { params: { query: { profile, q, kind, home, limit: 30 } } })),
   }),
-  offered: (profile: number, kind: Kinds, platform: number, sort: Sort) => queryOptions({
+  /** On one platform, or on all. */
+  offered: (profile: number, kind: Kinds, platform: number | undefined, sort: Sort) => queryOptions({
     queryKey: ['offered', profile, kind, platform, sort],
     queryFn: () => need(api.GET('/api/search', { params: { query: { profile, kind, platform, sort, limit: 30 } } })),
   }),
