@@ -1,0 +1,34 @@
+# Working on Canapp
+
+Canapp is a self-hosted live TV, film and series service: a Rust server
+(`server/`) that turns subscriptions into one catalogue and relays streams, and
+thin apps (`apps/`) that show what it returns. `packages/api` is the contract
+between them; `tools/fake-provider` stands in for real sources. `docs/` explains
+behaviour and the reasons for it.
+
+## Commands
+
+From the repository root, with pnpm (never npm or yarn):
+
+- `pnpm check`: formatting, lints and type checks for TypeScript and Rust. Must pass.
+- `pnpm fix`: formats and applies safe fixes.
+- `pnpm test`: all tests. Prefer one file while iterating: `cargo test -p canapp --test <file>`.
+- `pnpm api`: after changing the server's API. Never edit `packages/api/openapi.json` or `src/schema.ts` by hand.
+- `pnpm dev`: fake provider, server and web app on http://127.0.0.1:5180.
+
+The machine may be shared: stop the servers you start.
+
+## Rules
+
+- The server decides, the apps show. Logic about versions, languages, rights or
+  stream limits belongs in the server.
+- No country, provider or channel name in code: naming rules are data, in `rules.toml`.
+- Never use a real subscription, login or TMDB key in tests or docs.
+- Interface texts exist in every language of `apps/web/src/i18n`. Use the words a
+  streaming app would use, without explanatory sentences.
+- The web player has deliberate workarounds for Safari and iOS: read its comments
+  before simplifying it.
+- Comments say why. Do not restate the code or describe your change in comments.
+- Update the `docs/` page whose behaviour you change, in the same change.
+- Commit messages are one sentence about what changes for the person using
+  Canapp, in the style of `git log`.
