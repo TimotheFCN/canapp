@@ -85,6 +85,8 @@ export class Playback {
   #latest = 0
   /** The picture stands still until the new one is there. */
   #moving = true
+  /** The new stream was not played yet. */
+  #starting = false
   /** Where the presses on a button lead, until they are over. */
   #going: { from: number; to: number; soon: ReturnType<typeof setTimeout> } | undefined
   /** Live: the moment at which the video element counts zero. */
@@ -145,8 +147,7 @@ export class Playback {
       const at = Math.ceil(this.position() / 60) * 60
       void this.start(at > this.#newest() ? undefined : at)
     })
-    // Some browsers only start after a press.
-    on('loadeddata', () => { if (!this.#held) video.play().catch(() => this.#set({ paused: true, waiting: false })) })
+    for (const name of ['loadeddata', 'canplay', 'seeked']) on(name, this.#begin)
     // hls.js says nothing when the browser's decoder gives up.
     on('error', () => { if (video.error?.code === MediaError.MEDIA_ERR_DECODE) this.#repair(true) })
     const leave = () => { if (this.#state.playing) stop(this.#state.playing.id) }
@@ -229,15 +230,8 @@ export class Playback {
     this.#hls?.stopLoad()
     const live = this.channel && at === undefined
     this.#set({ waiting: true, trouble: undefined, missed: false, ended: false, live, time: at ?? (this.channel ? this.now() : 0) })
-    let answer = await this.#ask(at, audio, before)
+    const answer = await this.#ask(at, audio, before)
     if (mine !== this.#latest) return void (answer?.data && stop(answer.data.id))
-    // A few seconds are missing there, and it starts after them: what comes
-    // before them starts at the whole minute.
-    if (before !== undefined && (answer?.data?.at ?? 0) >= before - 1) {
-      stop(answer!.data!.id)
-      answer = await this.#ask(Math.floor(at! / 60) * 60, audio, before)
-      if (mine !== this.#latest) return void (answer?.data && stop(answer.data.id))
-    }
     if (answer?.data) this.#show(answer.data)
     // Nothing was kept until now.
     else if (answer?.error?.reason === 'no-replay' && at! > this.now() - NOTHING_FOR) {
@@ -256,10 +250,20 @@ export class Playback {
     const live = this.channel && playing.at == null
     this.#set({ playing, live })
     const hls = new Hls({
-      startPosition: live ? -1 : 0, liveSyncDurationCount: 2, backBufferLength: 120, maxBufferLength: 60,
-      ...(!live && { pLoader: EagerLoader as unknown as HlsConfig['pLoader'] }),
+      backBufferLength: 120, maxBufferLength: 60,
+      ...live
+        ? { startPosition: -1, liveSyncDurationCount: 2 }
+        : {
+            // Safari can fail to start at the very first moment of a picture.
+            startPosition: playing.from + 0.05,
+            // A list that still grows looks live to hls.js, which goes near its end
+            // when the first picture is after the start: this is its beginning.
+            liveSyncDurationCount: 1e6,
+            pLoader: EagerLoader as unknown as HlsConfig['pLoader'],
+          },
     })
     this.#hls = hls
+    this.#starting = true
     this.#zero = undefined
     this.#behind = 0
     this.#settled = false
@@ -269,6 +273,11 @@ export class Playback {
       const zero = present() - details.edge
       if (this.#zero === undefined || zero < this.#zero || zero > this.#zero + 8) this.#zero = zero
     })
+    // The sound can start a little before the picture, and Safari waits for one.
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      const v = this.#video
+      if (this.#starting && !v.seeking && v.buffered.length > 0 && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0) + 0.05
+    })
     hls.on(Hls.Events.ERROR, (_, e) => {
       // "Not found" is the server saying that the stream failed. hls.js would
       // ask twice more, which takes three seconds.
@@ -277,6 +286,16 @@ export class Playback {
     })
     hls.loadSource(playing.address)
     hls.attachMedia(this.#video)
+  }
+
+  /** Plays once the element stands on the moment to start at: when Safari is
+      moved while it starts, its time can stay still for ever. */
+  #begin = () => {
+    const v = this.#video
+    if (!this.#starting || v.readyState < v.HAVE_CURRENT_DATA || v.seeking || v.currentTime < (this.#state.playing?.from ?? 0)) return
+    this.#starting = false
+    // Some browsers want a press first.
+    if (!this.#held) v.play().catch((e: DOMException) => { if (e.name === 'NotAllowedError') this.#set({ paused: true, waiting: false }) })
   }
 
   #repair(picture: boolean) {
@@ -303,7 +322,7 @@ export class Playback {
     const next = this.#from(Math.max(0, this.#origin() + receivedUntil(v) - 1))
     const playing = (await this.#ask(next))?.data
     // A live channel is behind already, so it changes at once.
-    const until = !playing ? Infinity : playing.at != null ? playing.at - this.#origin() : 0
+    const until = !playing ? Infinity : playing.at != null ? playing.at + playing.from - this.#origin() : 0
     while (!over() && v.currentTime < until && receivedUntil(v) - v.currentTime > 0.3) await new Promise((done) => setTimeout(done, 100))
     if (over()) return void (playing && stop(playing.id))
     if (playing) this.#show(playing)

@@ -2,8 +2,9 @@
 //! trying another one when it fails.
 
 use crate::catalogue::Shared;
-use crate::clock::{Clock, Clocks};
+use crate::clock::{Clock, Clocks, since};
 use crate::entry::Kind;
+use crate::pictures::Wanted;
 use crate::refresh::Refresher;
 use crate::relay::{Address, Enough, Relay, Sent};
 use crate::rules::{Purpose, Quality};
@@ -74,6 +75,9 @@ pub struct Playing {
     /// before what was asked, where the picture can start. Nothing for a channel
     /// that is watched live.
     pub at: Option<f64>,
+    /// Where to start watching, in seconds from there. There may be no picture
+    /// before.
+    pub from: f64,
     /// How many seconds late a channel is received live, if that is known. What
     /// was `now - delay` is on.
     pub delay: Option<f64>,
@@ -119,10 +123,11 @@ struct Stream {
     media: tokio::sync::OnceCell<Option<Media>>,
     /// The source refuses to go on.
     lost: Arc<AtomicBool>,
-    /// The moment of a channel at which it was cut.
-    from: std::sync::OnceLock<f64>,
-    /// `Playing::at`, once there is a picture.
-    at: tokio::sync::OnceCell<f64>,
+    /// The moments of a channel at which its first picture was shown, and to
+    /// start at.
+    from: std::sync::OnceLock<(f64, f64)>,
+    /// `Playing::at` and `Playing::from`, once there is a picture.
+    placed: tokio::sync::OnceCell<(f64, f64)>,
     /// The number of the last part a viewer asked for.
     watched: AtomicU32,
 }
@@ -153,8 +158,6 @@ struct State {
     requests: HashMap<String, u64>,
     asked: u64,
     media: HashMap<(i64, String), Media>,
-    /// Channels that need a longer look before a whole picture comes.
-    slow_pictures: HashSet<i64>,
     clocks: Clocks,
     /// The clocks of the sources, by address.
     zones: HashMap<String, TimeZone>,
@@ -268,7 +271,8 @@ impl Stream {
         if self.past() && ended && !self.lost.load(Ordering::Relaxed) {
             return Some(list);
         }
-        let received = self.at.get().unwrap_or(&0.0) + parts(&list).map(|(_, length)| length).sum::<f64>();
+        let received =
+            self.placed.get().map_or(0.0, |(at, _)| *at) + parts(&list).map(|(_, length)| length).sum::<f64>();
         let whole = match self.media.get().and_then(|m| m.as_ref()?.duration) {
             // The end of the picture is not exactly that of the file.
             Some(length) => received + f64::max(20.0, f64::from(length) * 0.02) >= f64::from(length),
@@ -522,8 +526,8 @@ impl Players {
                 }
                 Ok(None) => unsupported = true,
                 Err(_) if replaced() => {}
-                // Sources change their channels at any time.
-                Err(e) if e.is::<NoPicture>() && origin.kind == Kind::Live && self.look_again(version.id, known) => {
+                // Sources change the tracks of a channel at any time.
+                Err(e) if e.is::<NoPicture>() && origin.kind == Kind::Live && self.forget(version.id, known) => {
                     sure += usize::from(version.doubt.is_none());
                     versions.push(version);
                 }
@@ -564,12 +568,11 @@ impl Players {
         }))
     }
 
-    /// Says whether another look at a channel could help: at its tracks if they
-    /// were `known` before it was started, then a longer one.
-    fn look_again(&self, version: i64, known: bool) -> bool {
-        let mut state = self.state.lock().unwrap();
-        state.media.retain(|(id, _), _| *id != version);
-        known || state.slow_pictures.insert(version)
+    /// Forgets the tracks of a version. Says whether they were `known` before it
+    /// was started, and not only found out then.
+    fn forget(&self, version: i64, known: bool) -> bool {
+        self.state.lock().unwrap().media.retain(|(id, _), _| *id != version);
+        known
     }
 
     async fn zone(&self, login: &Login) -> Result<TimeZone> {
@@ -612,7 +615,7 @@ impl Players {
             media: tokio::sync::OnceCell::new(),
             lost: Arc::default(),
             from: std::sync::OnceLock::new(),
-            at: tokio::sync::OnceCell::new(),
+            placed: tokio::sync::OnceCell::new(),
             watched: AtomicU32::new(0),
         });
         state.streams.push(stream.clone());
@@ -658,17 +661,17 @@ impl Players {
                 return anyhow::Ok(None);
             }
             wait_for_picture(stream, chosen.patience).await?;
-            let from = match stream.start {
-                Start::Live => None,
-                Start::Past(_) => stream.from.get().copied(),
-                Start::Film(_) => Some(0.0),
+            let place = async || {
+                let beginning = beginning(&stream.folder).await?;
+                let picture = beginning.picture - beginning.playlist;
+                anyhow::Ok(match stream.from.get() {
+                    Some((shown, start)) => (shown - picture, start - shown + picture),
+                    None => (beginning.playlist, picture),
+                })
             };
-            let at = match from {
-                Some(from) => {
-                    let first = async || beginning(&stream.folder).await.map(|t| from + t);
-                    Some(*stream.at.get_or_try_init(first).await?)
-                }
-                None => None,
+            let at = match stream.start {
+                Start::Live => None,
+                Start::Past(_) | Start::Film(_) => Some(*stream.placed.get_or_try_init(place).await?),
             };
             Ok(media.map(|m| (m, at)))
         };
@@ -679,7 +682,8 @@ impl Players {
                     address: format!("/api/stream/{viewer}/{PLAYLIST}"),
                     id: viewer,
                     version: chosen.version,
-                    at,
+                    at: at.map(|(at, _)| at),
+                    from: at.map_or(0.0, |(_, from)| from),
                     delay: self.state.lock().unwrap().clocks.delay(chosen.version),
                     duration: media.duration,
                     quality: Quality::Sd,
@@ -734,9 +738,10 @@ impl Players {
                     return Err(e);
                 }
             };
+            let first = kept.as_ref().and_then(|kept| kept.first);
             let (file, later) = {
                 let clocks = &mut self.state.lock().unwrap().clocks;
-                let file = kept.map(|kept| clocks.start_of(chosen.version, cut.file, kept.first));
+                let file = kept.map(|_| clocks.start_of(chosen.version, cut.file, first));
                 // Live was not when the player believed.
                 let later = chosen.request.delay.and_then(|believed| Some(clocks.delay(chosen.version)? - believed));
                 (file, later.unwrap_or(0.0))
@@ -751,22 +756,55 @@ impl Players {
                 continue;
             }
             corrected = true;
-            let Some(file) = file.filter(|file| before.is_none_or(|before| *file < before - 1.0)) else {
+            let is_before = |moment: f64| before.is_none_or(|before| moment < before - 1.0);
+            let found = match file.filter(|file| is_before(*file)) {
+                Some(file) => {
+                    // Before what is missing: from the start of the last minute there is.
+                    let wished = if cut.file == right.file { Cut::soon(file, wished) } else { file };
+                    let found = self.find(stream, chosen, &line, first.map(|first| (first, wished - file))).await;
+                    match found {
+                        Ok(found) => found.map(|(picture, start)| (file + picture, file + start)),
+                        Err(e) => {
+                            self.relay.close(&line).await;
+                            return Err(e);
+                        }
+                    }
+                }
+                None => None,
+            };
+            let Some(found) = found.filter(|(_, start)| is_before(*start)) else {
                 self.relay.close(&line).await;
                 // A few seconds back from live must not become a quarter of an hour.
                 let step = further.next().filter(|step| *step <= 4 || wished < (now() - LATELY) as f64);
                 let step = step.context("nothing was kept there")? * 60;
                 let file = cut.file + if before.is_some() { -step } else { step };
                 anyhow::ensure!(file < now(), "nothing was kept since");
-                start = Start::Past(Cut { file, skip: 0 });
+                start = Start::Past(Cut { file });
                 continue;
             };
-            let skip = (wished - file).clamp(0.0, ((now() as f64 - file) / 4.0).max(0.0)) as i64;
-            // Before what is missing: from the start of the last minute there is.
-            let skip = if cut.file == right.file { skip } else { 0 };
-            let _ = stream.from.set(file + skip as f64);
-            return Ok((line, address, Start::Past(Cut { skip, ..cut })));
+            let _ = stream.from.set(found);
+            return Ok((line, address, start));
         }
+    }
+
+    /// Finds the whole picture to start with for a moment of a recording, both
+    /// counted from its start. `first` is what its clock says there: without one,
+    /// it is watched from its start.
+    async fn find(
+        &self,
+        stream: &Stream,
+        chosen: &Chosen<'_>,
+        line: &str,
+        wished: Option<(f64, f64)>,
+    ) -> Result<Option<(f64, f64)>> {
+        let Some((first, after)) = wished else { return Ok(Some((0.0, 0.0))) };
+        let wanted = Wanted { time: first + after, back: chosen.request.before.is_some() };
+        let found = tokio::select! {
+            found = tokio::time::timeout(chosen.patience, self.relay.start_at(line, wanted)) => found,
+            () = stream.stop.cancelled() => anyhow::bail!("not wanted any more"),
+        };
+        let found = found.context("the source is too slow")??;
+        Ok(found.map(|found| (since(first, found.picture), since(first, found.start))))
     }
 
     /// Looks at the file, then starts repackaging it.
@@ -783,19 +821,18 @@ impl Players {
         // Any past moment is like the others of the channel.
         let key = (chosen.version, format!("{}{}", chosen.remote_id, if stream.past() { " again" } else { "" }));
         let known = self.state.lock().unwrap().media.get(&key).cloned();
-        let longer = self.state.lock().unwrap().slow_pictures.contains(&chosen.version);
         let rules = self.store.read().rules.clone();
         let media = match known {
             Some(media) => Ok(media),
             None => tokio::select! {
-                media = look_at(&address, start, longer, chosen.patience, &rules) => media,
+                media = look_at(&address, start, chosen.patience, &rules) => media,
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             },
         };
         let command = match &media {
             Ok(media) if chosen.request.codecs.contains(&media.codec) => {
                 self.state.lock().unwrap().media.insert(key, media.clone());
-                Some(repackage(&address, start, longer, media, chosen.audio(media), &stream.folder))
+                Some(repackage(&address, start, media, chosen.audio(media), &stream.folder))
             }
             _ => None,
         };

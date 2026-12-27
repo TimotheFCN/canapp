@@ -145,6 +145,13 @@ impl House {
 /// What came over the network, so that the tests see what an app sees.
 #[derive(Debug)]
 struct Playing(Value);
+
+impl Playing {
+    /// What is shown first.
+    fn moment(&self) -> f64 {
+        self.0["at"].as_f64().unwrap() + self.0["from"].as_f64().unwrap()
+    }
+}
 #[derive(Debug)]
 struct Refused(Value);
 
@@ -452,9 +459,10 @@ async fn a_channel_can_be_watched_from_a_past_moment() {
     let minute = old["start"].as_i64().unwrap() / 60 * 60;
     for moment in [minute, minute + 1830] {
         let playing = house.play(json!({"profile": 1, "title": channel, "at": moment})).await.unwrap();
-        assert_near(playing.0["at"].as_f64().unwrap(), moment as f64);
+        assert_near(playing.moment(), moment as f64);
         let asked = *house.connections.replays().last().unwrap();
-        assert_eq!(asked, (moment / 60 * 60, 180), "on the clock of the source");
+        // The minute before, if a whole picture may only be there.
+        assert_eq!(asked, ((moment - 12) / 60 * 60, 180), "on the clock of the source");
     }
     assert_eq!(house.connections.counts().refused, 0);
 
@@ -478,24 +486,24 @@ async fn a_past_moment_is_told_by_the_clock_of_the_channel() {
     let moment = now();
     let playing = house.play(ask(Some(moment - 10), Some(0.0))).await.unwrap();
     // So close to the present, it can start a little early.
-    let at = playing.0["at"].as_f64().unwrap();
+    let at = playing.moment();
     assert!((moment as f64 - 145.0..moment as f64 - 98.0).contains(&at), "{at} at {moment}");
     assert_near(playing.0["delay"].as_f64().unwrap(), 90.0);
     let replays = house.connections.replays().len();
     let playing = house.play(ask(Some(moment - 400), playing.0["delay"].as_f64())).await.unwrap();
-    assert_near(playing.0["at"].as_f64().unwrap(), moment as f64 - 400.0);
+    assert_near(playing.moment(), moment as f64 - 400.0);
     assert_eq!(house.connections.replays().len(), replays + 1, "now it is known");
 
     // The source says nothing about its hole.
     let playing = house.play(ask(Some(hour + 65), None)).await.unwrap();
-    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 + 240.0);
+    assert_near(playing.moment(), hour as f64 + 240.0);
     // Who goes back is not brought to the same place again.
     let mut back = ask(Some(hour + 230), None);
     back["before"] = json!(hour + 240);
     let playing = house.play(back).await.unwrap();
-    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 - 240.0);
+    assert_near(playing.moment(), hour as f64 - 240.0);
     let playing = house.play(ask(Some(hour + 300), None)).await.unwrap();
-    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 + 300.0);
+    assert_near(playing.moment(), hour as f64 + 300.0);
     let live = house.play(ask(None, None)).await.unwrap();
     assert_near(live.0["delay"].as_f64().unwrap(), 90.0);
     assert_eq!(house.connections.counts().refused, 0);
@@ -556,7 +564,7 @@ async fn a_channel_can_change_its_tracks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_channel_with_few_whole_pictures_is_looked_at_for_longer() {
+async fn a_channel_with_few_whole_pictures_starts_with_one() {
     let folder = tempfile::tempdir().unwrap();
     let film = folder.path().join("few.mkv");
     let mut make = tokio::process::Command::new("ffmpeg");
@@ -564,13 +572,39 @@ async fn a_channel_with_few_whole_pictures_is_looked_at_for_longer() {
     make.args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-sc_threshold", "0"]).arg(&film);
     assert!(make.status().await.unwrap().success());
     let house = house_of(String::new(), Provider { film: Some(film), ..first() }).await;
-    let moment = now() / 60 * 60 - 3600;
-    let ask = json!({"profile": 1, "title": house.id("chaine une"), "quality": "fhd", "at": moment});
-    let playing = house.play(ask).await.unwrap();
-    // The first one comes after 9.4 seconds.
-    let late = playing.0["at"].as_f64().unwrap() - moment as f64;
-    assert!((0.0..11.0).contains(&late), "{late}");
+    let start = now() / 60 * 60 - 3600;
+    let mut playing = Playing(Value::Null);
+    let mut before = Vec::new();
+    // Whole pictures are ten seconds apart: one of these moments is far from one.
+    for moment in [start, start + 5] {
+        let ask = json!({"profile": 1, "title": house.id("chaine une"), "quality": "fhd", "at": moment});
+        playing = house.play(ask).await.unwrap();
+        // It starts from the one before, which the player does not show.
+        assert_near(playing.moment(), moment as f64);
+        before.push(playing.0["from"].as_f64().unwrap());
+    }
+    assert!(before.iter().any(|from| *from > 4.0), "{before:?}");
+    let list = house.text(playing.0["address"].as_str().unwrap()).await;
+    let part = list.lines().find(|l| l.ends_with(".m4s")).unwrap();
+    let folder = playing.0["address"].as_str().unwrap().rsplit_once('/').unwrap().0;
+    let init = house.http.get(format!("{}{folder}/init.mp4", house.address)).send().await.unwrap().bytes().await;
+    let part = house.http.get(format!("{}{folder}/{part}", house.address)).send().await.unwrap().bytes().await;
+    let file = file_of(&[init.unwrap(), part.unwrap()].concat());
+    let starts = async |track: &str| -> f64 {
+        let mut probe = tokio::process::Command::new("ffprobe");
+        probe.args(["-v", "error", "-select_streams", track, "-show_entries", "packet=pts_time", "-of", "csv=p=0"]);
+        let said = probe.arg(file.path()).output().await.unwrap().stdout;
+        String::from_utf8(said).unwrap().lines().next().unwrap().trim_end_matches(',').parse().unwrap()
+    };
+    let (picture, sound) = (starts("v").await, starts("a").await);
+    assert!((picture - sound).abs() < 1.0, "together: {picture} and {sound}");
     assert_eq!(house.connections.counts().refused, 0);
+}
+
+fn file_of(content: &[u8]) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+    file
 }
 
 /// Without an index, a file is cut at the next picture that can start.

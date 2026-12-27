@@ -899,6 +899,12 @@ export interface components {
              * @description Unknown for a channel.
              */
             duration?: number | null;
+            /**
+             * Format: double
+             * @description Where to start watching, in seconds from there. There may be no picture
+             *     before.
+             */
+            from: number;
             /** @description To stop it. */
             id: string;
             /** @description What the person can choose, best first. "sd" also stands for unknown. */

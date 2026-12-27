@@ -7,6 +7,7 @@ pub mod entry;
 pub mod identify;
 pub mod metadata;
 pub mod people;
+pub mod pictures;
 pub mod platforms;
 pub mod play;
 pub mod read;

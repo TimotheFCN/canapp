@@ -9,6 +9,7 @@
 //! relay remembers them.
 
 use crate::clock::Clock;
+use crate::pictures::{Beginning, Found, Wanted};
 use crate::store::now;
 use anyhow::{Context, Result};
 use axum::Router;
@@ -49,6 +50,8 @@ struct Line {
     enough: Enough,
     /// Whether the source refuses to go on.
     lost: Arc<AtomicBool>,
+    /// The moment of a channel to start at, instead of its first whole picture.
+    wanted: Mutex<Option<Wanted>>,
     /// The clock of a channel, read while it passes.
     clock: Arc<Mutex<Clock>>,
     /// A connection that was only looked at, for the first who asks.
@@ -63,8 +66,12 @@ struct Line {
 struct Opened {
     answer: reqwest::Response,
     permit: OwnedSemaphorePermit,
-    /// What was read of it.
+    /// What was read of it, not counting what was left out.
     parts: Vec<Bytes>,
+    read: u64,
+    beginning: Beginning,
+    /// Another clock counts from there.
+    leaps: bool,
 }
 
 /// Something that a source kept.
@@ -74,6 +81,14 @@ pub struct Kept {
 }
 
 impl Line {
+    fn beginning(&self, at: u64) -> Beginning {
+        if self.sent == Sent::Film || at > 0 {
+            Beginning::passed()
+        } else {
+            Beginning::at(*self.wanted.lock().unwrap())
+        }
+    }
+
     fn is_recording(&self) -> bool {
         matches!(self.sent, Sent::Recording { .. })
     }
@@ -284,7 +299,10 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
     let known = memory.as_ref().and_then(|m| m.from(at)).filter(|_| range.is_some());
     let (mut head, mut known, mut connection) = (HeaderMap::new(), known, None);
     let opened = line.opened.lock().unwrap().take().filter(|_| at == 0);
-    let mut early = Vec::new();
+    let (mut early, mut beginning) = (Vec::new(), line.beginning(at));
+    // The clock was started again: the tools could not join what follows to what
+    // came before.
+    let mut leaps = false;
     let status = if let Some((_, size, kind)) = &known {
         head.extend(kind.clone().map(|kind| (header::CONTENT_TYPE, kind)));
         head.insert(header::CONTENT_LENGTH, (size - at).into());
@@ -294,8 +312,8 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
         StatusCode::PARTIAL_CONTENT
     } else {
         let (answer, permit) = match opened {
-            Some(Opened { answer, permit, parts }) => {
-                early = parts;
+            Some(Opened { answer, permit, parts, read, beginning: looked, leaps: over }) => {
+                (early, beginning, at, leaps) = (parts, looked, read, over);
                 (answer, permit)
             }
             None => match connect(&shared, &line, range, &cancelled).await {
@@ -354,17 +372,13 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
         let Some((mut answer, mut permit)) = connection else { return };
         let mut received = 0;
         let mut early = early.into_iter();
-        // Its clock was read already.
-        let mut leaps = false;
         loop {
             if let Some(part) = early.next() {
-                at += part.len() as u64;
                 if send.send(Ok(part)).await.is_err() {
                     break;
                 }
                 continue;
             }
-            // Started again: the tools could not join it to what came before.
             if leaps {
                 break;
             }
@@ -386,10 +400,14 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 }
                 match go_on(&shared, &line, at, until, &cancelled, &send).await {
                     Some(more) => (answer, permit) = more,
-                    None => return,
+                    None => {
+                        let _ = send.send(Ok(beginning.finish())).await;
+                        return;
+                    }
                 }
                 continue;
             }
+            let mut received_now = 0;
             let part = match part {
                 Ok(Some(mut part)) => {
                     if line.sent != Sent::Film
@@ -398,6 +416,11 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                     {
                         part.truncate(leap);
                         leaps = true;
+                    }
+                    received_now = part.len() as u64;
+                    let mut part = beginning.pass(part);
+                    if leaps && !beginning.is_over() {
+                        part = beginning.finish();
                     }
                     Ok(part)
                 }
@@ -410,7 +433,10 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 }
                 received += part.len() as u64;
             }
-            at += part.as_ref().map_or(0, |part| part.len() as u64);
+            at += received_now;
+            if part.as_ref().is_ok_and(Bytes::is_empty) {
+                continue;
+            }
             let failed = part.is_err();
             let sent = tokio::select! {
                 sent = send.send(part) => sent.is_ok(),
@@ -472,6 +498,7 @@ impl Relay {
             sent,
             enough,
             lost,
+            wanted: Mutex::default(),
             clock,
             opened: Mutex::default(),
             memory,
@@ -509,9 +536,49 @@ impl Relay {
             line.clock.lock().unwrap().read(&part);
             parts.push(part);
         }
-        *line.opened.lock().unwrap() = Some(Opened { answer, permit, parts });
+        let read = parts.iter().map(|part| part.len() as u64).sum();
+        *line.opened.lock().unwrap() =
+            Some(Opened { answer, permit, parts, read, beginning: Beginning::default(), leaps: false });
         let first = line.clock.lock().unwrap().first;
         Ok(Some(Kept { first }))
+    }
+
+    /// Reads on to where the recording is to start. `None` if there is no
+    /// picture, or nothing from there on.
+    pub async fn start_at(&self, id: &str, wanted: Wanted) -> Result<Option<Found>> {
+        let line = self.shared.lines.lock().unwrap().get(id).cloned().context("closed already")?;
+        let opened = line.opened.lock().unwrap().take();
+        let Some(mut opened) = opened else { anyhow::bail!("closed already") };
+        let cancelled = line.current.lock().unwrap().clone();
+        *line.wanted.lock().unwrap() = Some(wanted);
+        let mut beginning = line.beginning(0);
+        let mut parts: Vec<Bytes> = Vec::new();
+        for part in std::mem::take(&mut opened.parts) {
+            parts.push(beginning.pass(part));
+        }
+        while !beginning.is_over() {
+            let part = tokio::select! {
+                part = opened.answer.chunk() => part.map_err(|e| e.without_url())?,
+                () = cancelled.cancelled() => None,
+            };
+            let Some(part) = part else {
+                parts.push(beginning.finish());
+                break;
+            };
+            opened.read += part.len() as u64;
+            if let Some(leap) = line.clock.lock().unwrap().read(&part) {
+                // Another clock counts from there: this one is over.
+                parts.push(beginning.pass(part.slice(..leap)));
+                parts.push(beginning.finish());
+                opened.leaps = true;
+                break;
+            }
+            parts.push(beginning.pass(part));
+        }
+        parts.retain(|part| !part.is_empty());
+        let found = beginning.found();
+        *line.opened.lock().unwrap() = Some(Opened { parts, beginning, ..opened });
+        Ok(found)
     }
 
     /// Returns once the connection to the source is closed.

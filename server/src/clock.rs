@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const PACKET: usize = 188;
-const SYNC: u8 = 0x47;
+pub(crate) const PACKET: usize = 188;
+pub(crate) const SYNC: u8 = 0x47;
 /// The clock has 33 bits, and ticks 90,000 times a second.
 const ROUND: f64 = (1u64 << 33) as f64 / 90_000.0;
 /// A channel that was started again counts from somewhere else.
@@ -101,7 +101,7 @@ impl Clock {
 }
 
 /// From one time to the next, also when the clock went round.
-fn since(last: f64, time: f64) -> f64 {
+pub(crate) fn since(last: f64, time: f64) -> f64 {
     let far = time - last;
     if far > ROUND / 2.0 {
         far - ROUND
@@ -112,9 +112,13 @@ fn since(last: f64, time: f64) -> f64 {
     }
 }
 
+pub(crate) fn track_of(packet: &[u8]) -> u16 {
+    u16::from(packet[1] & 0x1F) << 8 | u16::from(packet[2])
+}
+
 /// The track of a packet, its time in seconds, and whether it is a picture. Most
 /// packets have none.
-fn time_of(packet: &[u8]) -> Option<(u16, f64, bool)> {
+pub(crate) fn time_of(packet: &[u8]) -> Option<(u16, f64, bool)> {
     let starts = packet[1] & 0x40 != 0;
     let (extra, content) = (packet[3] & 0x20 != 0, packet[3] & 0x10 != 0);
     if !starts || !content {
@@ -135,7 +139,7 @@ fn time_of(packet: &[u8]) -> Option<(u16, f64, bool)> {
         | u64::from(p[11] >> 1) << 15
         | u64::from(p[12]) << 7
         | u64::from(p[13] >> 1);
-    Some((u16::from(packet[1] & 0x1F) << 8 | u16::from(packet[2]), ticks as f64 / 90_000.0, picture))
+    Some((track_of(packet), ticks as f64 / 90_000.0, picture))
 }
 
 /// Holes in what a source keeps can be this long.

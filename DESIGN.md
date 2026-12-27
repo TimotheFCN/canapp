@@ -32,8 +32,8 @@ channels start in 1.6 s, films in 3 to 4 s, a jump inside a film takes 1 to 1.5 
 - Each new connection to the source takes 0.6 to 0.8 s. The relay therefore
   remembers the start and the index of a film.
 - A past moment of a channel starts in 1 to 3 s, and a jump takes about 1 s. The
-  source is asked for a new file from the wanted minute, cut anywhere: the tools
-  must read up to the first whole picture before they know what it is.
+  source is asked for a new file from the wanted minute, cut anywhere. Some
+  channels send a whole picture only every ten seconds.
 - That file is the minutes joined together, up to a few seconds ago, and its bytes
   never change. The relay asks for what follows from the same byte every 5 s, so
   a person can stay a minute behind live without a stop.
@@ -374,6 +374,16 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
   notice, then opens.
 - It stops reading when two minutes are ready ahead of the viewer, so a film
   nobody finishes is not downloaded.
+- A channel can only be shown from a whole picture. The relay leaves out what
+  comes before the last one that is not after the wanted moment, and the pictures
+  after it that need what was left out: with sound but no picture, or with those,
+  Safari waits for ever or fails. The server tells the player where the wanted
+  second is.
+- The player moves there first and plays after: Safari can stand still when it is
+  moved while it starts.
+- Not solved: when whole pictures are followed by some that lean on the group
+  before ("open" groups), Safari damages the picture where a new part starts.
+  Seen with a pretend channel in the simulator, not with a real one.
 - The picture is copied, the sound becomes AAC, text subtitles become WebVTT.
 - Tracks are named by language and purpose, never by what the file calls them
   ("European (Forced)"). A country is added only when two tracks differ by it.

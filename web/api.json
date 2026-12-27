@@ -2081,6 +2081,7 @@
           "id",
           "version",
           "address",
+          "from",
           "quality",
           "qualities",
           "audio",
@@ -2128,6 +2129,11 @@
             "format": "int32",
             "description": "Unknown for a channel.",
             "minimum": 0
+          },
+          "from": {
+            "type": "number",
+            "format": "double",
+            "description": "Where to start watching, in seconds from there. There may be no picture\nbefore."
           },
           "id": {
             "type": "string",

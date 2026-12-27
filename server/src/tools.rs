@@ -36,33 +36,35 @@ pub enum Start {
 
 impl Start {
     /// How much of the stream to study, if not as much as usual.
-    fn look(self, longer: bool) -> Option<[&'static str; 4]> {
+    fn look(self) -> Option<[&'static str; 4]> {
         match self {
-            Start::Live | Start::Past(_) if longer => Some(LOOK_LONGER),
             Start::Live => Some(LOOK_BRIEFLY),
-            Start::Past(_) => Some(LOOK_FOR_A_PICTURE),
+            Start::Past(_) => Some(LOOK_AT_A_RECORDING),
             Start::Film(_) => None,
         }
     }
 }
 
-/// Where to start in what a source kept of a channel. Sources only count in
-/// minutes.
+/// What to ask a source that kept a channel. Sources only count in minutes.
 #[derive(Clone, Copy)]
 pub struct Cut {
     /// When the file starts, in Unix seconds.
     pub file: i64,
-    /// What to leave out at its start, in seconds.
-    pub skip: i64,
 }
 
 impl Cut {
-    /// Sources send the first third of a file at once, and the rest little
-    /// faster than it is watched. What is to be left out must be in the first
-    /// third: near the present, this starts a little early instead.
+    /// The minute to ask for this moment, or the one before: a whole picture has
+    /// to come first. Sources send the first third of a file at once, so near the
+    /// present there is no time for that.
     pub fn at(moment: i64) -> Cut {
-        let file = moment - moment.rem_euclid(60);
-        Cut { file, skip: (moment - file).min((now() - file) / 4) }
+        let early = if now() - moment > 5 * 60 { WHOLE_PICTURE_WITHIN } else { 0 };
+        Cut { file: (moment - early).div_euclid(60) * 60 }
+    }
+
+    /// The last moment that comes at once, up to the wished one. What comes later
+    /// is sent little faster than it is watched.
+    pub fn soon(file: f64, wished: f64) -> f64 {
+        wished.min(file + (now() as f64 - file) / 4.0).max(file)
     }
 
     /// How much there is of it. A source asked for minutes to come sends nearly
@@ -104,11 +106,9 @@ pub fn part_number(name: &str) -> Option<u32> {
 
 /// The tools otherwise study a channel for five seconds before starting.
 const LOOK_BRIEFLY: [&str; 4] = ["-analyzeduration", "700000", "-probesize", "2000000"];
-/// A recording is cut anywhere, and nothing is known before its first whole
-/// picture, seconds later. Unlike a channel, it comes faster than it is watched.
-const LOOK_FOR_A_PICTURE: [&str; 4] = ["-analyzeduration", "5000000", "-probesize", "15000000"];
-/// Some channels only send a whole picture every ten seconds.
-const LOOK_LONGER: [&str; 4] = ["-analyzeduration", "13000000", "-probesize", "50000000"];
+/// Unlike a channel, a recording comes faster than it is watched.
+const LOOK_AT_A_RECORDING: [&str; 4] = ["-analyzeduration", "2000000", "-probesize", "8000000"];
+const WHOLE_PICTURE_WITHIN: i64 = 12;
 const SEGMENT_SECONDS: u32 = 2;
 /// How far back a channel can be rewound.
 const REWIND_SECONDS: u32 = 30 * 60;
@@ -171,7 +171,7 @@ impl std::fmt::Display for NoPicture {
 impl std::error::Error for NoPicture {}
 
 /// Asks ffprobe what a file contains.
-pub async fn look_at(address: &str, start: Start, longer: bool, patience: Duration, rules: &Rules) -> Result<Media> {
+pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Rules) -> Result<Media> {
     #[derive(Deserialize)]
     struct Report {
         streams: Vec<Found>,
@@ -204,7 +204,7 @@ pub async fn look_at(address: &str, start: Start, longer: bool, patience: Durati
     }
     let mut command = Command::new("ffprobe");
     command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]);
-    if let Some(look) = start.look(longer) {
+    if let Some(look) = start.look() {
         command.args(look).args(["-seekable", "0"]);
     }
     command.arg(address).stdin(Stdio::null()).kill_on_drop(true);
@@ -303,14 +303,7 @@ pub async fn look_at(address: &str, start: Start, longer: bool, patience: Durati
     })
 }
 
-pub fn repackage(
-    address: &str,
-    start: Start,
-    longer: bool,
-    media: &Media,
-    audio: Option<usize>,
-    folder: &Path,
-) -> Command {
+pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize>, folder: &Path) -> Command {
     let mut c = Command::new("ffmpeg");
     // Joining a channel in the middle of a picture always gives errors.
     let tell = if let Start::Film(_) = start { "error" } else { "fatal" };
@@ -330,18 +323,12 @@ pub fn repackage(
     // output would be moved to zero by its own first time, and the subtitles would
     // not match: they keep the times of the film instead.
     let film_times = ["-copyts", "-start_at_zero"];
-    // What each output leaves out. A recording is slow to jump in, but quick to
-    // read for a minute.
-    let mut skip = Vec::new();
     match start {
         Start::Live => c.args(["-reconnect_at_eof", "1"]),
-        Start::Past(cut) => {
-            skip = vec!["-ss".to_owned(), cut.skip.to_string()];
-            c.args(film_times).args(["-seekable", "0"])
-        }
+        Start::Past(_) => c.args(film_times).args(["-seekable", "0"]),
         Start::Film(at) => c.args(film_times).args(["-noaccurate_seek", "-ss", &at.to_string()]),
     };
-    c.args(start.look(longer).into_iter().flatten());
+    c.args(start.look().into_iter().flatten());
     let live = matches!(start, Start::Live);
     c.args(["-i", address, "-map", &format!("0:{}", media.video)]);
     if let Some(audio) = audio {
@@ -361,12 +348,12 @@ pub fn repackage(
         // Browsers disagree about a picture that does not start at zero.
         c.args(["-avoid_negative_ts", "make_zero"]);
     }
-    c.args(&skip).arg(folder.join(PLAYLIST));
+    c.arg(folder.join(PLAYLIST));
     if !live {
         for (track, file) in [(Some(media.video), FIRST_PICTURE), (audio, FIRST_SOUND)] {
             let Some(track) = track else { continue };
             c.args(["-map", &format!("0:{track}"), "-c", "copy", "-frames", "1", "-flush_packets", "1"]);
-            c.args(&skip).args(["-f", "framecrc"]).arg(folder.join(file));
+            c.args(["-f", "framecrc"]).arg(folder.join(file));
         }
         for track in &media.subtitles {
             c.args(["-map", &format!("0:{}", track.index), "-c:s", "webvtt", "-flush_packets", "1"]);
@@ -385,17 +372,22 @@ fn first_time(packets: &str) -> Option<f64> {
     Some(time.parse::<f64>().ok()? * over.parse::<f64>().ok()? / under.parse::<f64>().ok()?)
 }
 
-/// The time in the film of the start of the playlist: its picture or its sound,
-/// whichever comes first.
-pub async fn beginning(folder: &Path) -> Result<f64> {
+/// The times in the film of what the playlist starts with, one of which can come
+/// before the other.
+pub struct Beginning {
+    pub playlist: f64,
+    pub picture: f64,
+}
+
+pub async fn beginning(folder: &Path) -> Result<Beginning> {
     let first = |file: &str| first_time(&std::fs::read_to_string(folder.join(file)).unwrap_or_default());
     // Written before the first part, but by other threads of FFmpeg.
     let mut tries = 0;
     loop {
         match (first(FIRST_PICTURE), first(FIRST_SOUND)) {
-            (Some(picture), Some(sound)) => return Ok(picture.min(sound).max(0.0)),
+            (Some(picture), Some(sound)) => return Ok(Beginning { playlist: picture.min(sound).max(0.0), picture }),
             // There may be no sound.
-            (Some(picture), None) if tries > 5 => return Ok(picture.max(0.0)),
+            (Some(picture), None) if tries > 5 => return Ok(Beginning { playlist: picture.max(0.0), picture }),
             _ if tries > 40 => bail!("the first picture has no time"),
             _ => tokio::time::sleep(Duration::from_millis(50)).await,
         }
