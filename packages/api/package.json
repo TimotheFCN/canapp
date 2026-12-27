@@ -1,0 +1,21 @@
+{
+  "name": "@canapp/api",
+  "private": true,
+  "description": "The Canapp HTTP API: its OpenAPI description and a typed TypeScript client.",
+  "license": "MPL-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openapi.json": "./openapi.json"
+  },
+  "scripts": {
+    "generate": "cargo run -q -p canapp -- api > openapi.json && openapi-typescript openapi.json -o src/schema.ts"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0",
+    "typescript": "~5.9.3"
+  }
+}

@@ -1,40 +1,11 @@
 import { QueryClient, queryOptions } from '@tanstack/react-query'
-import createClient from 'openapi-fetch'
-import type { components, paths } from './api-types'
+import { createApiClient, need, type Kind, type Platform, type Sort } from '@canapp/api'
 import { serverSays } from './clock'
 
-type Schemas = components['schemas']
-export type Title = Schemas['Title']
-export type Kind = Schemas['Kind']
-export type Channel = Schemas['Channel']
-export type Programme = Schemas['Programme']
-export type Showing = Schemas['Showing']
-export type Quality = Schemas['Quality']
-export type Profile = Schemas['Profile']
-export type NewProfile = Schemas['NewProfile']
-export type NewSource = Schemas['NewSource']
-export type Source = Schemas['Source']
-export type Version = Schemas['Version']
-export type Watch = Schemas['Watch']
-export type Resume = Schemas['Resume']
-export type Episode = Schemas['EpisodeCard']
-export type Playing = Schemas['Playing']
-export type Refusal = Schemas['Refusal']
-export type Platform = Schemas['Platform']
-export type Track = Schemas['Track']
-export type PlayRequest = Schemas['Request']
-export type Account = Schemas['Account']
-export type AccountCard = Schemas['AccountCard']
-export type Device = Schemas['Device']
+export * from '@canapp/api'
+export { need }
 
-export const api = createClient<paths>()
-
-/** The body of an answer, or an error that React Query can show. */
-export async function need<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T> {
-  const { data, response } = await answer
-  if (!response.ok) throw new Error(`${response.status}`)
-  return data as T
-}
+export const api = createApiClient()
 
 const MINUTE = 60_000
 
@@ -73,7 +44,6 @@ export async function guarded<A extends { response: Response }>(change: () => Pr
 const untilComplete = { refetchInterval: (q: { state: { data?: { complete: boolean } } }) => (q.state.data?.complete === false ? 800 : false) } as const
 
 export type Kinds = 'movie' | 'series'
-export type Sort = Schemas['Sort']
 
 export const queries = {
   door: () => queryOptions({ queryKey: ['door'], queryFn: () => need(api.GET('/api/door')) }),

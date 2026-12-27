@@ -1,5 +1,5 @@
 [workspace]
-members = ["server", "fake-provider"]
+members = ["server", "tools/fake-provider"]
 resolver = "3"
 
 [workspace.package]
