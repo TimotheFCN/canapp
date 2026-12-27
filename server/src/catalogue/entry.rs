@@ -1,6 +1,6 @@
 //! What a source gives us, before any interpretation.
 
-use crate::rules::Hdr;
+use crate::catalogue::rules::Hdr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]

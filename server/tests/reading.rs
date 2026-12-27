@@ -1,9 +1,9 @@
 //! Names as sources write them, and what we should understand.
 
-use canapp::entry::{Details, Entry, Kind, Technical};
-use canapp::read::{Evidence, Facts, Reading, episode_name, read};
-use canapp::rules::{Quality, Rules};
-use canapp::text;
+use canapp::catalogue::entry::{Details, Entry, Kind, Technical};
+use canapp::catalogue::parse::{Evidence, Facts, Reading, episode_name, read};
+use canapp::catalogue::rules::{Quality, Rules};
+use canapp::catalogue::text;
 
 fn entry(kind: Kind, name: &str) -> Entry {
     Entry {

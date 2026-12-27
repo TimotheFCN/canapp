@@ -1,8 +1,8 @@
 //! From a source entry to facts: title, year, market, quality.
 
-use crate::entry::{Entry, Kind};
-use crate::rules::{Hdr, Label, Quality, Rules};
-use crate::text;
+use crate::catalogue::entry::{Entry, Kind};
+use crate::catalogue::rules::{Hdr, Label, Quality, Rules};
+use crate::catalogue::text;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;

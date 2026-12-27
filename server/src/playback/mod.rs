@@ -1,18 +1,26 @@
 //! Playing: choosing a version, respecting the streams each source allows, and
 //! trying another one when it fails.
 
+pub mod clock;
+pub mod ffmpeg;
+pub mod keyframes;
+pub mod relay;
+pub mod tracks;
+
 use crate::catalogue::Shared;
-use crate::clock::{Clock, Clocks, since};
-use crate::entry::Kind;
-use crate::pictures::Wanted;
-use crate::refresh::Refresher;
-use crate::relay::{Address, Enough, Relay, Sent};
-use crate::rules::Quality;
+use crate::catalogue::entry::Kind;
+use crate::catalogue::rules::Quality;
+use crate::playback::clock::{Clock, Clocks, since};
+use crate::playback::ffmpeg::{
+    Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage,
+};
+use crate::playback::keyframes::Wanted;
+use crate::playback::relay::{Address, Enough, Relay, Sent};
+use crate::playback::tracks::{Listener, Track};
 use crate::sources::Origin;
+use crate::sources::refresh::Refresher;
+use crate::sources::xtream::{Client, Login};
 use crate::store::{DAY, Version, Viewer, now};
-use crate::tools::{Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage};
-use crate::tracks::{Listener, Track};
-use crate::xtream::{Client, Login};
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use rand::distr::{Alphanumeric, SampleString};

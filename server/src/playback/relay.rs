@@ -1,4 +1,4 @@
-//! The only way from the video tools to a source.
+//! The only way from the video tools (FFmpeg) to a source.
 //!
 //! Sources count connections, and the tools open a new one before closing the
 //! old one when they jump inside a film. The relay closes first, so a stream
@@ -8,8 +8,8 @@
 //! tools read its first bytes and the index at its end several times, so the
 //! relay remembers them.
 
-use crate::clock::Clock;
-use crate::pictures::{Beginning, Found, Wanted};
+use crate::playback::clock::Clock;
+use crate::playback::keyframes::{Beginning, Found, Wanted};
 use crate::store::now;
 use anyhow::{Context, Result};
 use axum::Router;

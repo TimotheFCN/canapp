@@ -2,7 +2,7 @@
 //! or read. Files repeat the same track in several formats, leave broken ones,
 //! and forget to say which subtitles are only for the foreign parts.
 
-use crate::rules::Purpose;
+use crate::catalogue::rules::Purpose;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;

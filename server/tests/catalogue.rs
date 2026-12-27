@@ -1,12 +1,12 @@
 //! What someone browsing the catalogue should see, from sources to search.
 
 use canapp::catalogue::Catalogue;
-use canapp::entry::{Entry, Kind, Programme};
-use canapp::identify::{Doubt, Known};
-use canapp::rules::{Hdr, Quality, Rules};
+use canapp::catalogue::entry::{Entry, Kind, Programme};
+use canapp::catalogue::identify::{Doubt, Known};
+use canapp::catalogue::rules::{Hdr, Quality, Rules};
 use canapp::sources::NewSource;
+use canapp::sources::xtream::{Client, Login};
 use canapp::store::{Search, Store, Title};
-use canapp::xtream::{Client, Login};
 use fake_provider::{PASSWORD, Provider, USERNAME, first, second, start};
 
 async fn fetch(provider: Provider) -> anyhow::Result<Vec<Entry>> {

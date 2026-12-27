@@ -1,7 +1,7 @@
 //! Reading the catalogue of an Xtream-compatible source.
 
-use crate::entry::{Details, Entry, Episode, Kind, Programme, Technical};
-use crate::rules::Hdr;
+use crate::catalogue::entry::{Details, Entry, Episode, Kind, Programme, Technical};
+use crate::catalogue::rules::Hdr;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;

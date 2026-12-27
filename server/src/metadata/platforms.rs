@@ -1,12 +1,12 @@
 //! The streaming platforms of each country, and which of our titles they offer.
 //! It says where a film or series comes from, and lets people browse by it.
 
-use crate::entry::Kind;
-use crate::identify::Identity;
+use crate::catalogue::entry::Kind;
+use crate::catalogue::identify::Identity;
+use crate::catalogue::text;
+use crate::metadata::tmdb::{Client, Provider};
 use crate::metadata::{Metadata, each};
 use crate::store::{DAY, Store, json, now};
-use crate::text;
-use crate::tmdb::{Client, Provider};
 use anyhow::Result;
 use futures_util::FutureExt;
 use rusqlite::{OptionalExtension, params};

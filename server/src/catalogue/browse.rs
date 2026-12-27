@@ -1,13 +1,13 @@
 //! What the screens show.
 
-use crate::entry::{Details, Episode, Kind, Programme};
-use crate::identify;
-use crate::people::{Resume, Watch};
-use crate::platforms::Platform;
-use crate::read;
+use crate::accounts::profiles::{Resume, Watch};
+use crate::catalogue::entry::{Details, Episode, Kind, Programme};
+use crate::catalogue::identify;
+use crate::catalogue::parse;
+use crate::catalogue::text;
+use crate::metadata::platforms::Platform;
+use crate::metadata::suggest;
 use crate::store::{DAY, Store, Title, Version, json, now};
-use crate::suggest;
-use crate::text;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -532,7 +532,7 @@ impl Store {
                 minutes: None,
                 image: None,
             });
-            card.name = card.name.take().or(episode.name.as_deref().and_then(read::episode_name));
+            card.name = card.name.take().or(episode.name.as_deref().and_then(parse::episode_name));
             card.plot = card.plot.take().or(episode.plot);
             card.minutes = card.minutes.or(episode.minutes.filter(|m| *m > 0));
             card.image = card.image.take().or(episode.image);

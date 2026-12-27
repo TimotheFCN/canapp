@@ -1,11 +1,11 @@
 //! Learning about titles from a pretend metadata service.
 
+use canapp::api::{App, router};
+use canapp::catalogue::entry::Kind;
+use canapp::catalogue::rules::Rules;
 use canapp::catalogue::{Catalogue, Shared};
-use canapp::entry::Kind;
-use canapp::rules::Rules;
 use canapp::sources::NewSource;
 use canapp::store::{Search, Store, Title};
-use canapp::web::{App, router};
 use fake_provider::metadata::{self, Asked, TOKEN};
 use fake_provider::{PASSWORD, Provider, USERNAME, first, start};
 use serde_json::{Value, json};
@@ -296,8 +296,8 @@ async fn titles_are_suggested_and_found_by_platform() {
 
 #[test]
 fn what_someone_watched_decides_what_they_are_shown() {
-    use canapp::entry::Entry;
-    use canapp::people::{NewProfile, Watch};
+    use canapp::accounts::profiles::{NewProfile, Watch};
+    use canapp::catalogue::entry::Entry;
     let mut store = Store::temporary(Rules::default()).unwrap();
     let entries: Vec<Entry> = (1..=30u32)
         .map(|n| {

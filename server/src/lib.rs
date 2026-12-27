@@ -1,27 +1,18 @@
+//! Canapp: live TV, films and series from several sources, in one catalogue.
+
+/// Who uses the server: accounts, signing in, and the profiles of the people.
 pub mod accounts;
-pub mod browse;
+/// The HTTP API used by the apps, and the web app itself.
+pub mod api;
+/// What the sources offer, understood: names read, entries matched into titles,
+/// and what the screens show.
 pub mod catalogue;
-pub mod clock;
-pub mod door;
-pub mod entry;
-pub mod identify;
+/// What The Movie Database says about our titles: descriptions, platforms and
+/// suggestions.
 pub mod metadata;
-pub mod people;
-pub mod pictures;
-pub mod platforms;
-pub mod play;
-pub mod read;
-pub mod refresh;
-pub mod relay;
-pub mod rules;
-pub mod secret;
+/// Playing a version: FFmpeg, the connections to the sources, the tracks.
+pub mod playback;
+/// The subscriptions and files the catalogue comes from, and keeping them fresh.
 pub mod sources;
+/// The catalogue on disk, in SQLite.
 pub mod store;
-pub mod suggest;
-pub mod text;
-pub mod tmdb;
-pub mod tools;
-pub mod tracks;
-pub mod web;
-pub mod xmltv;
-pub mod xtream;

@@ -2,10 +2,10 @@
 
 mod home;
 
+use canapp::api::{App, description, router};
+use canapp::catalogue::rules::Rules;
 use canapp::catalogue::{Catalogue, Shared};
-use canapp::rules::Rules;
 use canapp::store::Store;
-use canapp::web::{App, description, router};
 use home::{SECRET, add_account, add_person, enter, enter_with_code, person};
 use reqwest::{Client, Method};
 use serde_json::{Value, json};

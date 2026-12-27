@@ -1,9 +1,9 @@
 //! Asking The Movie Database about films and series, with the token of the
 //! person who runs the server.
 
-use crate::entry::{Details, Kind};
-use crate::identify::Known;
-use crate::{read, text};
+use crate::catalogue::entry::{Details, Kind};
+use crate::catalogue::identify::Known;
+use crate::catalogue::{parse, text};
 use anyhow::{Context, Result, bail};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
@@ -551,7 +551,7 @@ impl Client {
                 let season = answer.remove(name).and_then(|s| serde_json::from_value::<Season>(s).ok());
                 let episodes = season.into_iter().flat_map(|s| s.episodes).map(|e| Episode {
                     number: e.episode_number,
-                    name: filled(e.name).as_deref().and_then(read::episode_name),
+                    name: filled(e.name).as_deref().and_then(parse::episode_name),
                     plot: filled(e.overview),
                     minutes: e.runtime.filter(|m| *m > 0),
                     image: picture(e.still_path),

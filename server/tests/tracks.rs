@@ -1,7 +1,7 @@
 //! What a person can choose, from what files contain.
 
-use canapp::rules::Purpose::{self, *};
-use canapp::tracks::{Facts, Listener, Track, tidy_audio, tidy_subtitles};
+use canapp::catalogue::rules::Purpose::{self, *};
+use canapp::playback::tracks::{Facts, Listener, Track, tidy_audio, tidy_subtitles};
 
 const FILM: Option<u32> = Some(7200);
 
@@ -81,7 +81,7 @@ fn subtitles_without_facts_keep_their_names() {
 
 #[test]
 fn a_name_can_tell_the_language() {
-    let rules = canapp::rules::Rules::default();
+    let rules = canapp::catalogue::rules::Rules::default();
     assert_eq!(rules.spoken(&["vfq", "ac3", "2", "0"]), Some("fr"));
     // Not every word is one, and this one is not a language.
     assert_eq!((rules.spoken(&["full"]), rules.spoken(&["surround"])), (None, None));

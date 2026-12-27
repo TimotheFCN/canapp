@@ -3,10 +3,10 @@
 //! A supplied ID is a claim, not a fact. When in doubt, entries stay apart: a
 //! duplicate is annoying, but opening the wrong film is worse.
 
-use crate::entry::Kind;
-use crate::read::Facts;
-use crate::text;
-use crate::tmdb::About;
+use crate::catalogue::entry::Kind;
+use crate::catalogue::parse::Facts;
+use crate::catalogue::text;
+use crate::metadata::tmdb::About;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

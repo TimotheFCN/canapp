@@ -1,13 +1,13 @@
 use anyhow::{Context, Result};
 use canapp::accounts::{AccountKind, Hashed};
+use canapp::api::{self, App};
 use canapp::catalogue::Catalogue;
-use canapp::entry::Entry;
-use canapp::rules::Rules;
+use canapp::catalogue::entry::Entry;
+use canapp::catalogue::rules::Rules;
+use canapp::metadata::tmdb;
 use canapp::sources::NewSource;
+use canapp::sources::xtream::{Client, Login};
 use canapp::store::Store;
-use canapp::tmdb;
-use canapp::web::{self, App};
-use canapp::xtream::{Client, Login};
 use clap::{Parser, Subcommand};
 use rand::distr::{Alphanumeric, SampleString};
 use std::net::SocketAddr;
@@ -119,7 +119,7 @@ fn report(store: &Store) -> Result<()> {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Command::Api = cli.command {
-        print!("{}", web::description());
+        print!("{}", api::description());
         return Ok(());
     }
     let rules = match &cli.rules {
@@ -148,7 +148,7 @@ async fn main() -> Result<()> {
                 read_json(&file)?
             } else {
                 let input = std::io::BufReader::new(std::fs::File::open(&file)?);
-                canapp::xmltv::read(input, &store.guides()?, canapp::store::now() - 86400)?
+                canapp::sources::xmltv::read(input, &store.guides()?, canapp::store::now() - 86400)?
             };
             store.set_guide(&name, &programmes)?;
         }
@@ -185,7 +185,7 @@ async fn main() -> Result<()> {
             // Leaving normally ends the streams and deletes the received video.
             let mut asked_to_stop = signal(SignalKind::terminate())?;
             tokio::select! {
-                served = axum::serve(listener, web::router(app, pages.as_deref())) => served?,
+                served = axum::serve(listener, api::router(app, pages.as_deref())) => served?,
                 _ = asked_to_stop.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }

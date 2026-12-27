@@ -1,6 +1,6 @@
 //! Reading TV guides in the XMLTV format, piece by piece.
 
-use crate::entry::Programme;
+use crate::catalogue::entry::Programme;
 use anyhow::{Context, Result};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};

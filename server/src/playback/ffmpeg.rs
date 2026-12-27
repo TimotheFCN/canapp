@@ -2,11 +2,11 @@
 //! browsers understand. The picture is never converted, only the sound, so a
 //! small computer is enough.
 
-use crate::entry::Technical;
-use crate::rules::{Hdr, Purpose, Rules};
+use crate::catalogue::entry::Technical;
+use crate::catalogue::rules::{Hdr, Purpose, Rules};
+use crate::catalogue::text;
+use crate::playback::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
 use crate::store::now;
-use crate::text;
-use crate::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::collections::HashMap;

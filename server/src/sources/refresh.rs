@@ -3,9 +3,9 @@
 use crate::catalogue::Shared;
 use crate::metadata::Metadata;
 use crate::sources::Unasked;
+use crate::sources::xmltv;
+use crate::sources::xtream::Client;
 use crate::store::{Viewer, now};
-use crate::xmltv;
-use crate::xtream::Client;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Seek};

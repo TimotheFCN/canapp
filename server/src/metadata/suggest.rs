@@ -2,12 +2,12 @@
 //! the metadata service, weighed by what this person watches. Nothing about them
 //! leaves the server, except the numbers of the titles.
 
-use crate::entry::Kind;
-use crate::identify::{Identity, tmdb_of};
+use crate::accounts::profiles::Watch;
+use crate::catalogue::entry::Kind;
+use crate::catalogue::identify::{Identity, tmdb_of};
+use crate::metadata::tmdb::Client;
 use crate::metadata::{Metadata, each};
-use crate::people::Watch;
 use crate::store::{DAY, Store, Title, now};
-use crate::tmdb::Client;
 use anyhow::Result;
 use futures_util::FutureExt;
 use rusqlite::{OptionalExtension, params};

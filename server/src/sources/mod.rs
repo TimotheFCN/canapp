@@ -1,9 +1,14 @@
 //! The subscriptions and files the catalogue comes from.
 
-use crate::entry::{Details, Kind, Programme};
-use crate::store::{DAY, Store, json, kind_of, now, rebuild, set_apart};
-use crate::text;
-use crate::xtream::{About, Login};
+pub mod refresh;
+pub mod xmltv;
+pub mod xtream;
+
+use crate::catalogue::entry::{Details, Kind, Programme};
+use crate::catalogue::text;
+use crate::sources::xtream::{About, Login};
+use crate::store::matching::{rebuild, set_apart};
+use crate::store::{DAY, Store, json, kind_of, now};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};

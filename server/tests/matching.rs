@@ -1,9 +1,9 @@
 //! Rules that must hold whatever a source sends.
 
-use canapp::entry::Kind;
-use canapp::identify::{Doubt, Identity, Known, Reference, titles};
-use canapp::read::Facts;
-use canapp::text;
+use canapp::catalogue::entry::Kind;
+use canapp::catalogue::identify::{Doubt, Identity, Known, Reference, titles};
+use canapp::catalogue::parse::Facts;
+use canapp::catalogue::text;
 use proptest::prelude::*;
 
 fn facts(title: &str, year: Option<u16>) -> Facts {

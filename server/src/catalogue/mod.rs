@@ -2,6 +2,13 @@
 //! takes seconds. Meanwhile, reading continues with what was there before, and
 //! whoever wants to change something waits without holding anyone else up.
 
+pub mod browse;
+pub mod entry;
+pub mod identify;
+pub mod parse;
+pub mod rules;
+pub mod text;
+
 use crate::store::{Store, Viewer};
 use anyhow::Result;
 use std::sync::{Arc, Mutex, MutexGuard};

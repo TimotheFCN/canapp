@@ -1,13 +1,13 @@
 //! Playing from a source that counts connections, as they all do.
 
+use canapp::accounts::profiles::Watch;
+use canapp::api::{App, router};
+use canapp::catalogue::entry::Kind;
+use canapp::catalogue::identify::Doubt;
+use canapp::catalogue::rules::Rules;
 use canapp::catalogue::{Catalogue, Shared};
-use canapp::entry::Kind;
-use canapp::identify::Doubt;
-use canapp::people::Watch;
-use canapp::rules::Rules;
 use canapp::sources::NewSource;
 use canapp::store::{Search, Store};
-use canapp::web::{App, router};
 use fake_provider::{Broadcast, Connections, Fault, PASSWORD, Provider, USERNAME, film, first, start};
 use serde_json::{Value, json};
 use std::path::PathBuf;

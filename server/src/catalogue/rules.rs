@@ -1,6 +1,6 @@
 //! Naming habits of sources, loaded from data.
 
-use crate::text;
+use crate::catalogue::text;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};

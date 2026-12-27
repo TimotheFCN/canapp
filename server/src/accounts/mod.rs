@@ -2,8 +2,12 @@
 //! person; a shared one has a profile for each. A single account, the first,
 //! administers the server.
 
-use crate::store::{Store, rebuild};
-use crate::text::key;
+pub mod auth;
+pub mod profiles;
+
+use crate::catalogue::text::key;
+use crate::store::Store;
+use crate::store::matching::rebuild;
 use anyhow::{Result, anyhow};
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};

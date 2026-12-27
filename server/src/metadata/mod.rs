@@ -4,12 +4,17 @@
 //! Their terms allow keeping it for six months. Everything is asked again
 //! before that, and deleted if that fails.
 
+pub mod platforms;
+pub mod suggest;
+pub mod tmdb;
+
 use crate::catalogue::Shared;
-use crate::entry::Kind;
-use crate::identify::{self, Known};
-use crate::store::{DAY, Shown, Store, json, kind_of, now};
-use crate::text;
-use crate::tmdb::{Client, Episode, Refused};
+use crate::catalogue::entry::Kind;
+use crate::catalogue::identify::{self, Known};
+use crate::catalogue::text;
+use crate::metadata::tmdb::{Client, Episode, Refused};
+use crate::store::matching::Shown;
+use crate::store::{DAY, Store, json, kind_of, now};
 use anyhow::Result;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;

@@ -1,9 +1,9 @@
 //! A source for one account: nobody else sees or uses it.
 
+use canapp::api::{App, router};
 use canapp::catalogue::Catalogue;
-use canapp::rules::Rules;
+use canapp::catalogue::rules::Rules;
 use canapp::store::Store;
-use canapp::web::{App, router};
 use fake_provider::{Connections, PASSWORD, Provider, USERNAME, film, start};
 use reqwest::Client;
 use serde_json::{Value, json};
