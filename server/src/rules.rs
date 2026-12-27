@@ -84,6 +84,7 @@ struct File {
     markets: BTreeMap<String, Vec<String>>,
     label: Vec<LabelRule>,
     track: Vec<TrackRule>,
+    spoken: BTreeMap<String, Vec<String>>,
     accents: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     events: Events,
     adult: Words,
@@ -114,6 +115,8 @@ pub struct Rules {
     /// Phrases as words, longest first.
     labels: Vec<(Vec<String>, Label)>,
     purposes: Vec<(Vec<String>, Purpose)>,
+    /// Words, language.
+    spoken: Vec<(Vec<String>, String)>,
     /// Language, words, market.
     accents: Vec<(String, Vec<String>, String)>,
     events: Vec<Vec<String>>,
@@ -158,6 +161,11 @@ impl Rules {
                 .track
                 .into_iter()
                 .flat_map(|rule| rule.words.into_iter().map(move |w| (phrase(&w), rule.purpose)))
+                .collect(),
+            spoken: file
+                .spoken
+                .into_iter()
+                .flat_map(|(language, words)| words.into_iter().map(move |w| (phrase(&w), language.clone())))
                 .collect(),
             accents: file
                 .accents
@@ -237,6 +245,11 @@ impl Rules {
     /// `words` are those of the name of a track.
     pub fn purpose(&self, words: &[&str]) -> Option<Purpose> {
         self.purposes.iter().find(|(p, _)| contains(words, p)).map(|(_, purpose)| *purpose)
+    }
+
+    /// The language a track is in, by what it is called.
+    pub fn spoken(&self, words: &[&str]) -> Option<&str> {
+        self.spoken.iter().find(|(p, _)| contains(words, p)).map(|(_, language)| language.as_str())
     }
 
     /// The market a track is made for, such as "ca" for Canadian French.

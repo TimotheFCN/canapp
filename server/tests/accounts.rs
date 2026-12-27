@@ -226,3 +226,55 @@ async fn devices_stay_signed_in_until_sent_away() {
     assert_eq!(send(&admin, Method::DELETE, format!("{house}/api/accounts/{account}"), json!({})).await, 204);
     assert_eq!(state(&phone).await, "closed");
 }
+
+#[tokio::test]
+async fn a_pin_keeps_a_child_out_of_the_other_profiles() {
+    let house = server().await;
+    let admin = enter(&house, "Ana", SECRET).await;
+    let account = add_account(&house, &admin, "Parents", true).await;
+    let parent = enter(&house, "Parents", SECRET).await;
+    let adult = add_person(&house, &parent, person("Bo")).await.1.unwrap();
+    let mut little = person("Zoé");
+    little["child"] = json!(true);
+    let child = add_person(&house, &parent, little.clone()).await.1.unwrap();
+
+    // Nobody gave the password on this one.
+    let tablet = enter_with_code(&house, &admin, Some(account)).await.unwrap();
+    let home = async |who: &Client, id: i64| {
+        who.get(format!("{house}/api/home?profile={id}")).send().await.unwrap().status().as_u16()
+    };
+    let profile = |id: i64, what: &str| format!("{house}/api/profiles/{id}{what}");
+    let pin = |digits: &str| json!({"pin": digits});
+    assert_eq!(home(&tablet, adult).await, 200);
+    assert_eq!(send(&tablet, Method::PUT, profile(adult, "/pin"), pin("1234")).await, 403);
+    assert_eq!(send(&parent, Method::PUT, profile(adult, "/pin"), pin("12a4")).await, 422);
+    assert_eq!(send(&parent, Method::PUT, profile(adult, "/pin"), pin("1234")).await, 204);
+    assert_eq!((home(&parent, adult).await, home(&tablet, adult).await, home(&tablet, child).await), (200, 423, 200));
+    let list = get(&tablet, format!("{house}/api/profiles")).await;
+    assert_eq!((&list[0]["locked"], &list[1]["locked"]), (&json!(true), &json!(false)));
+    assert!(!list.to_string().contains("argon2"));
+
+    // Nor by changing profiles.
+    little["child"] = json!(false);
+    assert_eq!(send(&tablet, Method::PUT, profile(child, ""), little).await, 403);
+    assert_eq!(add_person(&house, &tablet, person("Cy")).await.0, 403);
+    assert_eq!(send(&tablet, Method::DELETE, profile(adult, "/pin"), json!({})).await, 403);
+    assert_eq!(send(&tablet, Method::DELETE, profile(adult, ""), json!({})).await, 403);
+
+    // The PIN is needed again after leaving.
+    assert_eq!(send(&tablet, Method::POST, profile(adult, "/open"), pin("0000")).await, 403);
+    assert_eq!(send(&tablet, Method::POST, profile(adult, "/open"), pin("1234")).await, 204);
+    assert_eq!(home(&tablet, adult).await, 200);
+    assert_eq!(send(&tablet, Method::POST, format!("{house}/api/profiles/close"), json!({})).await, 204);
+    assert_eq!(home(&tablet, adult).await, 423);
+    for _ in 0..5 {
+        assert_eq!(send(&tablet, Method::POST, profile(adult, "/open"), pin("0000")).await, 403);
+    }
+    assert_eq!(send(&tablet, Method::POST, profile(adult, "/open"), pin("1234")).await, 429);
+    // Other accounts have nothing to do here.
+    assert_eq!(send(&admin, Method::POST, profile(adult, "/open"), pin("1234")).await, 404);
+    assert_eq!(send(&admin, Method::PUT, profile(adult, "/pin"), pin("1234")).await, 404);
+    // Forgotten.
+    assert_eq!(send(&parent, Method::DELETE, profile(adult, "/pin"), json!({})).await, 204);
+    assert_eq!(home(&tablet, adult).await, 200);
+}

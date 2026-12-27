@@ -146,7 +146,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
 function alike(tracks: Track[], wish: Track | null | undefined, suggested: number | null) {
   if (!wish) return wish === null ? null : suggested
   const same = tracks.filter((track) => track.language === wish.language && track.purpose === wish.purpose)
-  return (same.find((track) => track.index === wish.index) ?? same[0])?.index ?? null
+  return (same.find((track) => track.market === wish.market) ?? same[0])?.index ?? null
 }
 
 const twoHours = 7200

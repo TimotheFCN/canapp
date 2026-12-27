@@ -51,6 +51,11 @@ impl App {
         })
     }
 
+    /// A child must not make their own profile an adult's.
+    fn may_change_profiles(&self, visitor: &Visitor) -> anyhow::Result<bool> {
+        Ok(visitor.trusted || !self.store.read().is_guarded(visitor.account.id)?)
+    }
+
     pub fn refresher(&self) -> Refresher {
         self.refresher.clone()
     }
@@ -122,7 +127,8 @@ impl<M, T: FromRequest<App, M> + Personal> FromRequest<App, M> for Mine<T> {
         let asked = T::from_request(request, app).await.map_err(IntoResponse::into_response)?;
         let viewer = app.store.read().viewer(visitor.account.id, asked.profile());
         match viewer.map_err(|e| Failure(e).into_response())? {
-            Some(viewer) => Ok(Mine(View { store: app.store.clone(), viewer }, asked)),
+            Some((_, true)) if visitor.opened != Some(asked.profile()) => Err(StatusCode::LOCKED.into_response()),
+            Some((viewer, _)) => Ok(Mine(View { store: app.store.clone(), viewer }, asked)),
             None => Err(StatusCode::NOT_FOUND.into_response()),
         }
     }
@@ -316,7 +322,11 @@ fn done(found: bool) -> StatusCode {
 /// The people of this account.
 #[utoipa::path(get, path = "/api/profiles", responses((status = 200, body = [Profile])))]
 async fn profiles(State(app): State<App>, Extension(visitor): Extension<Visitor>) -> Answer<Vec<Profile>> {
-    Ok(Json(app.store.read().profiles(visitor.account.id)?))
+    let mut profiles = app.store.read().profiles(visitor.account.id)?;
+    for p in &mut profiles {
+        p.locked &= visitor.opened != Some(p.id);
+    }
+    Ok(Json(profiles))
 }
 
 #[utoipa::path(post, path = "/api/profiles", request_body = NewProfile, responses(
@@ -326,6 +336,9 @@ async fn add_profile(
     Extension(visitor): Extension<Visitor>,
     Json(p): Json<NewProfile>,
 ) -> Result<Response, Failure> {
+    if !app.may_change_profiles(&visitor)? {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
     let added = app.store.write(move |store| store.add_profile(visitor.account.id, &p)).await?;
     Ok(added.map_or_else(|| StatusCode::CONFLICT.into_response(), |p| Json(p).into_response()))
 }
@@ -338,6 +351,9 @@ async fn change_profile(
     Path(id): Path<i64>,
     Json(p): Json<NewProfile>,
 ) -> Result<Response, Failure> {
+    if !app.may_change_profiles(&visitor)? {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
     let changed = app.store.write(move |store| store.change_profile(visitor.account.id, id, &p)).await?;
     Ok(changed.map_or_else(|| StatusCode::NOT_FOUND.into_response(), |p| Json(p).into_response()))
 }
@@ -349,7 +365,68 @@ async fn remove_profile(
     Extension(visitor): Extension<Visitor>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Failure> {
+    if !app.may_change_profiles(&visitor)? {
+        return Ok(StatusCode::FORBIDDEN);
+    }
     Ok(done(app.store.write(move |store| store.remove_profile(visitor.account.id, id)).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct Pin {
+    pin: String,
+}
+
+/// Enters a profile that has a PIN, on this device.
+#[utoipa::path(post, path = "/api/profiles/{id}/open", params(("id" = i64, Path)), request_body = Pin, responses(
+    (status = 204), (status = 403, description = "Not the PIN"),
+    (status = 429, description = "Too many tries: see Retry-After")))]
+async fn open_profile(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(p): Json<Pin>,
+) -> Result<Response, Failure> {
+    if app.store.read().viewer(visitor.account.id, id)?.is_none() {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    let refused = app.door.open(&visitor, id, p.pin).await?;
+    Ok(refused.map_or_else(|| StatusCode::NO_CONTENT.into_response(), IntoResponse::into_response))
+}
+
+/// Leaves the profile: its PIN will be needed again.
+#[utoipa::path(post, path = "/api/profiles/close", responses((status = 204)))]
+async fn close_profile(State(app): State<App>, Extension(visitor): Extension<Visitor>) -> StatusCode {
+    app.door.close(&visitor);
+    StatusCode::NO_CONTENT
+}
+
+/// Gives a profile a PIN of four digits. Needs the password of the account.
+#[utoipa::path(put, path = "/api/profiles/{id}/pin", params(("id" = i64, Path)), request_body = Pin, responses(
+    (status = 204), (status = 403), (status = 404), (status = 422, description = "Not four digits")))]
+async fn set_pin(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+    Json(p): Json<Pin>,
+) -> Result<StatusCode, Failure> {
+    let Some(pin) = Hashed::pin(p.pin).await? else { return Ok(StatusCode::UNPROCESSABLE_ENTITY) };
+    let account = visitor.account.id;
+    let set = app.store.write(move |store| store.set_pin(account, id, Some(&pin))).await?;
+    if set {
+        app.door.set_opened(&visitor, Some(id));
+    }
+    Ok(done(set))
+}
+
+/// Also the way out for someone who forgot it.
+#[utoipa::path(delete, path = "/api/profiles/{id}/pin", params(("id" = i64, Path)), responses(
+    (status = 204), (status = 403), (status = 404)))]
+async fn remove_pin(
+    State(app): State<App>,
+    Extension(visitor): Extension<Visitor>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Failure> {
+    Ok(done(app.store.write(move |store| store.set_pin(visitor.account.id, id, None)).await?))
 }
 
 /// Keeps a title for later, or a channel at the front.
@@ -689,6 +766,8 @@ fn inside() -> OpenApiRouter<App> {
         .routes(routes!(schedule))
         .routes(routes!(profiles, add_profile))
         .routes(routes!(change_profile, remove_profile))
+        .routes(routes!(open_profile))
+        .routes(routes!(close_profile))
         .routes(routes!(keep, unkeep))
         .routes(routes!(progress, forget))
         .routes(routes!(play))
@@ -700,6 +779,7 @@ fn inside() -> OpenApiRouter<App> {
             OpenApiRouter::new()
                 .routes(routes!(approve))
                 .routes(routes!(change_password))
+                .routes(routes!(set_pin, remove_pin))
                 .route_layer(from_fn(trusted)),
         )
         .merge(administration().route_layer(from_fn(administrator)))

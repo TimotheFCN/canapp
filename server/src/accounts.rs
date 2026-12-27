@@ -72,9 +72,21 @@ impl Hashed {
         if password.chars().count() < SHORTEST_PASSWORD {
             return Ok(None);
         }
+        Hashed::make(password).await.map(Some)
+    }
+
+    /// Nothing if it is not four digits.
+    pub async fn pin(pin: String) -> Result<Option<Hashed>> {
+        if pin.len() != 4 || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(None);
+        }
+        Hashed::make(pin).await.map(Some)
+    }
+
+    async fn make(secret: String) -> Result<Hashed> {
         // Slow on purpose.
-        let hash = tokio::task::spawn_blocking(move || Argon2::default().hash_password(password.as_bytes()));
-        Ok(Some(Hashed(hash.await?.map_err(|e| anyhow!("hashing a password: {e}"))?.to_string())))
+        let hash = tokio::task::spawn_blocking(move || Argon2::default().hash_password(secret.as_bytes()));
+        Ok(Hashed(hash.await?.map_err(|e| anyhow!("hashing a password: {e}"))?.to_string()))
     }
 
     pub async fn is(self, password: String) -> Result<bool> {
@@ -128,6 +140,19 @@ impl Store {
     pub fn set_password(&self, account: i64, password: &Hashed) -> Result<bool> {
         let sql = "UPDATE account SET password = ?2 WHERE id = ?1";
         Ok(self.db.execute(sql, params![account, password.0])? > 0)
+    }
+
+    /// Nothing if the profile has none.
+    pub fn pin_of(&self, profile: i64) -> Result<Option<Hashed>> {
+        let mut stmt = self.db.prepare_cached("SELECT pin FROM profile WHERE id = ?1")?;
+        Ok(stmt.query_row([profile], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().map(Hashed))
+    }
+
+    /// False if the shared account has no such profile.
+    pub fn set_pin(&self, account: i64, profile: i64, pin: Option<&Hashed>) -> Result<bool> {
+        let sql = "UPDATE profile SET pin = ?3 WHERE id = ?2 AND account_id = ?1
+                   AND EXISTS (SELECT 1 FROM account WHERE id = ?1 AND kind = 'shared')";
+        Ok(self.db.execute(sql, params![account, profile, pin.map(|p| &p.0)])? > 0)
     }
 
     /// Lets several people use the account of one person. False if it is not one.

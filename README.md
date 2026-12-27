@@ -72,7 +72,9 @@ for you is an idea for later.
 - A new television or phone signs in with a short code typed on another device
 - Own profile, favourites and suggestions
 - A children's profile, with only the films and series rated for them
+- A PIN on a profile, so that a child stays in their own
 - Preferred audio and subtitle languages, set once
+- One clear choice per language for sound and subtitles, however many a file holds
 - **Continue watching** on any device, from where you stopped
 - Next episode ready when you finish one
 

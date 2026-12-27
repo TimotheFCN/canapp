@@ -160,6 +160,7 @@ CREATE TABLE profile (
     language TEXT NOT NULL,          -- of the interface
     market   TEXT NOT NULL,          -- whose channels come first
     child    INTEGER NOT NULL,       -- only sees what is for children
+    pin      TEXT,                   -- its Argon2 hash, to keep others out
     original INTEGER NOT NULL        -- prefers the original sound
 );
 -- entry_id remembers what was played, to find the title again if better

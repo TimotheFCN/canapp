@@ -204,7 +204,9 @@ them as adult or erotic. A title it does not know stays visible.
   metadata service, it is not shown.
 - It has no channels. Sources file cartoons for adults and evening channels under
   "kids", so nothing reliable says which are for children.
-- Nothing prevents a child from choosing another profile yet.
+- On a shared account, a profile can have a 4-digit code. The server keeps the
+  profile closed to a device until the code is given, for an hour. Once the account
+  has a child's profile or a code, changing its profiles asks for the password.
 
 ### The metadata service
 
@@ -353,7 +355,12 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
 - The picture is copied, the sound becomes AAC, text subtitles become WebVTT.
 - Tracks are named by language and purpose, never by what the file calls them
   ("European (Forced)"). A country is added only when two tracks differ by it.
-  By default: the sound of the person's language and country, without audio
+- A file can hold thirty subtitles. One is kept per language, country and purpose:
+  the first complete one. The number of lines and where the last one is, which
+  files state, tell the empty, the damaged, and the "forced" ones nobody labelled.
+  For sound, the one with the most channels is kept, and commentaries stay.
+- A track without a language gets it from its name ("VFF"), if that says so.
+- By default: the sound of the person's language and country, without audio
   description. With it, the subtitles for only the foreign parts, if there are
   any; with a sound in another language, the complete ones.
 - Jumping inside what was received is immediate. Further away, the server starts

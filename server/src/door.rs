@@ -28,6 +28,8 @@ const CODES_AT_ONCE: usize = 20;
 /// Wrong passwords before each new try has to wait.
 const FREE_TRIES: u32 = 5;
 const SEEN_EVERY: i64 = 3600;
+/// A profile with a PIN closes after so long without a request.
+const OPEN_FOR: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -92,6 +94,8 @@ pub struct Visitor {
     pub account: Account,
     /// The password was given lately.
     pub trusted: bool,
+    /// The profile whose PIN was given.
+    pub opened: Option<i64>,
 }
 
 pub enum Entrance {
@@ -114,6 +118,8 @@ struct Known {
     account: i64,
     device: Device,
     trusted_until: i64,
+    /// A profile whose PIN was given, and when it was last used.
+    opened: Option<(i64, Instant)>,
 }
 
 /// In memory, because every request asks, even while the catalogue is busy.
@@ -129,6 +135,15 @@ struct Waiting {
     approved: Option<i64>,
 }
 
+/// What someone tries to guess.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lock {
+    Account(i64),
+    /// Names that do not exist, together.
+    Nobody,
+    Pin(i64),
+}
+
 struct Tries {
     failures: u32,
     not_before: Instant,
@@ -139,9 +154,8 @@ pub struct Door {
     inside: Mutex<Inside>,
     /// By secret.
     waiting: Mutex<HashMap<String, Waiting>>,
-    /// By account; names that do not exist count together. One password is
-    /// checked at a time, so trying many at once is of no use.
-    tries: tokio::sync::Mutex<HashMap<Option<i64>, Tries>>,
+    /// One password is checked at a time, so trying many at once is of no use.
+    tries: tokio::sync::Mutex<HashMap<Lock, Tries>>,
 }
 
 fn digest(token: &str) -> Token {
@@ -210,7 +224,9 @@ impl Door {
         let Inside { accounts, devices } = &mut *inside;
         let known = devices.get_mut(&token)?;
         let account = accounts.get(&known.account)?.clone();
-        let visitor = Visitor { device: known.device.id, account, trusted: known.trusted_until > now() };
+        known.opened = known.opened.filter(|(_, used)| used.elapsed() < OPEN_FOR).map(|(id, _)| (id, Instant::now()));
+        let opened = known.opened.map(|(id, _)| id);
+        let visitor = Visitor { device: known.device.id, account, trusted: known.trusted_until > now(), opened };
         if known.device.seen < now() - SEEN_EVERY {
             known.device.seen = now();
             // The catalogue can be busy for seconds: nobody waits for this.
@@ -234,16 +250,16 @@ impl Door {
         DoorView { state, account }
     }
 
-    /// Compares a password with that of an account, or of nobody.
-    async fn check(&self, account: Option<i64>, hash: Hashed, password: String) -> Result<Option<Refused>> {
+    /// Compares a password or a PIN with the right one.
+    async fn check(&self, lock: Lock, hash: Hashed, password: String) -> Result<Option<Refused>> {
         let mut all = self.tries.lock().await;
-        let tries = all.entry(account).or_insert_with(|| Tries { failures: 0, not_before: Instant::now() });
+        let tries = all.entry(lock).or_insert_with(|| Tries { failures: 0, not_before: Instant::now() });
         let wait = tries.not_before.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             return Ok(Some(Refused::TooManyTries(wait.as_secs() + 1)));
         }
-        if hash.is(password).await? && account.is_some() {
-            all.remove(&account);
+        if hash.is(password).await? && lock != Lock::Nobody {
+            all.remove(&lock);
             return Ok(None);
         }
         tries.failures += 1;
@@ -265,7 +281,8 @@ impl Door {
         } else {
             let found = self.store.read().account_named(&who.name)?;
             let (account, hash) = found.map_or((None, Hashed::nobody()), |(a, hash)| (Some(a.id), hash));
-            match (self.check(account, hash, who.password).await?, account) {
+            let lock = account.map_or(Lock::Nobody, Lock::Account);
+            match (self.check(lock, hash, who.password).await?, account) {
                 (None, Some(account)) => account,
                 (refused, _) => return Ok(Entrance::Refused(refused.unwrap_or(Refused::WrongPassword))),
             }
@@ -280,7 +297,7 @@ impl Door {
     /// Allows changes for a while.
     pub async fn trust(&self, visitor: &Visitor, password: String) -> Result<Option<Refused>> {
         let hash = self.store.read().password_of(visitor.account.id)?.unwrap_or_else(Hashed::nobody);
-        let refused = self.check(Some(visitor.account.id), hash, password).await?;
+        let refused = self.check(Lock::Account(visitor.account.id), hash, password).await?;
         if refused.is_none() {
             let mut inside = self.inside.lock().unwrap();
             for known in inside.devices.values_mut().filter(|k| k.device.id == visitor.device) {
@@ -290,11 +307,35 @@ impl Door {
         Ok(refused)
     }
 
+    /// Lets this device use a profile, if the PIN is right.
+    pub async fn open(&self, visitor: &Visitor, profile: i64, pin: String) -> Result<Option<Refused>> {
+        let hash = self.store.read().pin_of(profile)?;
+        if let Some(hash) = hash
+            && let Some(refused) = self.check(Lock::Pin(profile), hash, pin).await?
+        {
+            return Ok(Some(refused));
+        }
+        self.set_opened(visitor, Some(profile));
+        Ok(None)
+    }
+
+    /// The person leaves: whoever comes next needs the PIN.
+    pub fn close(&self, visitor: &Visitor) {
+        self.set_opened(visitor, None);
+    }
+
+    pub fn set_opened(&self, visitor: &Visitor, profile: Option<i64>) {
+        let mut inside = self.inside.lock().unwrap();
+        for known in inside.devices.values_mut().filter(|k| k.device.id == visitor.device) {
+            known.opened = profile.map(|id| (id, Instant::now()));
+        }
+    }
+
     async fn admit(&self, account: i64, name: String, trusted_until: i64, headers: &HeaderMap) -> Result<HeaderValue> {
         let token = Alphanumeric.sample_string(&mut rand::rng(), 43);
         let kept = digest(&token);
         let device = self.store.write(move |store| store.add_device(account, &kept, &name)).await?;
-        self.inside.lock().unwrap().devices.insert(kept, Known { account, device, trusted_until });
+        self.inside.lock().unwrap().devices.insert(kept, Known { account, device, trusted_until, opened: None });
         Ok(cookie(&token, headers))
     }
 
@@ -422,7 +463,7 @@ impl Store {
         let mut stmt = self.db.prepare("SELECT token, account_id, id, name, added, seen FROM device")?;
         let devices = stmt.query_map([], |r| {
             let device = Device { id: r.get(2)?, name: r.get(3)?, added: r.get(4)?, seen: r.get(5)?, here: false };
-            Ok((r.get(0)?, Known { account: r.get(1)?, device, trusted_until: 0 }))
+            Ok((r.get(0)?, Known { account: r.get(1)?, device, trusted_until: 0, opened: None }))
         })?;
         Ok(devices.collect::<rusqlite::Result<_>>()?)
     }

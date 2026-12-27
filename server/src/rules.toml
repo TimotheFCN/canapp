@@ -101,7 +101,16 @@ purpose = "forced"
 words = ["FORCED", "FORCE", "FORCES", "FORZADO", "FORZADOS", "FORCADO", "FORCADOS", "FORZATI", "ERZWUNGEN", "FOREIGN PARTS", "SIGNS"]
 [[track]]
 purpose = "hearing"
-words = ["SDH", "CC", "HOH", "HI", "HEARING IMPAIRED", "SME", "SOURDS", "MALENTENDANTS", "SORDOS", "HORGESCHADIGTE", "NON UDENTI"]
+words = ["SDH", "CC", "HOH", "HI", "HEARING IMPAIRED", "HEARING", "SME", "SOURDS", "MALENTENDANTS", "SORDOS", "HORGESCHADIGTE", "NON UDENTI"]
+
+# What tracks are called -> their language, when the file does not say it.
+[spoken]
+fr = ["VF", "VFF", "VFI", "VFQ", "VF2", "TRUEFRENCH", "FRENCH", "FRANCAIS"]
+en = ["ENG", "ENGLISH", "ANGLAIS", "INGLES", "INGLESE", "ENGLISCH"]
+es = ["SPA", "SPANISH", "ESPANOL", "CASTELLANO", "ESPAGNOL"]
+de = ["GER", "GERMAN", "DEUTSCH", "ALLEMAND"]
+it = ["ITA", "ITALIAN", "ITALIANO", "ITALIEN"]
+pt = ["POR", "PORTUGUESE", "PORTUGUES", "PORTUGAIS"]
 
 # Language -> the market a track of that language is made for. Also the region
 # of a code such as "es-419".
@@ -113,7 +122,7 @@ es = ["ES", "EUROPEAN", "EUROPE", "SPAIN", "ESPANA", "CASTILIAN", "CASTELLANO"]
 latam = ["419", "MX", "LATIN", "LATINO", "LATAM", "LATIN AMERICAN", "LATINOAMERICA", "LATINOAMERICANO"]
 [accents.fr]
 ca = ["CA", "VFQ", "CANADIAN", "CANADA", "CANADIEN", "QUEBEC", "QUEBECOIS"]
-fr = ["FR", "VFF", "TRUEFRENCH", "EUROPEAN", "EUROPE", "EUROPEEN", "FRANCE", "PARISIAN"]
+fr = ["FR", "VFF", "VFI", "VF2", "TRUEFRENCH", "EUROPEAN", "EUROPE", "EUROPEEN", "FRANCE", "PARISIAN"]
 [accents.pt]
 br = ["BR", "BRAZIL", "BRAZILIAN", "BRASIL", "BRASILEIRO"]
 pt = ["PT", "EUROPEAN", "EUROPE", "EUROPEU", "PORTUGAL"]

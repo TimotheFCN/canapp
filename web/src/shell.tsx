@@ -3,7 +3,7 @@ import { Clapperboard, House, Library, Search, Tv } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, ScrollRestoration } from 'react-router'
-import { queries, type Account, type Profile } from './api'
+import { api, client, queries, type Account, type Profile } from './api'
 import { deviceLanguage, isLanguage, speak } from './i18n'
 import { MeContext, SpeechContext, useMe, useSpeech } from './me'
 import { Avatar, Failed, Mark } from './parts'
@@ -40,7 +40,8 @@ function Inside({ account }: { account: Account }) {
   // Someone alone is not asked who they are.
   const only = profiles.data?.length === 1 ? profiles.data[0] : undefined
   const [asked, setAsked] = useState(false)
-  const profile = profiles.data?.find((p) => p.id === id) ?? (asked ? undefined : only)
+  const chosen = profiles.data?.find((p) => p.id === id) ?? (asked ? undefined : only)
+  const profile = chosen?.locked ? undefined : chosen
   const language = profile?.language ?? deviceLanguage()
   const speech = speak(isLanguage(language) ? language : 'en')
 
@@ -49,6 +50,14 @@ function Inside({ account }: { account: Account }) {
     else localStorage.removeItem(REMEMBERED)
     setAsked(!p)
     setId(p?.id ?? null)
+  }
+  const leave = async () => {
+    // Before anyone can choose again, or a PIN would not be asked.
+    if (profile?.pin) {
+      await api.POST('/api/profiles/close').catch(() => {})
+      await client.invalidateQueries({ queryKey: ['profiles'] })
+    }
+    choose(null)
   }
 
   return (
@@ -61,11 +70,11 @@ function Inside({ account }: { account: Account }) {
       ) : !profile ? (
         <Who account={account} profiles={profiles.data} choose={choose} />
       ) : (
-        <MeContext value={{ account, profile, leave: () => choose(null) }}>
+        <MeContext value={{ account, profile, leave: () => void leave() }}>
           <Outlet />
-          <PasswordAgain />
         </MeContext>
       )}
+      <PasswordAgain account={account} />
     </SpeechContext>
   )
 }

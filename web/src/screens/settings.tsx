@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronRight, KeyRound, LogOut, MonitorSmartphone, SlidersHorizontal, Trash2, UsersRound } from 'lucide-react'
+import { Check, ChevronRight, KeyRound, Lock, LockOpen, LogOut, MonitorSmartphone, SlidersHorizontal, Trash2, UsersRound } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import logo from '../assets/tmdb.svg'
-import { api, client, doorChanged, guarded, need, queries, type Device } from '../api'
+import { api, client, doorChanged, guarded, queries, type Device } from '../api'
 import { useMe, useSpeech } from '../me'
 import { Failed, Sure } from '../parts'
-import { ConnectDevice, NewPassword } from './door'
+import { ConnectDevice, NewPassword, NewPin } from './door'
 import { ProfileForm } from './profiles'
 
 /** The server notes visits once an hour. */
@@ -18,7 +18,7 @@ export function Settings() {
   const { account, profile, leave } = useMe()
   const go = useNavigate()
   const devices = useQuery(queries.devices())
-  const [doing, setDoing] = useState<'connect' | 'password' | 'remove-profile' | Device>()
+  const [doing, setDoing] = useState<'connect' | 'password' | 'pin' | 'remove-profile' | Device>()
   const [saved, setSaved] = useState(false)
   useEffect(() => {
     if (!saved) return
@@ -35,9 +35,15 @@ export function Settings() {
     leave()
   }
   const removeProfile = async () => {
-    await need(api.DELETE('/api/profiles/{id}', { params: { path: { id: profile.id } } }))
+    const answer = await guarded(() => api.DELETE('/api/profiles/{id}', { params: { path: { id: profile.id } } }))
+    if (!answer) return
+    if (!answer.response.ok) throw new Error(`${answer.response.status}`)
     change()
     await client.invalidateQueries({ queryKey: ['profiles'] })
+  }
+  const removePin = async () => {
+    const answer = await guarded(() => api.DELETE('/api/profiles/{id}/pin', { params: { path: { id: profile.id } } })).catch(() => undefined)
+    if (answer) await client.invalidateQueries({ queryKey: ['profiles'] })
   }
   const signOut = async (device: Device) => {
     const answer = await guarded(() => api.DELETE('/api/devices/{id}', { params: { path: { id: device.id } } }))
@@ -78,6 +84,15 @@ export function Settings() {
           more={account.kind === 'shared' && <button type="button" className="button plain danger" onClick={() => setDoing('remove-profile')}><Trash2 />{t.removeProfile}</button>}
         />
       </section>
+      {account.kind === 'shared' && !profile.child && (
+        <section>
+          <h2>{t.pin}</h2>
+          <div className="actions-line">
+            <button className="button" onClick={() => setDoing('pin')}><Lock />{profile.pin ? t.changePin : t.addPin}</button>
+            {profile.pin && <button className="button" onClick={() => void removePin()}><LockOpen />{t.removePin}</button>}
+          </div>
+        </section>
+      )}
       <section>
         <h2>{t.devices}</h2>
         {devices.isError && <Failed retry={() => void devices.refetch()} />}
@@ -108,6 +123,7 @@ export function Settings() {
         <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
       </a>
       {doing === 'connect' && <ConnectDevice close={close} />}
+      {doing === 'pin' && <NewPin profile={profile} close={close} />}
       {doing === 'password' && <NewPassword title={t.changePassword} close={close} save={(password) => api.PUT('/api/password', { body: { password } })} />}
       {doing === 'remove-profile' && <Sure title={t.removeProfile} hint={t.removeProfileSure} button={t.remove} yes={removeProfile} close={close} />}
       {typeof doing === 'object' && <Sure title={doing.here ? t.signOut : `${t.signOutDevice} ${doing.name}`} hint={t.signOutDeviceSure} button={doing.here ? t.signOut : t.signOutDevice} yes={() => signOut(doing)} close={close} />}

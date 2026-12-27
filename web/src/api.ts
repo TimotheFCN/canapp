@@ -44,6 +44,8 @@ export const client = new QueryClient({
 api.use({
   onResponse({ response }) {
     if (response.status === 401) void client.invalidateQueries({ queryKey: ['door'] })
+    // The profile closed, for lack of use: its PIN is needed.
+    if (response.status === 423) void client.invalidateQueries({ queryKey: ['profiles'] })
   },
 })
 

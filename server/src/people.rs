@@ -29,6 +29,10 @@ pub struct Profile {
     pub id: i64,
     #[serde(flatten)]
     pub profile: NewProfile,
+    /// Others cannot enter it.
+    pub pin: bool,
+    /// The PIN must be given on this device.
+    pub locked: bool,
 }
 
 /// How far a profile got. Films and channels are season 0, number 0.
@@ -76,7 +80,8 @@ fn profile(r: &Row) -> rusqlite::Result<Profile> {
         original: r.get("original")?,
         child: r.get("child")?,
     };
-    Ok(Profile { id: r.get("id")?, profile })
+    let pin = r.get::<_, Option<String>>("pin")?.is_some();
+    Ok(Profile { id: r.get("id")?, profile, pin, locked: pin })
 }
 
 impl Store {
@@ -92,10 +97,18 @@ impl Store {
         Ok(stmt.query_row([id], profile).optional()?)
     }
 
-    /// This person, if the account has them.
-    pub fn viewer(&self, account: i64, profile: i64) -> Result<Option<Viewer>> {
-        let mut stmt = self.db.prepare_cached("SELECT child FROM profile WHERE id = ?1 AND account_id = ?2")?;
-        Ok(stmt.query_row([profile, account], |r| Ok(Viewer { account, child: r.get(0)? })).optional()?)
+    /// This person, if the account has them, and whether they have a PIN.
+    pub fn viewer(&self, account: i64, profile: i64) -> Result<Option<(Viewer, bool)>> {
+        let sql = "SELECT child, pin IS NOT NULL FROM profile WHERE id = ?1 AND account_id = ?2";
+        let mut stmt = self.db.prepare_cached(sql)?;
+        Ok(stmt.query_row([profile, account], |r| Ok((Viewer { account, child: r.get(0)? }, r.get(1)?))).optional()?)
+    }
+
+    /// Whether the account keeps some of its people away from something: then not
+    /// everyone may change its profiles.
+    pub fn is_guarded(&self, account: i64) -> Result<bool> {
+        let sql = "SELECT 1 FROM profile WHERE account_id = ?1 AND (child OR pin IS NOT NULL)";
+        Ok(self.db.prepare_cached(sql)?.exists([account])?)
     }
 
     /// Nothing if the account is for one person and has its profile.

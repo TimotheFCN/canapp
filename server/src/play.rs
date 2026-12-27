@@ -8,7 +8,8 @@ use crate::relay::{Address, Relay, Sent};
 use crate::rules::{Purpose, Quality};
 use crate::sources::Origin;
 use crate::store::{DAY, Version, Viewer, now};
-use crate::tools::{Cut, END, Media, PLAYLIST, Start, Track, beginning, look_at, part_number, parts, repackage};
+use crate::tools::{Cut, END, Media, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage};
+use crate::tracks::Track;
 use crate::xtream::{Client, Login};
 use anyhow::{Context, Result, bail};
 use jiff::tz::TimeZone;
@@ -353,6 +354,11 @@ impl Players {
             state.failures.retain(|_, since| since.elapsed() < FAILURE_COUNTS);
             state.failures.keys().copied().collect()
         };
+        let asked = match (request.season, request.number, request.at) {
+            (Some(season), Some(number), _) => format!("{} {season}x{number}", request.title),
+            (.., Some(moment)) => format!("{} at {moment}", request.title),
+            _ => request.title.clone(),
+        };
         // Sources that did not deliver now.
         let mut troubled: HashSet<String> = HashSet::new();
         let began = Instant::now();
@@ -399,7 +405,7 @@ impl Players {
                         Arc::new(move || address().expect("worked before"))
                     }
                     Err(e) => {
-                        eprintln!("could not play from {}: {e:#}", origin.source);
+                        eprintln!("could not play {asked} from {}: {e:#}", origin.source);
                         unreachable += 1;
                         continue;
                     }
@@ -461,7 +467,7 @@ impl Players {
                 Ok(None) => unsupported = true,
                 Err(_) if replaced() => {}
                 Err(e) => {
-                    eprintln!("could not play from {}: {e:#}", origin.source);
+                    eprintln!("could not play {asked} from {}: {e:#}", origin.source);
                     unreachable += 1;
                     // A channel can work without being kept.
                     if !past {

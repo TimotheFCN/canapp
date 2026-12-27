@@ -17,6 +17,7 @@ pub mod store;
 pub mod text;
 pub mod tmdb;
 pub mod tools;
+pub mod tracks;
 pub mod web;
 pub mod xmltv;
 pub mod xtream;

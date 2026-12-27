@@ -750,6 +750,15 @@
         }
       }
     },
+    "/api/profiles/close": {
+      "post": {
+        "summary": "Leaves the profile: its PIN will be needed again.",
+        "operationId": "close_profile",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/profiles/{id}": {
       "put": {
         "operationId": "change_profile",
@@ -803,6 +812,97 @@
         ],
         "responses": {
           "204": {},
+          "404": {}
+        }
+      }
+    },
+    "/api/profiles/{id}/open": {
+      "post": {
+        "summary": "Enters a profile that has a PIN, on this device.",
+        "operationId": "open_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "Not the PIN"
+          },
+          "429": {
+            "description": "Too many tries: see Retry-After"
+          }
+        }
+      }
+    },
+    "/api/profiles/{id}/pin": {
+      "put": {
+        "summary": "Gives a profile a PIN of four digits. Needs the password of the account.",
+        "operationId": "set_pin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {},
+          "422": {
+            "description": "Not four digits"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Also the way out for someone who forgot it.",
+        "operationId": "remove_pin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
           "404": {}
         }
       }
@@ -1786,6 +1886,17 @@
           }
         }
       },
+      "Pin": {
+        "type": "object",
+        "required": [
+          "pin"
+        ],
+        "properties": {
+          "pin": {
+            "type": "string"
+          }
+        }
+      },
       "Playing": {
         "type": "object",
         "required": [
@@ -1874,12 +1985,22 @@
           {
             "type": "object",
             "required": [
-              "id"
+              "id",
+              "pin",
+              "locked"
             ],
             "properties": {
               "id": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "locked": {
+                "type": "boolean",
+                "description": "The PIN must be given on this device."
+              },
+              "pin": {
+                "type": "boolean",
+                "description": "Others cannot enter it."
               }
             }
           }

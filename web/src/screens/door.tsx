@@ -1,8 +1,8 @@
 import { KeyRound, MonitorSmartphone } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { api, doorChanged, guarded, need, onPasswordNeeded } from '../api'
+import { api, client, doorChanged, guarded, need, onPasswordNeeded, type Account, type Profile } from '../api'
 import type { Speech } from '../i18n'
-import { useMe, useSpeech } from '../me'
+import { useSpeech } from '../me'
 import { Mark, PasswordField, Sheet } from '../parts'
 
 /** Why a password was not accepted, in words. */
@@ -117,9 +117,8 @@ function ByCode({ back }: { back: () => void }) {
 }
 
 /** Waits for a change that needs the password, and asks for it. */
-export function PasswordAgain() {
+export function PasswordAgain({ account }: { account: Account }) {
   const t = useSpeech()
-  const { account } = useMe()
   const [asked, setAsked] = useState<{ answer: (given: boolean) => void }>()
   const [password, setPassword] = useState('')
   const [asking, setAsking] = useState(false)
@@ -162,6 +161,71 @@ export function PasswordAgain() {
 
 /** Digits as the other device shows them: "123 456". */
 const spaced = (typed: string) => typed.replace(/\D/g, '').slice(0, 6).replace(/^(\d{3})(?=\d)/, '$1 ')
+
+/** Four digits. Sent as soon as they are there. */
+function PinField({ send }: { send: (pin: string) => Promise<string | undefined> }) {
+  const t = useSpeech()
+  const [pin, setPin] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [problem, setProblem] = useState('')
+  const change = async (typed: string) => {
+    const digits = typed.replace(/\D/g, '').slice(0, 4)
+    setPin(digits)
+    if (digits.length < 4) return
+    setAsking(true)
+    setProblem('')
+    const wrong = await send(digits)
+    setAsking(false)
+    setPin('')
+    setProblem(wrong ?? '')
+  }
+  return (
+    <>
+      <input className="input code-input pin-input" type="password" inputMode="numeric" autoComplete="off" data-first aria-label={t.pin} placeholder="••••" readOnly={asking} value={pin} onChange={(e) => void change(e.target.value)} />
+      {problem && <p role="alert" className="alert">{problem}</p>}
+    </>
+  )
+}
+
+/** Before entering someone's profile. */
+export function EnterPin({ profile, enter, close }: { profile: Profile; enter: () => void; close: () => void }) {
+  const t = useSpeech()
+  const path = { params: { path: { id: profile.id } } }
+  const opened = async () => {
+    // What was refused meanwhile is asked again.
+    await client.invalidateQueries({ queryKey: ['profiles'] })
+    void client.invalidateQueries()
+    enter()
+  }
+  const send = async (pin: string) => {
+    const answer = await api.POST('/api/profiles/{id}/open', { ...path, body: { pin } }).catch(() => undefined)
+    if (!answer?.response.ok) return refusal(t, answer?.response, t.wrongPin)
+    await opened()
+  }
+  const forgotten = async () => {
+    const answer = await guarded(() => api.DELETE('/api/profiles/{id}/pin', path)).catch(() => undefined)
+    if (answer?.response.ok) await opened()
+  }
+  return (
+    <Sheet title={t.pinOf(profile.name)} close={close}>
+      <PinField send={send} />
+      <div className="form-end"><button className="button plain" onClick={() => void forgotten()}>{t.forgottenPin}</button></div>
+    </Sheet>
+  )
+}
+
+export function NewPin({ profile, close }: { profile: Profile; close: () => void }) {
+  const t = useSpeech()
+  const send = async (pin: string) => {
+    const answer = await guarded(() => api.PUT('/api/profiles/{id}/pin', { params: { path: { id: profile.id } }, body: { pin } })).catch(() => 'failed' as const)
+    if (answer === 'failed') return refusal(t, undefined, '')
+    if (!answer) return
+    if (!answer.response.ok) return refusal(t, answer.response, t.wrongPasswordOnly)
+    await client.invalidateQueries({ queryKey: ['profiles'] })
+    close()
+  }
+  return <Sheet title={t.newPin} close={close}><PinField send={send} /></Sheet>
+}
 
 /** Chooses a password for an account that exists. */
 export function NewPassword({ title, hint, save, close }: { title: string; hint?: string; save: (password: string) => Promise<{ response: Response }>; close: () => void }) {

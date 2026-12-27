@@ -5,27 +5,14 @@
 use crate::rules::{Purpose, Rules};
 use crate::store::now;
 use crate::text;
+use crate::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
-use utoipa::ToSchema;
-
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
-pub struct Track {
-    /// Its number in the file.
-    pub index: usize,
-    /// Two letters if known, such as "fr".
-    pub language: Option<String>,
-    /// The market it is made for, if the file says: Canadian French is "ca".
-    pub market: Option<String>,
-    pub purpose: Purpose,
-    /// As written in the file, often technical.
-    pub name: Option<String>,
-}
 
 #[derive(Debug, Clone)]
 pub struct Media {
@@ -182,6 +169,7 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
         index: usize,
         codec_type: String,
         codec_name: Option<String>,
+        channels: Option<u8>,
         #[serde(default)]
         tags: HashMap<String, String>,
         #[serde(default)]
@@ -198,6 +186,16 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
         .context("the source is too slow")?
         .context("starting ffprobe")?;
     let report: Report = serde_json::from_slice(&output.stdout).context("nothing to play there")?;
+    // Counted by the program that made the file: "DURATION" or "DURATION-eng".
+    let said = |f: &Found, fact: &str| {
+        let of = |tag: &str| tag.strip_prefix(fact).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'));
+        f.tags.iter().find(|(tag, _)| of(tag)).map(|(_, value)| value.clone())
+    };
+    // "01:46:26.234000000"
+    let seconds = |clock: String| {
+        let parts = clock.split(':').map(|part| part.parse::<f64>().ok());
+        parts.reduce(|total, part| Some(total? * 60.0 + part?)).flatten().map(|s| s as u32)
+    };
     let tracks = |kind: &str, codecs: &[&str]| -> Vec<Track> {
         let wanted = |f: &&Found| {
             f.codec_type == kind && (codecs.is_empty() || f.codec_name.as_deref().is_some_and(|c| codecs.contains(&c)))
@@ -207,9 +205,9 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
             // "fr" or "fre", sometimes "fr-CA".
             let code = f.tags.get("language").map_or("", String::as_str);
             let (code, region) = code.split_once('-').unwrap_or((code, ""));
-            let language = language(code);
             let words = text::key(&format!("{region} {}", name.as_deref().unwrap_or_default()));
             let words: Vec<_> = words.split_whitespace().collect();
+            let language = language(code).or_else(|| rules.spoken(&words).map(str::to_owned));
             let flagged = |flag: &str| f.disposition.get(flag) == Some(&1);
             let declared = [
                 ("comment", Purpose::Commentary),
@@ -227,6 +225,11 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
                     .unwrap_or_default(),
                 language,
                 name,
+                facts: Facts {
+                    channels: f.channels,
+                    lines: said(f, "NUMBER_OF_FRAMES").and_then(|n| n.parse().ok()),
+                    end: said(f, "DURATION").and_then(seconds),
+                },
             }
         };
         report.streams.iter().filter(wanted).map(track).collect()
@@ -238,17 +241,15 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
         _ => None,
     });
     let Some((video, codec)) = picture else { bail!("no picture in there") };
+    let duration = report.format.as_ref().and_then(|f| f.duration.as_ref()?.parse::<f64>().ok());
+    let duration = duration.filter(|_| matches!(start, Start::Film(_))).map(|d| d as u32);
     Ok(Media {
         video,
         codec,
-        audio: tracks("audio", &[]),
+        audio: tidy_audio(tracks("audio", &[]), duration),
         // The others are images, which only a conversion of the picture shows.
-        subtitles: tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]),
-        duration: report
-            .format
-            .and_then(|f| f.duration?.parse::<f64>().ok())
-            .filter(|_| matches!(start, Start::Film(_)))
-            .map(|d| d as u32),
+        subtitles: tidy_subtitles(tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]), duration),
+        duration,
     })
 }
 

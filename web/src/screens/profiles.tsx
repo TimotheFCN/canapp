@@ -1,26 +1,29 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, Plus } from 'lucide-react'
+import { Check, Lock, Plus } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { api, client, need, queries, type Account, type NewProfile, type Profile } from '../api'
+import { api, client, guarded, need, queries, type Account, type NewProfile, type Profile } from '../api'
 import { deviceLanguage, languages } from '../i18n'
 import { useSpeech } from '../me'
 import { Avatar, Mark, PALETTE, Sheet } from '../parts'
+import { EnterPin } from './door'
 
 export function Who({ account, profiles, choose }: { account: Account; profiles: Profile[]; choose: (p: Profile) => void }) {
   const t = useSpeech()
   const [adding, setAdding] = useState(false)
+  const [entering, setEntering] = useState<Profile>()
   return (
     <main className="who">
       <h1>{t.who}</h1>
       <ul>
         {profiles.map((p, i) => (
           <motion.li key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-            <button onClick={() => choose(p)}><Avatar profile={p} large />{p.name}</button>
+            <button onClick={() => (p.locked ? setEntering(p) : choose(p))}><Avatar profile={p} large /><span className="who-name">{p.name}{p.locked && <Lock aria-label={t.pin} />}</span></button>
           </motion.li>
         ))}
         <li><button className="quiet" onClick={() => setAdding(true)}><span className="avatar new" data-large><Plus /></span>{t.newProfile}</button></li>
       </ul>
+      {entering && <EnterPin profile={entering} enter={() => choose(entering)} close={() => setEntering(undefined)} />}
       {adding && <Sheet title={t.newProfile} close={() => setAdding(false)}><ProfileForm account={account} like={profiles[0]} done={choose} button={t.save} /></Sheet>}
     </main>
   )
@@ -59,7 +62,9 @@ export function ProfileForm({ account, profile, like, done, button, more }: { ac
     try {
       const { name, colour, language, market, original, child } = value
       const body = { name: name.trim(), colour, language, market, original, child }
-      const saved = await need(profile ? api.PUT('/api/profiles/{id}', { params: { path: { id: profile.id } }, body }) : api.POST('/api/profiles', { body }))
+      const answer = await guarded(() => (profile ? api.PUT('/api/profiles/{id}', { params: { path: { id: profile.id } }, body }) : api.POST('/api/profiles', { body })))
+      if (!answer) return setSaving('no')
+      const saved = await need(Promise.resolve(answer))
       await client.invalidateQueries({ queryKey: ['profiles'] })
       // Another country, or a child: everything may be different.
       void client.invalidateQueries()
