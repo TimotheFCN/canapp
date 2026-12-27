@@ -24,7 +24,7 @@ There are no prebuilt releases yet. To build, you need
 (`corepack enable`):
 
 ```sh
-git clone <this repository> canapp && cd canapp
+git clone https://github.com/TimotheFCN/canapp.git && cd canapp
 pnpm install
 pnpm build
 ```

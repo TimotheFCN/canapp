@@ -60,7 +60,7 @@ You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 24 with
 pnpm (`corepack enable`), and [FFmpeg](https://ffmpeg.org).
 
 ```sh
-git clone <this repository> canapp && cd canapp
+git clone https://github.com/TimotheFCN/canapp.git && cd canapp
 pnpm install
 pnpm build
 target/release/canapp serve --pages apps/web/dist
