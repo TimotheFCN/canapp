@@ -56,7 +56,8 @@ pub struct Request {
     pub codecs: Vec<String>,
     /// The highest useful quality for the screen.
     pub screen: Option<Quality>,
-    /// Versions that just failed in this player. Similar ones are tried before.
+    /// Versions that just failed in this player, or that the person does not want:
+    /// they show something else than they should. Similar ones are tried before.
     #[serde(default)]
     pub avoid: Vec<i64>,
     /// A random name the player keeps while it is open. One player plays one
@@ -86,6 +87,9 @@ pub struct Playing {
     pub quality: Quality,
     /// What the person can choose, best first. "sd" also stands for unknown.
     pub qualities: Vec<Quality>,
+    /// This version and those a person would not tell from it: the same language
+    /// and quality. Another one can be right when this one shows something else.
+    pub versions: Vec<i64>,
     pub audio: Vec<Track>,
     pub audio_playing: Option<usize>,
     /// Each at `subtitles-<index>.vtt`, next to the playlist. Their times count
@@ -505,7 +509,8 @@ impl Players {
                 Ok(Some(mut playing)) => {
                     let like = every.iter().filter(|v| supported(v) && kin(v, &version));
                     playing.quality = quality(&version);
-                    playing.qualities = like.map(quality).collect::<BTreeSet<_>>().into_iter().rev().collect();
+                    playing.qualities = like.clone().map(quality).collect::<BTreeSet<_>>().into_iter().rev().collect();
+                    playing.versions = like.filter(|v| quality(v) == playing.quality).map(|v| v.id).collect();
                     let film = playing.duration.filter(|_| origin.kind == Kind::Movie);
                     let id = version.id;
                     let media = stream.media.get().cloned().flatten();
@@ -693,6 +698,7 @@ impl Players {
                     duration: media.duration,
                     quality: Quality::Sd,
                     qualities: Vec::new(),
+                    versions: Vec::new(),
                     subtitles_suggested: chosen.listener.subtitles(&media.subtitles, sound),
                     audio: media.audio,
                     audio_playing,

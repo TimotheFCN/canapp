@@ -643,6 +643,26 @@ async fn a_channel_watched_a_little_late_goes_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_shows_something_else_has_another_version() {
+    let twins = vec![
+        ("FR| CHAINE UNE FHD", "une.fr", 7),
+        ("FR| CHAINE UNE HD", "une.fr", 7),
+        ("FR| CHAINE UNE FHD", "une.fr", 7),
+    ];
+    let house = house_of("http://127.0.0.1:1".into(), Provider { live: twins, ..first() }).await;
+    for at in [None, Some(now() - 3600)] {
+        let ask = |avoid: &[i64]| json!({"profile": 1, "title": house.id("chaine une"), "at": at, "avoid": avoid});
+        let usual = house.play(ask(&[])).await.unwrap().0;
+        let version = usual["version"].as_i64().unwrap();
+        let alike: Vec<i64> = serde_json::from_value(usual["versions"].clone()).unwrap();
+        assert_eq!((alike.len(), alike[0]), (2, version), "not the one of another quality");
+        let other = house.play(ask(&[version])).await.unwrap().0;
+        assert_eq!((&other["version"], &other["quality"]), (&json!(alike[1]), &json!("fhd")));
+        assert_eq!(other["versions"], usual["versions"], "the way back");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_person_can_choose_the_quality() {
     let house = house().await;
     let film = house.id("voyage dans la lune");

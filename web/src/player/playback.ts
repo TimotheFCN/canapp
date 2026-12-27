@@ -112,7 +112,7 @@ export class Playback {
   /** How long a channel takes to arrive, once the server knows. */
   #delay = 0
   #failures = 0
-  /** Versions that failed here. */
+  /** Versions that failed here, or that the person set aside. */
   #avoid: number[] = []
   /** The language chosen by the person. */
   #sound: string | undefined
@@ -477,6 +477,18 @@ export class Playback {
     const changes = quality !== Playback.quality && quality !== this.#state.playing?.quality
     Playback.quality = quality
     if (changes) void this.#load(this.#from(this.position()))
+  }
+
+  /** For who sees something else than what should be on: another version of the
+      same quality, in turn. It stays while this channel is watched. */
+  chooseOther = () => {
+    const { playing } = this.#state
+    if (!playing) return
+    const aside = new Set([...this.#avoid, playing.version])
+    // All were seen: again from the first one.
+    if (playing.versions.every((v) => aside.has(v))) for (const v of playing.versions) if (v !== playing.version) aside.delete(v)
+    this.#avoid = [...aside]
+    void this.#load(this.#from(this.position()))
   }
 
   chooseSound = (index: number) => {

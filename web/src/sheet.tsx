@@ -131,8 +131,8 @@ export function Options<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T;
 const SEEN = 160
 
 /** A menu for one choice, that closes once it is made. */
-export function Menu<T>({ title, from, close, of, chosen, choose }: { title: string; from: HTMLElement; close: () => void; of: Option<T>[]; chosen: T; choose: (id: T) => void }) {
-  return <Sheet title={title} from={from} close={close}><Once of={of} chosen={chosen} choose={choose} /></Sheet>
+export function Menu<T>({ title, from, close, of, chosen, choose, below }: { title: string; from: HTMLElement; close: () => void; of: Option<T>[]; chosen: T; choose: (id: T) => void; /** Rarely needed. */ below?: ReactNode }) {
+  return <Sheet title={title} from={from} close={close}><Once of={of} chosen={chosen} choose={choose} />{below}</Sheet>
 }
 
 function Once<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T; choose: (id: T) => void }) {

@@ -56,6 +56,12 @@
 .option:focus-visible { outline-offset: -3px; }
 .option[aria-pressed='false']:active { background: var(--fill-most); }
 @media (hover: hover) { .option[aria-pressed='false']:hover { background: var(--fill); } }
+/* Not a choice like those above it. */
+.sheet.menu .sheet-in:has(.option-below) { gap: 0; }
+.option-below { position: relative; margin-top: 1rem; font-size: var(--small); color: var(--quiet); }
+.option-below::before { content: ''; position: absolute; inset: -0.5rem 1rem auto; height: 1px; background: var(--fill-more); }
+.option-below:active { background: var(--fill-most); }
+@media (hover: hover) { .option-below:hover { color: var(--text); background: var(--fill); } }
 /* It does not change size from one list to the other. */
 .sheet[style*='--lines'] .sheet-in { flex: 0 1 calc(var(--lines) * 54px + 1.5rem + env(safe-area-inset-bottom)); }
 /* Sound or subtitles: one list at a time, and what is chosen in both. */

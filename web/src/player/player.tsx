@@ -9,7 +9,7 @@ import { useMe, useSpeech } from '../me'
 import { channelPath, Logo, logoOf, playPath, QUALITY, sized, Swap } from '../parts'
 import { useLight } from '../room'
 import { Broadcast } from './broadcast'
-import { nameOf, QualityMenu, SoundMenu } from './choices'
+import { hasOther, nameOf, QualityMenu, SoundMenu } from './choices'
 import { Playback, type Trouble, type Wanted } from './playback'
 import { ITS_OWN, useFullscreen, useShape } from './shape'
 import { Subtitles } from './subtitles'
@@ -157,7 +157,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const choices = (
     <>
       {playback.channel && title?.guide && <button className={look} aria-expanded={guide} onClick={() => setGuide(!guide)} aria-label={t.guide} title={t.guide}><CalendarDays />{shape !== 'low' && <span className="word">{t.guide}</span>}</button>}
-      {playing && playing.qualities.length > 1 && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
+      {playing && (playing.qualities.length > 1 || hasOther(playing, playback)) && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
       {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })} aria-label={soundName} title={soundName}><Captions />{shape !== 'low' && <span className="word">{soundName}</span>}</button>}
       <button disabled={ITS_OWN && !begun} className={shape === 'tall' ? look : 'button clear round'} onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}{shape === 'tall' && <span>{t.fullscreen}</span>}</button>
     </>

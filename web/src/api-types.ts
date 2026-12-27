@@ -918,6 +918,11 @@ export interface components {
             subtitles_suggested?: number | null;
             /** Format: int64 */
             version: number;
+            /**
+             * @description This version and those a person would not tell from it: the same language
+             *     and quality. Another one can be right when this one shows something else.
+             */
+            versions: number[];
         };
         Profile: components["schemas"]["NewProfile"] & {
             /** Format: int64 */
@@ -984,7 +989,10 @@ export interface components {
             at?: number | null;
             /** @description An audio track of `Playing::audio`. */
             audio?: number | null;
-            /** @description Versions that just failed in this player. Similar ones are tried before. */
+            /**
+             * @description Versions that just failed in this player, or that the person does not want:
+             *     they show something else than they should. Similar ones are tried before.
+             */
             avoid?: number[];
             /**
              * Format: double

@@ -4,7 +4,7 @@ import type { Playing, Quality, Track } from '../api'
 import type { Speech } from '../i18n'
 import { useSpeech } from '../me'
 import { QUALITY } from '../parts'
-import { Menu, Options, Sheet, type Option } from '../sheet'
+import { Menu, Options, Sheet, useLeave, type Option } from '../sheet'
 import { Playback } from './playback'
 
 /** The language, and what sets a track apart from the others: "Français", "Canada, audiodescription". What the file calls it is only shown if its language is unknown. */
@@ -41,7 +41,22 @@ export function QualityMenu({ playing, playback, from, close }: Opened) {
     { id: undefined, text: t.automatic, more: automatic ? QUALITY[playing.quality] : undefined },
     ...playing.qualities.map((id) => ({ id, text: QUALITY[id] })),
   ]
-  return <Menu title={t.quality} from={from} close={close} of={all} chosen={automatic ? undefined : Playback.quality} choose={playback.chooseQuality} />
+  return <Menu title={t.quality} from={from} close={close} of={all} chosen={automatic ? undefined : Playback.quality} choose={playback.chooseQuality} below={hasOther(playing, playback) && <Other playing={playing} choose={playback.chooseOther} />} />
+}
+
+/** A film has its versions on its page. */
+export const hasOther = (playing: Playing, playback: Playback) => playback.channel && playing.versions.length > 1
+
+/** The way out when a source shows something else than the programme. */
+function Other({ playing, choose }: { playing: Playing; choose: () => void }) {
+  const t = useSpeech()
+  const leave = useLeave()
+  return (
+    <button type="button" className="option option-below" onClick={() => { choose(); leave() }}>
+      <span>{t.otherVersion}</span>
+      <span className="quiet numbers">{playing.versions.indexOf(playing.version) + 1}/{playing.versions.length}</span>
+    </button>
+  )
 }
 
 export function SoundMenu({ playing, playback, from, close, subtitles, chooseSubtitles }: Opened & { subtitles: number | null; chooseSubtitles: (track: Track | null) => void }) {

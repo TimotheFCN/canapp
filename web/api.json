@@ -2084,6 +2084,7 @@
           "from",
           "quality",
           "qualities",
+          "versions",
           "audio",
           "subtitles"
         ],
@@ -2166,6 +2167,14 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "This version and those a person would not tell from it: the same language\nand quality. Another one can be right when this one shows something else."
           }
         }
       },
@@ -2418,7 +2427,7 @@
               "type": "integer",
               "format": "int64"
             },
-            "description": "Versions that just failed in this player. Similar ones are tried before."
+            "description": "Versions that just failed in this player, or that the person does not want:\nthey show something else than they should. Similar ones are tried before."
           },
           "before": {
             "type": [

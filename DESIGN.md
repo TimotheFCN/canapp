@@ -357,6 +357,10 @@ Optional per-profile limit on pool slots, so one person cannot use them all.
   sends nothing for three times the length of its parts (at least 6 s), or when
   a film ends well before its length. The server then stops giving the playlist.
   The player asks for another version while it shows what it already received.
+- A source can also show something else than the channel, which the server cannot
+  see. The quality menu then has one more line, "Other version", when there are
+  several of the same quality. The one left aside is avoided like a failed one, as
+  long as the channel is watched.
 - After a failure, versions of the same language and country come first, those
   that failed in the last 10 minutes after them, and other languages last. When
   nothing works, the person is told after about 15 s, or up to 25 s if the only
