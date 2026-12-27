@@ -1,6 +1,7 @@
 import Hls, { type HlsConfig, type LevelDetails } from 'hls.js/light'
 import { api, type Playing, type PlayRequest, type Quality, type Refusal } from '../api'
 import { present } from '../clock'
+import { below, lowest, screenQuality, Slowness } from './quality'
 
 /** What this browser can show, without converting the picture. */
 const CODECS = (() => {
@@ -8,11 +9,6 @@ const CODECS = (() => {
   const types = { h264: 'avc1.640028', hevc: 'hvc1.1.6.L120.B0', av1: 'av01.0.08M.08', vp9: 'vp09.00.40.08' }
   return Object.entries(types).filter(([, type]) => can(type)).map(([name]) => name)
 })()
-
-function screenQuality(): Quality {
-  const lines = Math.min(screen.width, screen.height) * devicePixelRatio
-  return lines > 1500 ? 'uhd' : lines > 800 ? 'fhd' : 'hd'
-}
 
 /** Loads the list of something that ends. hls.js asks for it again after the
     length of a part. A film is received faster than that, and its parts can be
@@ -50,6 +46,8 @@ const BEHIND = 40
 const LATE = 8
 /** At most, for full screen to close on an iPhone. */
 const CLOSING = 1000
+/** How long a network that was too slow is not tried again. */
+const SLOW_FOR = 30 * 60_000
 /** Several presses in a row are one jump. */
 const PRESSES = 400
 
@@ -84,6 +82,8 @@ export interface State {
 export class Playback {
   /** Chosen by the person, and kept from one channel or episode to the next. */
   static quality: Quality | undefined
+  /** The most that the network can bring, if it was too slow for more. */
+  static #slow: { most: Quality; until: number } | undefined
 
   /** How many days of the channel the source keeps. */
   kept = 0
@@ -91,6 +91,7 @@ export class Playback {
   #listeners = new Set<() => void>()
   #video!: HTMLVideoElement
   #hls: Hls | undefined
+  #slowness: Slowness | undefined
   /** What was received of a film, in the time of the element. */
   #list: LevelDetails | undefined
   /** Where the element starts. */
@@ -153,7 +154,10 @@ export class Playback {
       left = performance.now()
       this.#play()
     })
-    on('waiting', () => this.#set({ waiting: true }))
+    on('waiting', () => {
+      if (!this.#changing() && !video.seeking && !this.#state.paused) this.#slowness?.stopped()
+      this.#set({ waiting: true })
+    })
     on('playing', () => this.#set({ waiting: false }))
     on('canplay', () => this.#set({ waiting: false }))
     on('volumechange', () => this.#set({ muted: video.muted }))
@@ -177,11 +181,13 @@ export class Playback {
     // Moved by the player of the phone or the lock screen, which know nothing of
     // what was received.
     on('seeking', () => {
+      this.#slowness?.jumped()
       if (this.channel || this.#moving || this.#starting || this.#received(video.currentTime) !== undefined) return
       this.#soon(this.position(), video.currentTime)
     })
     // hls.js says nothing when the browser's decoder gives up.
     on('error', () => { if (video.error?.code === MediaError.MEDIA_ERR_DECODE) this.#repair(true) })
+    const network = setInterval(() => this.#slowness?.tick(), 1000)
     const leave = () => { if (this.#state.playing) stop(this.#state.playing.id) }
     window.addEventListener('pagehide', leave, over)
     const calm = setInterval(() => { if (!video.paused) this.#failures = 0 }, 60_000)
@@ -194,6 +200,7 @@ export class Playback {
       this.#moving = true
       over.abort()
       clearInterval(calm)
+      clearInterval(network)
       this.#hls?.destroy()
       leave()
     }
@@ -245,9 +252,10 @@ export class Playback {
   #ask(at?: number, audio?: number, before?: number) {
     // Counted back from live, or a moment that was chosen by its time.
     const delay = at !== undefined && this.#state.live ? this.#delay : undefined
+    const slow = Playback.#slow
     const body: PlayRequest = {
       ...this.wanted, at: at === undefined ? undefined : Math.floor(at), delay, before, audio, sound: this.#sound, quality: Playback.quality,
-      codecs: CODECS, screen: screenQuality(), avoid: this.#avoid, player: WINDOW,
+      codecs: CODECS, screen: lowest(screenQuality(), slow && slow.until > performance.now() ? slow.most : undefined), avoid: this.#avoid, player: WINDOW,
     }
     return api.POST('/api/play', { body }).catch(() => undefined)
   }
@@ -307,6 +315,7 @@ export class Playback {
           },
     })
     this.#hls = hls
+    this.#slowness = new Slowness(hls, () => receivedUntil(this.#video) - this.#video.currentTime, () => this.#ease(playing))
     this.#starting = true
     this.#zero = undefined
     this.#behind = 0
@@ -352,6 +361,7 @@ export class Playback {
     const v = this.#video
     if (!this.#starting || v.readyState < v.HAVE_CURRENT_DATA || v.seeking || v.currentTime < this.#first) return
     this.#starting = false
+    this.#slowness?.jumped()
     if (!this.#state.paused) this.#play()
   }
 
@@ -372,6 +382,17 @@ export class Playback {
     // The decoder can also break by itself, whatever it is given.
     if (!picture || this.#failures > 3) this.#avoid.push(playing.version)
     if (picture) void this.#load(this.#from(this.position()))
+    else void this.#replace()
+  }
+
+  /** The network is too slow for this stream: a lower quality, unless a person
+      chose this one. */
+  #ease(playing: Playing) {
+    const most = below(playing.quality, playing.qualities)
+    if (!most || this.#moving || Playback.quality || this.wanted.version != null || playing !== this.#state.playing) return
+    Playback.#slow = { most, until: performance.now() + SLOW_FOR }
+    // Without a picture yet, there is nothing to go on from.
+    if (this.#starting) void this.#load(this.#from(this.position()))
     else void this.#replace()
   }
 

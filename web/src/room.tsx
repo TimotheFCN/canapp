@@ -34,7 +34,7 @@ const RISE = 700
 
 /** Its side, in points. Made as large as the screen, it is soft without a blur
     that phones would draw again on every frame. */
-const SIZE = 48
+const SIZE = 96
 const wall = (share: number) => `oklch(0.15 0.014 275 / ${share})`
 
 /** Draws the light and the wall it falls on: one layer, that nothing covers. */
@@ -61,22 +61,32 @@ function paint(canvas: HTMLCanvasElement, light: HTMLImageElement | string) {
       brush.restore()
     }
   } else {
-    // Very small first, then larger and larger.
+    // Very small first, half the size at a time: in one step, some browsers keep
+    // only a few points of the picture, and the room changes colour in squares.
     let from: CanvasImageSource = light
-    for (let size = 6; size < SIZE; size *= 2) {
-      const step = document.createElement('canvas')
-      step.width = step.height = size
-      const small = step.getContext('2d')!
+    let [width, height] = [light.naturalWidth, light.naturalHeight]
+    const step = (w: number, h: number, filter = 'none') => {
+      const next = document.createElement('canvas')
+      next.width = w
+      next.height = h
+      const small = next.getContext('2d')!
       small.imageSmoothingQuality = 'high'
-      small.drawImage(from, 0, 0, size, size)
-      from = step
+      small.filter = filter
+      small.drawImage(from, 0, 0, w, h)
+      from = next
     }
+    while (width > 12 || height > 12) {
+      width = Math.max(6, Math.ceil(width / 2))
+      height = Math.max(6, Math.ceil(height / 2))
+      step(width, height)
+    }
+    // Stronger colours, by as much as each has already: grey stays grey. Blending
+    // in a strong colour gave each grey point a colour of its own, red or blue.
+    step(6, 6, 'saturate(3)')
+    // Then larger and larger, which leaves no edges when it is made as large as the screen.
+    for (let size = 12; size < SIZE; size *= 2) step(size, size)
     brush.drawImage(from, 0, 0, SIZE, SIZE)
-    // Stronger colours, and darker.
-    brush.globalCompositeOperation = 'saturation'
-    brush.fillStyle = 'rgb(255 0 0 / 0.3)'
-    brush.fillRect(0, 0, SIZE, SIZE)
-    brush.globalCompositeOperation = 'source-over'
+    // Darker.
     brush.fillStyle = 'rgb(0 0 0 / 0.3)'
     brush.fillRect(0, 0, SIZE, SIZE)
   }

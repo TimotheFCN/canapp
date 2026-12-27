@@ -361,6 +361,12 @@ Optional per-profile limit on pool slots, so one person cannot use them all.
   see. The quality menu then has one more line, "Other version", when there are
   several of the same quality. The one left aside is avoided like a failed one, as
   long as the channel is watched.
+- "Auto" takes the best quality that the screen shows: 4K as soon as it has more
+  lines than Full HD, but never on a phone. When the network is too slow, it goes one step
+  down, not below HD, and stays there for half an hour. Too slow is three parts in
+  a row that take longer to come than to watch, one that does not come at all, or a
+  picture that stops three times in two minutes. A quality or a version that a
+  person chose is never changed.
 - After a failure, versions of the same language and country come first, those
   that failed in the last 10 minutes after them, and other languages last. When
   nothing works, the person is told after about 15 s, or up to 25 s if the only
