@@ -5,7 +5,19 @@ import { Link, useNavigate } from 'react-router'
 import { api, need, personalChanged, queries, type Channel, type Resume } from '../api'
 import { useMe, useSpeech } from '../me'
 import type { Speech } from '../i18n'
-import { Card, Failed, Logo, Message, Picture, playPath, PosterRowSkeleton, Row, sized, titlePath, travel } from '../parts'
+import {
+  Card,
+  Failed,
+  Logo,
+  Message,
+  Picture,
+  playPath,
+  PosterRowSkeleton,
+  Row,
+  sized,
+  titlePath,
+  travel,
+} from '../parts'
 import type { components } from '@canapp/api'
 import { Platforms } from '../platforms'
 import { OnAir } from '../programme'
@@ -18,11 +30,22 @@ export function Home() {
   const t = useSpeech()
   const { account, profile } = useMe()
   const home = useQuery(queries.home(profile.id))
-  if (home.isError) return <div className="page"><Failed retry={() => void home.refetch()} /></div>
+  if (home.isError)
+    return (
+      <div className="page">
+        <Failed retry={() => void home.refetch()} />
+      </div>
+    )
   if (!home.data) {
     return (
       <>
-        <div className="hero" aria-hidden="true"><div className="hero-in"><div className="hero-waiting"><div className="skeleton" /></div></div></div>
+        <div className="hero" aria-hidden="true">
+          <div className="hero-in">
+            <div className="hero-waiting">
+              <div className="skeleton" />
+            </div>
+          </div>
+        </div>
         <PosterRowSkeleton />
         <PosterRowSkeleton />
       </>
@@ -37,7 +60,11 @@ export function Home() {
       <div className="page">
         <Message icon={<Sofa />} title={t.emptyHome}>
           {!profile.child && <p className="quiet">{account.kind === 'admin' ? t.emptyHomeHint : t.emptyHomeOthers}</p>}
-          {account.kind === 'admin' && <Link to="/admin" className="button main">{t.addSubscription}</Link>}
+          {account.kind === 'admin' && (
+            <Link to="/admin" className="button main">
+              {t.addSubscription}
+            </Link>
+          )}
         </Message>
       </div>
     )
@@ -48,18 +75,38 @@ export function Home() {
       {featured.length > 0 ? <Hero featured={featured} /> : <div className="under-top" />}
       {resume.length > 0 && (
         <Row title={t.keepWatching} className="wide">
-          {resume.map((r) => <li key={r.title.id}><ResumeCard resume={r} /></li>)}
+          {resume.map((r) => (
+            <li key={r.title.id}>
+              <ResumeCard resume={r} />
+            </li>
+          ))}
         </Row>
       )}
       {live.length > 0 && (
         <Row title={t.onNow} to="/live" className="wide">
-          {live.map((c) => <li key={c.title.id}><OnNow channel={c} /></li>)}
+          {live.map((c) => (
+            <li key={c.title.id}>
+              <OnNow channel={c} />
+            </li>
+          ))}
         </Row>
       )}
-      {favourites.length > 0 && <Row title={t.myList}>{favourites.map((f) => <li key={f.id}><Card title={f} /></li>)}</Row>}
-      {shown.slice(0, before).map((r) => <Suggestions key={keyOf(r)} row={r} />)}
+      {favourites.length > 0 && (
+        <Row title={t.myList}>
+          {favourites.map((f) => (
+            <li key={f.id}>
+              <Card title={f} />
+            </li>
+          ))}
+        </Row>
+      )}
+      {shown.slice(0, before).map((r) => (
+        <Suggestions key={keyOf(r)} row={r} />
+      ))}
       <Platforms />
-      {shown.slice(before).map((r) => <Suggestions key={keyOf(r)} row={r} />)}
+      {shown.slice(before).map((r) => (
+        <Suggestions key={keyOf(r)} row={r} />
+      ))}
     </>
   )
 }
@@ -70,17 +117,34 @@ function Suggestions({ row: { theme, kind, titles } }: { row: HomeRow }) {
   const t = useSpeech()
   const { name, query } = described(theme, kind === 'series', t)
   const to = query && `${kind === 'series' ? '/series' : '/films'}?${new URLSearchParams(query)}`
-  return <Row title={name} to={to}>{titles.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>
+  return (
+    <Row title={name} to={to}>
+      {titles.map((x) => (
+        <li key={x.id}>
+          <Card title={x} />
+        </li>
+      ))}
+    </Row>
+  )
 }
 
 /** The name of a row, and where the rest of it is. */
-function described(theme: HomeRow['theme'], series: boolean, t: Speech): { name: string; query?: Record<string, string> } {
+function described(
+  theme: HomeRow['theme'],
+  series: boolean,
+  t: Speech,
+): { name: string; query?: Record<string, string> } {
   switch (theme.id) {
-    case 'for-you': return { name: t.forYou }
-    case 'because': return { name: t.because(theme.name) }
-    case 'popular': return { name: series ? t.popularSeries : t.popularFilms, query: { sort: 'popular' } }
-    case 'new': return { name: series ? t.newSeries : t.newFilms, query: { sort: 'recent' } }
-    case 'genre': return { name: t.genreRow(theme.genre, series), query: { genre: theme.genre } }
+    case 'for-you':
+      return { name: t.forYou }
+    case 'because':
+      return { name: t.because(theme.name) }
+    case 'popular':
+      return { name: series ? t.popularSeries : t.popularFilms, query: { sort: 'popular' } }
+    case 'new':
+      return { name: series ? t.newSeries : t.newFilms, query: { sort: 'recent' } }
+    case 'genre':
+      return { name: t.genreRow(theme.genre, series), query: { genre: theme.genre } }
   }
 }
 
@@ -93,19 +157,28 @@ function Hero({ featured }: { featured: Featured[] }) {
   const list = useRef<HTMLUListElement>(null)
   const { title, details } = featured[index] ?? featured[0]!
   const to = titlePath(title.id)
-  const leave = () => { const li = list.current!.children[index]; if (li) travel(li) }
+  const leave = () => {
+    const li = list.current!.children[index]
+    if (li) travel(li)
+  }
   useLight(sized(details.backdrop, 'w300'))
   // The one before stays under the one that comes up.
   const picture = sized(details.backdrop, 'w1280')
   const [pictures, setPictures] = useState([picture])
   if (pictures.at(-1) !== picture) setPictures([...pictures.filter((p) => p !== picture).slice(-1), picture])
-  const facts = [title.year, details.minutes && title.kind === 'movie' ? t.minutes(details.minutes) : null, ...details.genres.slice(0, 2).map(t.genre)]
+  const facts = [
+    title.year,
+    details.minutes && title.kind === 'movie' ? t.minutes(details.minutes) : null,
+    ...details.genres.slice(0, 2).map(t.genre),
+  ]
 
   const passing = () => {
     const ul = list.current!
     if (ul.scrollWidth <= ul.clientWidth + 1) return
     const middle = ul.scrollLeft + ul.clientWidth / 2
-    const far = [...ul.children].map((li) => Math.abs((li as HTMLElement).offsetLeft + (li as HTMLElement).offsetWidth / 2 - middle))
+    const far = [...ul.children].map((li) =>
+      Math.abs((li as HTMLElement).offsetLeft + (li as HTMLElement).offsetWidth / 2 - middle),
+    )
     setIndex(far.indexOf(Math.min(...far)))
   }
   const press = (i: number) => {
@@ -121,13 +194,20 @@ function Hero({ featured }: { featured: Featured[] }) {
   return (
     <section className="hero" aria-label={title.name}>
       <div className="hero-picture">
-        {pictures.map((src) => <img key={src} src={src} alt="" loading="lazy" fetchPriority="high" />)}
+        {pictures.map((src) => (
+          <img key={src} src={src} alt="" loading="lazy" fetchPriority="high" />
+        ))}
       </div>
       <div className="hero-in">
         <ul className="hero-posters" ref={list} onScroll={passing}>
           {featured.map((f, i) => (
             <li key={f.title.id}>
-              <button onClick={() => press(i)} aria-pressed={i === index} aria-label={f.title.name} title={f.title.name}>
+              <button
+                onClick={() => press(i)}
+                aria-pressed={i === index}
+                aria-label={f.title.name}
+                title={f.title.name}
+              >
                 <Picture src={sized(f.title.image, 'w500')} className="poster" eager />
               </button>
             </li>
@@ -140,8 +220,19 @@ function Hero({ featured }: { featured: Featured[] }) {
         </div>
         {/* Always in the same place, whatever is above. */}
         <div className="actions">
-          <Link to={title.kind === 'movie' ? playPath(title.id) : to} className="button main" viewTransition={title.kind === 'series'} onClick={leave}><Play fill="currentColor" />{t.watch}</Link>
-          <Link to={to} className="button clear" viewTransition onClick={leave}><Info />{t.more}</Link>
+          <Link
+            to={title.kind === 'movie' ? playPath(title.id) : to}
+            className="button main"
+            viewTransition={title.kind === 'series'}
+            onClick={leave}
+          >
+            <Play fill="currentColor" />
+            {t.watch}
+          </Link>
+          <Link to={to} className="button clear" viewTransition onClick={leave}>
+            <Info />
+            {t.more}
+          </Link>
         </div>
       </div>
     </section>
@@ -150,14 +241,25 @@ function Hero({ featured }: { featured: Featured[] }) {
 
 /** Year, length and genres, separated by space only. */
 export function Facts({ of }: { of: (string | number | null | undefined)[] }) {
-  return <p className="facts">{of.filter(Boolean).map((f) => <span key={f}>{f}</span>)}</p>
+  return (
+    <p className="facts">
+      {of.filter(Boolean).map((f) => (
+        <span key={f}>{f}</span>
+      ))}
+    </p>
+  )
 }
 
 function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
   const t = useSpeech()
   const { profile } = useMe()
   const left = Math.ceil((watch.duration - watch.position) / 60)
-  const more = [watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, t.left(left)].filter(Boolean).join(', ')
+  const more = [
+    watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`,
+    t.left(left),
+  ]
+    .filter(Boolean)
+    .join(', ')
   const forget = async () => {
     await need(api.DELETE('/api/progress', { params: { query: { profile: profile.id, id: title.id } } }))
     personalChanged()
@@ -167,13 +269,24 @@ function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
       <Link to={playPath(title.id, watch, { at: watch.position })} className="card">
         <span className="still">
           <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />
-          <span className="still-play"><Play fill="currentColor" aria-hidden="true" /></span>
-          <span className="bar"><span style={{ width: `${(watch.position / watch.duration) * 100}%` }} /></span>
+          <span className="still-play">
+            <Play fill="currentColor" aria-hidden="true" />
+          </span>
+          <span className="bar">
+            <span style={{ width: `${(watch.position / watch.duration) * 100}%` }} />
+          </span>
         </span>
         <span className="card-name">{title.name}</span>
         <span className="card-more">{more}</span>
       </Link>
-      <button className="wide-card-remove" onClick={() => void forget()} aria-label={`${t.remove} ${title.name}`} title={t.remove}><X /></button>
+      <button
+        className="wide-card-remove"
+        onClick={() => void forget()}
+        aria-label={`${t.remove} ${title.name}`}
+        title={t.remove}
+      >
+        <X />
+      </button>
     </div>
   )
 }

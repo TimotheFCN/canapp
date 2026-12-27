@@ -23,7 +23,15 @@ export function Doors() {
   return (
     <SpeechContext value={speech}>
       <Spoken />
-      <Room colour={LAMP}>{door.isError ? <Failed retry={() => void door.refetch()} /> : !door.data ? null : door.data.state === 'new' ? <Setup /> : <SignIn />}</Room>
+      <Room colour={LAMP}>
+        {door.isError ? (
+          <Failed retry={() => void door.refetch()} />
+        ) : !door.data ? null : door.data.state === 'new' ? (
+          <Setup />
+        ) : (
+          <SignIn />
+        )}
+      </Room>
     </SpeechContext>
   )
 }
@@ -90,12 +98,20 @@ type To = '/' | '/live' | '/films' | '/series' | '/search'
 function placeOf(path: string): To | undefined {
   const [, page, id = ''] = decodeURIComponent(path).split('/')
   switch (page) {
-    case '': case 'platform': return '/'
-    case 'live': case 'channel': return '/live'
-    case 'films': return '/films'
-    case 'series': return '/series'
-    case 'search': return '/search'
-    case 'title': return id.startsWith('series:') ? '/series' : '/films'
+    case '':
+    case 'platform':
+      return '/'
+    case 'live':
+    case 'channel':
+      return '/live'
+    case 'films':
+      return '/films'
+    case 'series':
+      return '/series'
+    case 'search':
+      return '/search'
+    case 'title':
+      return id.startsWith('series:') ? '/series' : '/films'
   }
 }
 
@@ -130,10 +146,17 @@ export function Shell() {
           <span>Canapp</span>
         </Link>
         <nav className="places" aria-label="Canapp">
-          {places.map(({ to, text }) => <Place key={to} to={to} here={here}>{t[text]}</Place>)}
+          {places.map(({ to, text }) => (
+            <Place key={to} to={to} here={here}>
+              {t[text]}
+            </Place>
+          ))}
         </nav>
         <div className="top-end">
-          <Place to="/search" here={here} className="top-search"><Search aria-hidden="true" />{t.search}</Place>
+          <Place to="/search" here={here} className="top-search">
+            <Search aria-hidden="true" />
+            {t.search}
+          </Place>
           <NavLink to="/settings" className="top-me" aria-label={`${profile.name}, ${t.settings}`} title={t.settings}>
             <Avatar profile={profile} />
           </NavLink>
@@ -144,7 +167,10 @@ export function Shell() {
       </main>
       <nav className="tabs" aria-label="Canapp">
         {[...places, { to: '/search', text: 'search', Icon: Search } as const].map(({ to, text, Icon }) => (
-          <Place key={to} to={to} here={here}><Icon aria-hidden="true" /><span>{t[text]}</span></Place>
+          <Place key={to} to={to} here={here}>
+            <Icon aria-hidden="true" />
+            <span>{t[text]}</span>
+          </Place>
         ))}
       </nav>
       {/* A page opened directly has no key of its own. */}
@@ -154,7 +180,21 @@ export function Shell() {
 }
 
 /** `className`: of a place that stands apart. */
-function Place({ to, here, className = '', children }: { to: To; here: To | undefined; className?: string; children: ReactNode }) {
+function Place({
+  to,
+  here,
+  className = '',
+  children,
+}: {
+  to: To
+  here: To | undefined
+  className?: string
+  children: ReactNode
+}) {
   const active = to === here
-  return <Link to={to} className={active ? `${className} active` : className} aria-current={active ? 'page' : undefined}>{children}</Link>
+  return (
+    <Link to={to} className={active ? `${className} active` : className} aria-current={active ? 'page' : undefined}>
+      {children}
+    </Link>
+  )
 }

@@ -18,7 +18,14 @@ function OneChannel({ id }: { id: string }) {
   const page = useQuery(queries.title(profile.id, id))
   useLight(logoOf(id, profile.id, page.data?.title.image))
 
-  if (page.isError) return page.error.message === '404' ? <NotFound /> : <div className="page"><Failed retry={() => void page.refetch()} /></div>
+  if (page.isError)
+    return page.error.message === '404' ? (
+      <NotFound />
+    ) : (
+      <div className="page">
+        <Failed retry={() => void page.refetch()} />
+      </div>
+    )
   const title = page.data?.title
   const favourite = page.data?.favourite ?? false
 
@@ -29,8 +36,21 @@ function OneChannel({ id }: { id: string }) {
         {title && <Logo id={id} name={title.name} profile={profile.id} image={title.image} />}
         <h1>{title?.name}</h1>
         <div className="channel-actions">
-          <Link to={playPath(id)} className="button main"><Play fill="currentColor" />{t.watchLive}</Link>
-          <button className="button clear round star" aria-pressed={favourite} onClick={() => void setFavourite(profile.id, id, !favourite)} aria-label={favourite ? t.removeFavourite : t.addFavourite} title={favourite ? t.removeFavourite : t.addFavourite}><Swap of={String(favourite)}><Star fill={favourite ? 'currentColor' : 'none'} /></Swap></button>
+          <Link to={playPath(id)} className="button main">
+            <Play fill="currentColor" />
+            {t.watchLive}
+          </Link>
+          <button
+            className="button clear round star"
+            aria-pressed={favourite}
+            onClick={() => void setFavourite(profile.id, id, !favourite)}
+            aria-label={favourite ? t.removeFavourite : t.addFavourite}
+            title={favourite ? t.removeFavourite : t.addFavourite}
+          >
+            <Swap of={String(favourite)}>
+              <Star fill={favourite ? 'currentColor' : 'none'} />
+            </Swap>
+          </button>
         </div>
       </div>
       <Guide id={id} channel={title} />

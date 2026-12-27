@@ -2,27 +2,27 @@
 
 This describes the whole plan. What exists today:
 
-| Part | State |
-|---|---|
-| Import, reading of names, matching, versions, search by title, person or programme | Built |
-| TV guide (XMLTV), channel topics, event channels | Built |
-| Profiles, continue watching, favourites | Built |
-| Streams: version choice, limit per source, sharing a channel | Built |
-| Live pause and rewind (30 minutes, in the player) | Built |
-| Web app (French and English) | Built, tried with a real source |
-| Metadata service (TMDB): posters, descriptions, matching, adult films | Built |
-| Encryption of source logins and of the TMDB key | Built |
-| Accounts, sign-in with a password or a code, administration | Built |
-| Personal sources | Built, tried with pretend sources |
-| Children's profile, age ratings | Built |
-| This evening's programmes, similar titles | Built |
-| Suggestions from what each person watches, popular titles, streaming platforms in each person's order | Built |
-| Picture and sound of a film or series, shown before it is played | Built |
-| Switching version or source when a stream fails | Built, tried with a pretend source |
-| Going back on a channel, for days if the source keeps it: one timeline across programmes, with the exact time of the picture | Built, tried with a real source |
-| Quality choice in the player | Built, tried with a real source |
-| Recordings | Missing |
-| Xtream-compatible output, Android, Samsung, Apple, downloads | Missing |
+| Part                                                                                                                         | State                              |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Import, reading of names, matching, versions, search by title, person or programme                                           | Built                              |
+| TV guide (XMLTV), channel topics, event channels                                                                             | Built                              |
+| Profiles, continue watching, favourites                                                                                      | Built                              |
+| Streams: version choice, limit per source, sharing a channel                                                                 | Built                              |
+| Live pause and rewind (30 minutes, in the player)                                                                            | Built                              |
+| Web app (French and English)                                                                                                 | Built, tried with a real source    |
+| Metadata service (TMDB): posters, descriptions, matching, adult films                                                        | Built                              |
+| Encryption of source logins and of the TMDB key                                                                              | Built                              |
+| Accounts, sign-in with a password or a code, administration                                                                  | Built                              |
+| Personal sources                                                                                                             | Built, tried with pretend sources  |
+| Children's profile, age ratings                                                                                              | Built                              |
+| This evening's programmes, similar titles                                                                                    | Built                              |
+| Suggestions from what each person watches, popular titles, streaming platforms in each person's order                        | Built                              |
+| Picture and sound of a film or series, shown before it is played                                                             | Built                              |
+| Switching version or source when a stream fails                                                                              | Built, tried with a pretend source |
+| Going back on a channel, for days if the source keeps it: one timeline across programmes, with the exact time of the picture | Built, tried with a real source    |
+| Quality choice in the player                                                                                                 | Built, tried with a real source    |
+| Recordings                                                                                                                   | Missing                            |
+| Xtream-compatible output, Android, Samsung, Apple, downloads                                                                 | Missing                            |
 
 ## Measured with a real source
 
@@ -74,11 +74,11 @@ responsible for them.
 
 ## Stack
 
-| Part | Choice |
-|---|---|
-| Server | Rust, SQLite, FFmpeg |
-| Android phone and TV | Kotlin, Compose, Media3 |
-| iPhone, iPad, Apple TV | Swift, SwiftUI, AetherEngine |
+| Part                   | Choice                                                                   |
+| ---------------------- | ------------------------------------------------------------------------ |
+| Server                 | Rust, SQLite, FFmpeg                                                     |
+| Android phone and TV   | Kotlin, Compose, Media3                                                  |
+| iPhone, iPad, Apple TV | Swift, SwiftUI, AetherEngine                                             |
 | Browser and Samsung TV | TypeScript, React; separate desktop and TV interfaces; AVPlay on Samsung |
 
 The server makes the decisions and the apps stay thin. One API definition
@@ -89,11 +89,11 @@ never converted by default. Audio conversion and repackaging are allowed.
 
 ## Accounts
 
-| Kind | People | Administers the server |
-|---|---|---|
-| Administrator: the first account, only one | One profile | Yes |
-| Personal | One profile | No |
-| Shared | Several profiles | No |
+| Kind                                       | People           | Administers the server |
+| ------------------------------------------ | ---------------- | ---------------------- |
+| Administrator: the first account, only one | One profile      | Yes                    |
+| Personal                                   | One profile      | No                     |
+| Shared                                     | Several profiles | No                     |
 
 - Only the administrator adds accounts. A personal account can become shared, not
   the other way round.
@@ -115,9 +115,9 @@ A **source** is one place content comes from (Xtream account, network tuner,
 local files). A **login** is one set of credentials on a source, with its own
 stream limit. A source is for everyone, or for one account:
 
-| For | Added by | Usable by |
-|---|---|---|
-| Everyone | The administrator | Every account |
+| For         | Added by          | Usable by                            |
+| ----------- | ----------------- | ------------------------------------ |
+| Everyone    | The administrator | Every account                        |
 | One account | The administrator | That account only, before the others |
 
 Only the administrator adds sources: otherwise anyone with an account could make the
@@ -279,13 +279,13 @@ title and per channel, and is computed for what each profile may use.
 
 Source shapes to support:
 
-| Shape | Handling |
-|---|---|
-| One entry per quality | Group as versions |
-| One entry per language | Group as versions, language as a fact |
-| One file with several audio tracks | One version, several languages |
-| Adaptive stream (several qualities in one link) | One version, quality range |
-| No IDs or technical details | Title and year matching, measure on play |
+| Shape                                           | Handling                                 |
+| ----------------------------------------------- | ---------------------------------------- |
+| One entry per quality                           | Group as versions                        |
+| One entry per language                          | Group as versions, language as a fact    |
+| One file with several audio tracks              | One version, several languages           |
+| Adaptive stream (several qualities in one link) | One version, quality range               |
+| No IDs or technical details                     | Title and year matching, measure on play |
 
 Naming habits (prefixes, separators, tags) are described by rules stored as data,
 suggested automatically at import and editable. No provider is named in the code.

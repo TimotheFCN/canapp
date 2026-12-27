@@ -56,9 +56,18 @@
 }
 
 /* A phone on its side. */
-@media (max-height: 520px) { :root { --top: 64px; } }
+@media (max-height: 520px) {
+  :root {
+    --top: 64px;
+  }
+}
 
 /* For who finds it hard to read over a picture. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root { --glass: oklch(0.21 0.018 275); --through: none; --over: oklch(0.26 0.016 275); --quiet: oklch(0.88 0.01 275); }
+  :root {
+    --glass: oklch(0.21 0.018 275);
+    --through: none;
+    --over: oklch(0.26 0.016 275);
+    --quiet: oklch(0.88 0.01 275);
+  }
 }

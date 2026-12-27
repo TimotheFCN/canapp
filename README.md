@@ -48,18 +48,21 @@ Canapp has one goal: **you press play, and the right thing plays.**
 ## What it does
 
 ### One title, one card
+
 The same film from three sources in four qualities is one card. Canapp picks the
 version that suits your screen, your language and your connection. If it fails,
 Canapp tries the next one. You can still choose a version yourself, or change the
 quality while you watch. The picture and sound quality are shown before you start.
 
 ### Something to watch tonight
+
 - Suggestions from what each person watches, computed on your server
 - What is popular now, and what is similar to a title you liked
 - Films and series by the platform they come from (Netflix, Disney+, Canal+...) in
   your country, with your favourite platforms first
 
 ### Live TV that feels like TV
+
 - A full guide, with what is on now, next and this evening
 - Programmes found by name, on every channel
 - Pause, or drag back to any moment, across programmes: to the start of one, or
@@ -69,11 +72,13 @@ quality while you watch. The picture and sound quality are shown before you star
 - Recordings
 
 ### Event channels, kept tidy
+
 Channels that only broadcast during special events have their own section, grouped
 by broadcaster, so they do not clutter the channel list. Finding the right match
 for you is an idea for later.
 
 ### A space for each person
+
 - An account for one person, or one that several share, each with their profile.
   One account, always of one person, administers the server
 - A new television or phone signs in with a short code typed on another device
@@ -86,26 +91,29 @@ for you is an idea for later.
 - Next episode ready when you finish one
 
 ### Several sources, one catalogue
+
 Connect as many sources as you like. They fill each other's gaps and back each
 other up. A subscription can be for the whole household, or for one account only.
 
 ### No surprise cut-offs
+
 Many subscriptions limit how many streams can run at once. Canapp keeps count,
 shares a channel between everyone watching it, and tells you clearly when all
 streams are in use. It never interrupts someone who is watching to make room.
 
 ### Offline
+
 Download films and episodes to a phone or tablet, when the source allows it.
 
 ## Screens
 
-| Screen | App |
-|---|---|
-| Any web browser | Web app, included with the server |
-| Samsung TV | TV app |
-| Android phone, tablet, Android TV, Google TV | Native app |
-| iPhone, iPad, Apple TV | Native app |
-| Other TV players | Connect through the Xtream-compatible output |
+| Screen                                       | App                                          |
+| -------------------------------------------- | -------------------------------------------- |
+| Any web browser                              | Web app, included with the server            |
+| Samsung TV                                   | TV app                                       |
+| Android phone, tablet, Android TV, Google TV | Native app                                   |
+| iPhone, iPad, Apple TV                       | Native app                                   |
+| Other TV players                             | Connect through the Xtream-compatible output |
 
 ## Sources
 

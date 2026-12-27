@@ -30,20 +30,21 @@ export function Movable({ platforms, save }: { platforms: Platform[]; save: (ord
   }, [platforms])
 
   /** The middle of each place on the page, whatever is moving. */
-  const look = () => platforms.map(({ id }) => {
-    const item = items.current.get(id)!.closest('li')!
-    const list = item.parentElement!
-    const box = list.getBoundingClientRect()
-    return {
-      x: box.left + scrollX + item.offsetLeft - list.offsetLeft + item.offsetWidth / 2,
-      y: box.top + scrollY + item.offsetTop - list.offsetTop + item.offsetHeight / 2,
-    }
-  })
+  const look = () =>
+    platforms.map(({ id }) => {
+      const item = items.current.get(id)!.closest('li')!
+      const list = item.parentElement!
+      const box = list.getBoundingClientRect()
+      return {
+        x: box.left + scrollX + item.offsetLeft - list.offsetLeft + item.offsetWidth / 2,
+        y: box.top + scrollY + item.offsetTop - list.offsetTop + item.offsetHeight / 2,
+      }
+    })
   const drag = (platform: Platform, { point }: PanInfo) => {
     const order = latest.current ?? platforms
     const far = places.current.map(({ x, y }) => Math.hypot(point.x - x, point.y - y))
     const [from, to] = [order.indexOf(platform), far.indexOf(Math.min(...far))]
-    if (from !== to) setHeld(latest.current = moved(order, from, to))
+    if (from !== to) setHeld((latest.current = moved(order, from, to)))
   }
   const drop = () => {
     if (latest.current) save(latest.current)
@@ -66,11 +67,29 @@ export function Movable({ platforms, save }: { platforms: Platform[]; save: (ord
     const style: CSSProperties | undefined = held && { order: held.indexOf(p) }
     return (
       <motion.li
-        key={p.id} style={style} layout drag dragSnapToOrigin dragMomentum={false} whileDrag={{ scale: 1.12, zIndex: 2 }}
+        key={p.id}
+        style={style}
+        layout
+        drag
+        dragSnapToOrigin
+        dragMomentum={false}
+        whileDrag={{ scale: 1.12, zIndex: 2 }}
         transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-        onDragStart={() => { places.current = look() }} onDrag={(_, info) => drag(p, info)} onDragEnd={drop}
+        onDragStart={() => {
+          places.current = look()
+        }}
+        onDrag={(_, info) => drag(p, info)}
+        onDragEnd={drop}
       >
-        <button ref={(button) => { if (button) items.current.set(p.id, button); else items.current.delete(p.id) }} className="card" aria-label={t.placeOf(p.name, i + 1, platforms.length)} onKeyDown={(event) => press(event, i)}>
+        <button
+          ref={(button) => {
+            if (button) items.current.set(p.id, button)
+            else items.current.delete(p.id)
+          }}
+          className="card"
+          aria-label={t.placeOf(p.name, i + 1, platforms.length)}
+          onKeyDown={(event) => press(event, i)}
+        >
           <PlatformLogo platform={p} eager />
           <GripHorizontal aria-hidden="true" />
         </button>

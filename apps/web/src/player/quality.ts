@@ -13,7 +13,7 @@ function zoom() {
     larger than a phone, as soon as there are more lines. */
 export function screenQuality(): Quality {
   const side = Math.min(screen.width, screen.height)
-  const lines = side * devicePixelRatio / zoom()
+  const lines = (side * devicePixelRatio) / zoom()
   return lines > 1210 && side >= 500 ? 'uhd' : lines > 800 ? 'fhd' : 'hd'
 }
 
@@ -23,7 +23,8 @@ const STEPS: Quality[] = ['uhd', 'fhd', 'hd']
 export const lowest = (...all: (Quality | undefined)[]) => STEPS.findLast((q) => all.includes(q))
 
 /** The best of these that is less than this one. */
-export const below = (quality: Quality, qualities: Quality[]) => STEPS.find((q, i) => i > STEPS.indexOf(quality) && STEPS.includes(quality) && qualities.includes(q))
+export const below = (quality: Quality, qualities: Quality[]) =>
+  STEPS.find((q, i) => i > STEPS.indexOf(quality) && STEPS.includes(quality) && qualities.includes(q))
 
 /** Parts in a row that took longer to come than to watch. */
 const LATE_PARTS = 3
@@ -47,7 +48,11 @@ export class Slowness {
   #told = false
 
   /** `ahead`: how many seconds are ready to be watched. */
-  constructor(hls: Hls, private readonly ahead: () => number, private readonly tell: () => void) {
+  constructor(
+    hls: Hls,
+    private readonly ahead: () => number,
+    private readonly tell: () => void,
+  ) {
     hls.on(Hls.Events.FRAG_LOADING, (_, { frag }) => {
       this.#coming = typeof frag.sn === 'number' ? { length: frag.duration, seconds: 0 } : undefined
     })

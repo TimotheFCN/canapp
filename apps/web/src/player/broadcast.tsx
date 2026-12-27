@@ -29,8 +29,22 @@ interface Pointer {
     is the same few minutes whether a programme is short or long, and nothing
     ends where a programme does. The names are under the hand: written along the
     line, those of short programmes are only noise. */
-export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }: {
-  time: number; now: number; oldest: number; programmes: Programme[]; live: boolean; seek: (to: number) => void; toLive: () => void
+export function Broadcast({
+  time,
+  now,
+  oldest,
+  programmes,
+  live,
+  seek,
+  toLive,
+}: {
+  time: number
+  now: number
+  oldest: number
+  programmes: Programme[]
+  live: boolean
+  seek: (to: number) => void
+  toLive: () => void
 }) {
   const t = useSpeech()
   const line = useRef<HTMLDivElement>(null)
@@ -50,10 +64,11 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
   // The moment at the left end.
   const [view, setView] = useState<number>()
   const left = view ?? time - span * 0.7
-  const pan = (by: number) => setView((view = left) => {
-    const first = Math.min(oldest, now - span) - span * 0.1
-    return Math.max(first, Math.min(view + by * scale, now - span * 0.6))
-  })
+  const pan = (by: number) =>
+    setView((view = left) => {
+      const first = Math.min(oldest, now - span) - span * 0.1
+      return Math.max(first, Math.min(view + by * scale, now - span * 0.6))
+    })
 
   // It follows the picture, and glides back to it.
   useEffect(() => {
@@ -61,7 +76,9 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
     const target = Math.min(Math.max(left, time - span * RIGHT), time - span * LEFT)
     const far = target - left
     if (view !== undefined && Math.abs(far) < 0.01) return
-    const frame = requestAnimationFrame(() => setView(STILL.matches || Math.abs(far) < 2 * scale ? target : left + far * 0.2))
+    const frame = requestAnimationFrame(() =>
+      setView(STILL.matches || Math.abs(far) < 2 * scale ? target : left + far * 0.2),
+    )
     return () => cancelAnimationFrame(frame)
   })
   useEffect(() => {
@@ -74,7 +91,9 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
   const x = pointer?.x ?? 0
   const push = !held || !pointer?.moved ? 0 : x < END ? (x - END) / END : x > width - END ? (x - width + END) / END : 0
   const panning = useRef(pan)
-  useEffect(() => { panning.current = pan })
+  useEffect(() => {
+    panning.current = pan
+  })
   useEffect(() => {
     if (!push) return
     let before = performance.now()
@@ -130,32 +149,68 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
 
   return (
     <div
-      className="broadcast" ref={line} data-held={held}
-      onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); setView(left); point(e, true) } }}
-      onPointerMove={(e) => { if (held || e.pointerType === 'mouse') point(e, false) }}
-      onPointerUp={release} onPointerCancel={() => setPointer(undefined)} onPointerLeave={() => { if (!held) setPointer(undefined) }}
+      className="broadcast"
+      ref={line}
+      data-held={held}
+      onPointerDown={(e) => {
+        if (e.button === 0) {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setView(left)
+          point(e, true)
+        }
+      }}
+      onPointerMove={(e) => {
+        if (held || e.pointerType === 'mouse') point(e, false)
+      }}
+      onPointerUp={release}
+      onPointerCancel={() => setPointer(undefined)}
+      onPointerLeave={() => {
+        if (!held) setPointer(undefined)
+      }}
     >
       <input
-        type="range" aria-label={t.position} min={Math.floor(oldest)} max={Math.ceil(now)} step={1} value={shown} onChange={(e) => seek(Number(e.target.value))}
-        aria-valuetext={[t.moment(time), on?.title, live ? t.isLive : t.late(late(now - time))].filter(Boolean).join(', ')}
+        type="range"
+        aria-label={t.position}
+        min={Math.floor(oldest)}
+        max={Math.ceil(now)}
+        step={1}
+        value={shown}
+        onChange={(e) => seek(Number(e.target.value))}
+        aria-valuetext={[t.moment(time), on?.title, live ? t.isLive : t.late(late(now - time))]
+          .filter(Boolean)
+          .join(', ')}
       />
       <div className="broadcast-view" aria-hidden="true">
-        {width > 0 && blocks.filter((p) => p.stop > left && p.start < left + span).map((p) => {
-          const start = place(p.start)
-          const mine = p.start <= shown && shown < p.stop
-          const share = (moment: number) => `${Math.min(1, Math.max(0, (moment - p.start) / (p.stop - p.start))) * 100}%`
-          return (
-            <span
-              key={p.start} className="broadcast-block"
-              style={{ left: start, width: place(p.stop) - start, '--from': share(oldest), '--seen': share(mine ? shown : oldest), '--to': share(now) }}
-            />
-          )
-        })}
+        {width > 0 &&
+          blocks
+            .filter((p) => p.stop > left && p.start < left + span)
+            .map((p) => {
+              const start = place(p.start)
+              const mine = p.start <= shown && shown < p.stop
+              const share = (moment: number) =>
+                `${Math.min(1, Math.max(0, (moment - p.start) / (p.stop - p.start))) * 100}%`
+              return (
+                <span
+                  key={p.start}
+                  className="broadcast-block"
+                  style={{
+                    left: start,
+                    width: place(p.stop) - start,
+                    '--from': share(oldest),
+                    '--seen': share(mine ? shown : oldest),
+                    '--to': share(now),
+                  }}
+                />
+              )
+            })}
         <span className="broadcast-handle" style={{ left: place(shown) }} />
       </div>
       {aim && (
         <span className="broadcast-bubble" style={{ '--aim': `${place(aim.moment)}px` }} aria-hidden="true">
-          <span><strong className="numbers">{aim.live ? t.isLive : t.moment(aim.moment)}</strong>{!aim.live && <span className="numbers">{late(now - aim.moment)}</span>}</span>
+          <span>
+            <strong className="numbers">{aim.live ? t.isLive : t.moment(aim.moment)}</strong>
+            {!aim.live && <span className="numbers">{late(now - aim.moment)}</span>}
+          </span>
           {aimed && <span>{aimed.title}</span>}
         </span>
       )}
@@ -167,5 +222,8 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
 function halfHours(from: number, span: number): Block[] {
   const half = 1800
   const first = Math.floor(from / half) * half
-  return Array.from({ length: Math.ceil(span / half) + 1 }, (_, i) => ({ start: first + i * half, stop: first + (i + 1) * half }))
+  return Array.from({ length: Math.ceil(span / half) + 1 }, (_, i) => ({
+    start: first + i * half,
+    stop: first + (i + 1) * half,
+  }))
 }

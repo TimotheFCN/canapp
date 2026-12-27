@@ -17,7 +17,10 @@ function refusal(t: Speech, response: Response | undefined, wrong: string): stri
 export function Entry({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <main className="welcome">
-      <div className="brand"><Mark /><span>Canapp</span></div>
+      <div className="brand">
+        <Mark />
+        <span>Canapp</span>
+      </div>
       <div className="welcome-panel">
         <h1>{title}</h1>
         {hint && <p className="quiet">{hint}</p>}
@@ -45,11 +48,36 @@ function EntryForm({ fresh, button }: { fresh?: boolean; button: string }) {
     <form className="form" onSubmit={(e) => void enter(e)}>
       <div className="field">
         <label htmlFor="account">{t.username}</label>
-        <input id="account" className="input" required maxLength={30} autoComplete="username" autoCapitalize="words" spellCheck={false} autoFocus value={who.name} onChange={(e) => setWho({ ...who, name: e.target.value })} />
+        <input
+          id="account"
+          className="input"
+          required
+          maxLength={30}
+          autoComplete="username"
+          autoCapitalize="words"
+          spellCheck={false}
+          autoFocus
+          value={who.name}
+          onChange={(e) => setWho({ ...who, name: e.target.value })}
+        />
       </div>
-      <PasswordField label={t.password} hint={fresh ? t.passwordHint : undefined} fresh={fresh} value={who.password} change={(password) => setWho({ ...who, password })} />
-      {problem && <p role="alert" className="alert">{problem}</p>}
-      <div className="sheet-end"><button className="button main" disabled={asking}>{button}</button></div>
+      <PasswordField
+        label={t.password}
+        hint={fresh ? t.passwordHint : undefined}
+        fresh={fresh}
+        value={who.password}
+        change={(password) => setWho({ ...who, password })}
+      />
+      {problem && (
+        <p role="alert" className="alert">
+          {problem}
+        </p>
+      )}
+      <div className="sheet-end">
+        <button className="button main" disabled={asking}>
+          {button}
+        </button>
+      </div>
     </form>
   )
 }
@@ -57,7 +85,11 @@ function EntryForm({ fresh, button }: { fresh?: boolean; button: string }) {
 /** The first opening of a new server. */
 export function Setup() {
   const t = useSpeech()
-  return <Entry title={t.welcome} hint={t.setupHint}><EntryForm fresh button={t.createMine} /></Entry>
+  return (
+    <Entry title={t.welcome} hint={t.setupHint}>
+      <EntryForm fresh button={t.createMine} />
+    </Entry>
+  )
 }
 
 export function SignIn() {
@@ -68,7 +100,10 @@ export function SignIn() {
     <Entry title={t.signIn}>
       <EntryForm button={t.signIn} />
       <div className="other-way">
-        <button className="button" onClick={() => setByCode(true)}><MonitorSmartphone />{t.withCode}</button>
+        <button className="button" onClick={() => setByCode(true)}>
+          <MonitorSmartphone />
+          {t.withCode}
+        </button>
       </div>
     </Entry>
   )
@@ -110,9 +145,20 @@ function ByCode({ back }: { back: () => void }) {
   }, [])
   return (
     <Entry title={t.signIn}>
-      <p className="code numbers" aria-live="polite" aria-label={code?.split('').join(' ')}>{code ? `${code.slice(0, 3)} ${code.slice(3)}` : ' '}</p>
-      <ol className="steps">{t.codeSteps.map((step) => <li key={step}>{step}</li>)}</ol>
-      <div className="other-way"><button className="button" onClick={back}><KeyRound />{t.withPassword}</button></div>
+      <p className="code numbers" aria-live="polite" aria-label={code?.split('').join(' ')}>
+        {code ? `${code.slice(0, 3)} ${code.slice(3)}` : ' '}
+      </p>
+      <ol className="steps">
+        {t.codeSteps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <div className="other-way">
+        <button className="button" onClick={back}>
+          <KeyRound />
+          {t.withPassword}
+        </button>
+      </div>
     </Entry>
   )
 }
@@ -125,11 +171,14 @@ export function PasswordAgain({ account }: { account: Account }) {
   const [asking, setAsking] = useState(false)
   const [problem, setProblem] = useState('')
   useEffect(() => {
-    onPasswordNeeded(() => new Promise((answer) => {
-      setPassword('')
-      setProblem('')
-      setAsked({ answer })
-    }))
+    onPasswordNeeded(
+      () =>
+        new Promise((answer) => {
+          setPassword('')
+          setProblem('')
+          setAsked({ answer })
+        }),
+    )
     return () => onPasswordNeeded(() => Promise.resolve(false))
   }, [])
   if (!asked) return null
@@ -152,15 +201,27 @@ export function PasswordAgain({ account }: { account: Account }) {
         {/* For password managers. */}
         <input hidden readOnly autoComplete="username" value={account.name} />
         <PasswordField label={t.password} focus value={password} change={setPassword} />
-        {problem && <p role="alert" className="alert">{problem}</p>}
-        <div className="sheet-end"><button className="button main" disabled={asking}>{t.continueSetup}</button></div>
+        {problem && (
+          <p role="alert" className="alert">
+            {problem}
+          </p>
+        )}
+        <div className="sheet-end">
+          <button className="button main" disabled={asking}>
+            {t.continueSetup}
+          </button>
+        </div>
       </form>
     </Sheet>
   )
 }
 
 /** Digits as the other device shows them: "123 456". */
-const spaced = (typed: string) => typed.replace(/\D/g, '').slice(0, 6).replace(/^(\d{3})(?=\d)/, '$1 ')
+const spaced = (typed: string) =>
+  typed
+    .replace(/\D/g, '')
+    .slice(0, 6)
+    .replace(/^(\d{3})(?=\d)/, '$1 ')
 
 /** Four digits. Sent as soon as they are there. */
 function PinField({ send }: { send: (pin: string) => Promise<string | undefined> }) {
@@ -182,10 +243,27 @@ function PinField({ send }: { send: (pin: string) => Promise<string | undefined>
   return (
     <>
       <div className={problem ? 'pin wrong' : 'pin'} key={problem}>
-        {[0, 1, 2, 3].map((i) => <span key={i} data-on={i < pin.length} />)}
-        <input className="pin-input" type="password" inputMode="numeric" autoComplete="off" autoFocus data-first aria-label={t.pin} readOnly={asking} value={pin} onChange={(e) => void change(e.target.value)} />
+        {[0, 1, 2, 3].map((i) => (
+          <span key={i} data-on={i < pin.length} />
+        ))}
+        <input
+          className="pin-input"
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          autoFocus
+          data-first
+          aria-label={t.pin}
+          readOnly={asking}
+          value={pin}
+          onChange={(e) => void change(e.target.value)}
+        />
       </div>
-      {problem && <p role="alert" className="alert">{problem}</p>}
+      {problem && (
+        <p role="alert" className="alert">
+          {problem}
+        </p>
+      )}
     </>
   )
 }
@@ -212,7 +290,11 @@ export function EnterPin({ profile, enter, close }: { profile: Profile; enter: (
   return (
     <Sheet title={t.pinOf(profile.name)} close={close}>
       <PinField send={send} />
-      <div className="sheet-end"><button className="button plain" onClick={() => void forgotten()}>{t.forgottenPin}</button></div>
+      <div className="sheet-end">
+        <button className="button plain" onClick={() => void forgotten()}>
+          {t.forgottenPin}
+        </button>
+      </div>
     </Sheet>
   )
 }
@@ -220,18 +302,34 @@ export function EnterPin({ profile, enter, close }: { profile: Profile; enter: (
 export function NewPin({ profile, close }: { profile: Profile; close: () => void }) {
   const t = useSpeech()
   const send = async (pin: string) => {
-    const answer = await guarded(() => api.PUT('/api/profiles/{id}/pin', { params: { path: { id: profile.id } }, body: { pin } })).catch(() => 'failed' as const)
+    const answer = await guarded(() =>
+      api.PUT('/api/profiles/{id}/pin', { params: { path: { id: profile.id } }, body: { pin } }),
+    ).catch(() => 'failed' as const)
     if (answer === 'failed') return refusal(t, undefined, '')
     if (!answer) return
     if (!answer.response.ok) return refusal(t, answer.response, t.wrongPasswordOnly)
     await client.invalidateQueries({ queryKey: ['profiles'] })
     close()
   }
-  return <Sheet title={t.newPin} close={close}><PinField send={send} /></Sheet>
+  return (
+    <Sheet title={t.newPin} close={close}>
+      <PinField send={send} />
+    </Sheet>
+  )
 }
 
 /** Chooses a password for an account that exists. */
-export function NewPassword({ title, hint, save, close }: { title: string; hint?: string; save: (password: string) => Promise<{ response: Response }>; close: () => void }) {
+export function NewPassword({
+  title,
+  hint,
+  save,
+  close,
+}: {
+  title: string
+  hint?: string
+  save: (password: string) => Promise<{ response: Response }>
+  close: () => void
+}) {
   const t = useSpeech()
   const [password, setPassword] = useState('')
   const [asking, setAsking] = useState(false)
@@ -251,8 +349,16 @@ export function NewPassword({ title, hint, save, close }: { title: string; hint?
       <form className="form" onSubmit={(e) => void submit(e)}>
         {hint && <p className="quiet">{hint}</p>}
         <PasswordField label={t.newPassword} hint={t.passwordHint} fresh focus value={password} change={setPassword} />
-        {problem && <p role="alert" className="alert">{problem}</p>}
-        <div className="sheet-end"><button className="button main" disabled={asking}>{t.save}</button></div>
+        {problem && (
+          <p role="alert" className="alert">
+            {problem}
+          </p>
+        )}
+        <div className="sheet-end">
+          <button className="button main" disabled={asking}>
+            {t.save}
+          </button>
+        </div>
       </form>
     </Sheet>
   )
@@ -284,11 +390,37 @@ export function ConnectDevice({ account, close }: { account?: { id: number; name
           <p className="quiet">{t.connectDeviceHint}</p>
           <div className="field">
             <label htmlFor="code">{t.code}</label>
-            <input id="code" className="input code-input numbers" required inputMode="numeric" autoComplete="off" data-first maxLength={7} placeholder="000 000" value={code} onChange={(e) => { setCode(spaced(e.target.value)); setState('ready') }} />
+            <input
+              id="code"
+              className="input code-input numbers"
+              required
+              inputMode="numeric"
+              autoComplete="off"
+              data-first
+              maxLength={7}
+              placeholder="000 000"
+              value={code}
+              onChange={(e) => {
+                setCode(spaced(e.target.value))
+                setState('ready')
+              }}
+            />
           </div>
-          {state === 'unknown' && <p role="alert" className="alert">{t.codeUnknown}</p>}
-          {state === 'failed' && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
-          <div className="sheet-end"><button className="button main" disabled={state === 'asking' || code.length < 7}>{t.connect}</button></div>
+          {state === 'unknown' && (
+            <p role="alert" className="alert">
+              {t.codeUnknown}
+            </p>
+          )}
+          {state === 'failed' && (
+            <p role="alert" className="alert">
+              {t.wrong}. {t.wrongHint}
+            </p>
+          )}
+          <div className="sheet-end">
+            <button className="button main" disabled={state === 'asking' || code.length < 7}>
+              {t.connect}
+            </button>
+          </div>
         </form>
       )}
     </Sheet>
@@ -302,7 +434,9 @@ function Connected({ name }: { name: string }) {
     <div className="well-done">
       <Check aria-hidden="true" />
       <p>{name}</p>
-      <button className="button main" data-first onClick={leave}>{t.done}</button>
+      <button className="button main" data-first onClick={leave}>
+        {t.done}
+      </button>
     </div>
   )
 }

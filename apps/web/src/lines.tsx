@@ -24,20 +24,43 @@ interface Said {
 }
 
 /** Leads to a page with `to`, does something with `act`, or only tells. */
-export function Line({ to, act, danger, end, ...said }: Said & { to?: string; act?: (from: HTMLElement) => void; danger?: boolean; end?: ReactNode }) {
+export function Line({
+  to,
+  act,
+  danger,
+  end,
+  ...said
+}: Said & { to?: string; act?: (from: HTMLElement) => void; danger?: boolean; end?: ReactNode }) {
   const look = danger ? 'line danger' : 'line'
   const inside = (
     <>
       {said.icon}
-      <span className="line-name">{said.name}{said.more && <span className="quiet">{said.more}</span>}{said.alert && <span className="alert">{said.alert}</span>}</span>
+      <span className="line-name">
+        {said.name}
+        {said.more && <span className="quiet">{said.more}</span>}
+        {said.alert && <span className="alert">{said.alert}</span>}
+      </span>
       {said.value !== undefined && <span className="line-value">{said.value}</span>}
     </>
   )
   return (
     <li>
-      {to ? <Link to={to} viewTransition className={look}>{inside}<ChevronRight className="line-on" aria-hidden="true" /></Link>
-        : act ? <button type="button" className={look} onClick={(e) => act(e.currentTarget)}>{inside}{!danger && <ChevronRight className="line-on" aria-hidden="true" />}</button>
-          : <div className={look}>{inside}{end}</div>}
+      {to ? (
+        <Link to={to} viewTransition className={look}>
+          {inside}
+          <ChevronRight className="line-on" aria-hidden="true" />
+        </Link>
+      ) : act ? (
+        <button type="button" className={look} onClick={(e) => act(e.currentTarget)}>
+          {inside}
+          {!danger && <ChevronRight className="line-on" aria-hidden="true" />}
+        </button>
+      ) : (
+        <div className={look}>
+          {inside}
+          {end}
+        </div>
+      )}
     </li>
   )
 }
@@ -48,8 +71,17 @@ export function SwitchLine({ on, change, ...said }: Said & { on: boolean; change
     <li>
       <label className="line">
         {said.icon}
-        <span className="line-name">{said.name}{said.more && <span className="quiet">{said.more}</span>}</span>
-        <input type="checkbox" role="switch" className="toggle" checked={on} onChange={(e) => change(e.target.checked)} />
+        <span className="line-name">
+          {said.name}
+          {said.more && <span className="quiet">{said.more}</span>}
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          className="toggle"
+          checked={on}
+          onChange={(e) => change(e.target.checked)}
+        />
       </label>
     </li>
   )

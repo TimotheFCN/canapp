@@ -1,5 +1,15 @@
 import { Check, ChevronsUpDown, X } from 'lucide-react'
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 import { useSpeech } from './me'
 
 const LeaveContext = createContext<() => void>(() => {})
@@ -30,7 +40,23 @@ function beside(button: HTMLElement): CSSProperties {
 
 /** A question or a list over the page. Escape and the outside close it. With
     `from`, a menu that grows from this button. */
-export function Sheet({ title, close, from, wide, above, lines, children }: { title: string; close: () => void; from?: HTMLElement; /** Of a menu, if not the usual width. */ wide?: string; /** Stays there while the rest scrolls. */ above?: ReactNode; /** Room for so many choices, however many are shown. */ lines?: number; children: ReactNode }) {
+export function Sheet({
+  title,
+  close,
+  from,
+  wide,
+  above,
+  lines,
+  children,
+}: {
+  title: string
+  close: () => void
+  from?: HTMLElement
+  /** Of a menu, if not the usual width. */ wide?: string
+  /** Stays there while the rest scrolls. */ above?: ReactNode
+  /** Room for so many choices, however many are shown. */ lines?: number
+  children: ReactNode
+}) {
   const t = useSpeech()
   const dialog = useRef<HTMLDialogElement>(null)
   const [place] = useState(() => from && beside(from))
@@ -55,16 +81,30 @@ export function Sheet({ title, close, from, wide, above, lines, children }: { ti
   const pull = usePull(dialog, leave)
   return (
     <dialog
-      ref={dialog} tabIndex={-1} className={from ? 'sheet menu' : 'sheet'} style={{ ...place, '--wide': wide, '--lines': lines }} aria-label={title} onClose={close}
-      onCancel={(e) => { e.preventDefault(); leave() }}
-      onClick={(e) => { if (e.target === dialog.current) leave() }}
+      ref={dialog}
+      tabIndex={-1}
+      className={from ? 'sheet menu' : 'sheet'}
+      style={{ ...place, '--wide': wide, '--lines': lines }}
+      aria-label={title}
+      onClose={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        leave()
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) leave()
+      }}
     >
       <div className="sheet-top" {...pull}>
         <h2>{title}</h2>
-        <button type="button" className="button round" onClick={leave} aria-label={t.close}><X /></button>
+        <button type="button" className="button round" onClick={leave} aria-label={t.close}>
+          <X />
+        </button>
       </div>
       {above}
-      <LeaveContext value={leave}><div className="sheet-in">{children}</div></LeaveContext>
+      <LeaveContext value={leave}>
+        <div className="sheet-in">{children}</div>
+      </LeaveContext>
     </dialog>
   )
 }
@@ -79,7 +119,10 @@ function usePull(dialog: { current: HTMLDialogElement | null }, leave: () => voi
     const by = Math.max(0, h.y - h.start)
     if (by > d.offsetHeight * 0.35 || (by > 20 && h.speed > 0.5)) return leave()
     d.style.transform = ''
-    d.animate({ transform: [`translateY(${by}px)`, 'none'] }, { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' })
+    d.animate(
+      { transform: [`translateY(${by}px)`, 'none'] },
+      { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' },
+    )
   }
   return {
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
@@ -90,7 +133,12 @@ function usePull(dialog: { current: HTMLDialogElement | null }, leave: () => voi
     onPointerMove: (e: PointerEvent<HTMLElement>) => {
       const h = held.current
       if (!h) return
-      held.current = { start: h.start, y: e.clientY, when: e.timeStamp, speed: (e.clientY - h.y) / Math.max(1, e.timeStamp - h.when) }
+      held.current = {
+        start: h.start,
+        y: e.clientY,
+        when: e.timeStamp,
+        speed: (e.clientY - h.y) / Math.max(1, e.timeStamp - h.when),
+      }
       dialog.current!.style.transform = `translateY(${Math.max(0, e.clientY - h.start)}px)`
     },
     onPointerUp: release,
@@ -98,7 +146,11 @@ function usePull(dialog: { current: HTMLDialogElement | null }, leave: () => voi
   }
 }
 
-export interface Option<T> { id: T; text: string; more?: string }
+export interface Option<T> {
+  id: T
+  text: string
+  more?: string
+}
 
 /** One among several. Arrows move through them, as in any menu. */
 export function Options<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T; choose: (id: T) => void }) {
@@ -106,8 +158,16 @@ export function Options<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T;
     const buttons = [...e.currentTarget.querySelectorAll('button')]
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
     // Letters go to the next one that starts with it.
-    const next = e.key === 'ArrowDown' ? buttons[at + 1] : e.key === 'ArrowUp' ? buttons[at - 1]
-      : e.key.length === 1 && e.key !== ' ' ? [...buttons.slice(at + 1), ...buttons].find((b) => b.textContent.toLocaleLowerCase().startsWith(e.key.toLocaleLowerCase())) : undefined
+    const next =
+      e.key === 'ArrowDown'
+        ? buttons[at + 1]
+        : e.key === 'ArrowUp'
+          ? buttons[at - 1]
+          : e.key.length === 1 && e.key !== ' '
+            ? [...buttons.slice(at + 1), ...buttons].find((b) =>
+                b.textContent.toLocaleLowerCase().startsWith(e.key.toLocaleLowerCase()),
+              )
+            : undefined
     if (!next) return
     e.preventDefault()
     next.focus()
@@ -131,36 +191,118 @@ export function Options<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T;
 const SEEN = 160
 
 /** A menu for one choice, that closes once it is made. */
-export function Menu<T>({ title, from, close, of, chosen, choose, below }: { title: string; from: HTMLElement; close: () => void; of: Option<T>[]; chosen: T; choose: (id: T) => void; /** Rarely needed. */ below?: ReactNode }) {
-  return <Sheet title={title} from={from} close={close}><Once of={of} chosen={chosen} choose={choose} />{below}</Sheet>
+export function Menu<T>({
+  title,
+  from,
+  close,
+  of,
+  chosen,
+  choose,
+  below,
+}: {
+  title: string
+  from: HTMLElement
+  close: () => void
+  of: Option<T>[]
+  chosen: T
+  choose: (id: T) => void
+  /** Rarely needed. */ below?: ReactNode
+}) {
+  return (
+    <Sheet title={title} from={from} close={close}>
+      <Once of={of} chosen={chosen} choose={choose} />
+      {below}
+    </Sheet>
+  )
 }
 
 function Once<T>({ of, chosen, choose }: { of: Option<T>[]; chosen: T; choose: (id: T) => void }) {
   const leave = useLeave()
   const [picked, setPicked] = useState({ id: chosen })
-  return <Options of={of} chosen={picked.id} choose={(id) => { setPicked({ id }); choose(id); setTimeout(leave, SEEN) }} />
+  return (
+    <Options
+      of={of}
+      chosen={picked.id}
+      choose={(id) => {
+        setPicked({ id })
+        choose(id)
+        setTimeout(leave, SEEN)
+      }}
+    />
+  )
 }
 
 /** Shows what is chosen, and opens the rest. */
-export function Pick<T extends string>({ label, of, value, choose }: { label: string; of: Option<T>[]; value: T; choose: (id: T) => void }) {
+export function Pick<T extends string>({
+  label,
+  of,
+  value,
+  choose,
+}: {
+  label: string
+  of: Option<T>[]
+  value: T
+  choose: (id: T) => void
+}) {
   const [from, setFrom] = useState<HTMLElement>()
   const text = of.find((o) => o.id === value)?.text ?? ''
   return (
     <>
-      <button type="button" className="pick" aria-haspopup="dialog" aria-label={`${label}: ${text}`} onClick={(e) => setFrom(e.currentTarget)}><span>{text}</span><ChevronsUpDown aria-hidden="true" /></button>
-      {from && <Menu title={label} from={from} close={() => setFrom(undefined)} of={of} chosen={value} choose={choose} />}
+      <button
+        type="button"
+        className="pick"
+        aria-haspopup="dialog"
+        aria-label={`${label}: ${text}`}
+        onClick={(e) => setFrom(e.currentTarget)}
+      >
+        <span>{text}</span>
+        <ChevronsUpDown aria-hidden="true" />
+      </button>
+      {from && (
+        <Menu title={label} from={from} close={() => setFrom(undefined)} of={of} chosen={value} choose={choose} />
+      )}
     </>
   )
 }
 
 /** The same in a form, under its name. */
-export function PickField<T extends string>(props: { label: string; hint?: string; of: Option<T>[]; value: T; choose: (id: T) => void }) {
-  return <div className="field"><span className="label" aria-hidden="true">{props.label}</span><Pick {...props} />{props.hint && <span className="hint">{props.hint}</span>}</div>
+export function PickField<T extends string>(props: {
+  label: string
+  hint?: string
+  of: Option<T>[]
+  value: T
+  choose: (id: T) => void
+}) {
+  return (
+    <div className="field">
+      <span className="label" aria-hidden="true">
+        {props.label}
+      </span>
+      <Pick {...props} />
+      {props.hint && <span className="hint">{props.hint}</span>}
+    </div>
+  )
 }
 
 /** Asks before something that cannot be undone. */
-export function Sure({ title, hint, button, yes, close }: { title: string; hint: string; button: string; yes: () => Promise<void>; close: () => void }) {
-  return <Sheet title={title} close={close}><Question hint={hint} button={button} yes={yes} /></Sheet>
+export function Sure({
+  title,
+  hint,
+  button,
+  yes,
+  close,
+}: {
+  title: string
+  hint: string
+  button: string
+  yes: () => Promise<void>
+  close: () => void
+}) {
+  return (
+    <Sheet title={title} close={close}>
+      <Question hint={hint} button={button} yes={yes} />
+    </Sheet>
+  )
 }
 
 function Question({ hint, button, yes }: { hint: string; button: string; yes: () => Promise<void> }) {
@@ -170,10 +312,24 @@ function Question({ hint, button, yes }: { hint: string; button: string; yes: ()
   return (
     <>
       <p className="quiet">{hint}</p>
-      {failed && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
+      {failed && (
+        <p role="alert" className="alert">
+          {t.wrong}. {t.wrongHint}
+        </p>
+      )}
       <div className="sheet-end">
-        <button className="button danger" onClick={() => { setFailed(false); yes().catch(() => setFailed(true)) }}>{button}</button>
-        <button className="button" onClick={leave}>{t.cancel}</button>
+        <button
+          className="button danger"
+          onClick={() => {
+            setFailed(false)
+            yes().catch(() => setFailed(true))
+          }}
+        >
+          {button}
+        </button>
+        <button className="button" onClick={leave}>
+          {t.cancel}
+        </button>
       </div>
     </>
   )

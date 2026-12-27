@@ -12,16 +12,31 @@ export function named(tracks: Track[], t: Speech): Option<number | null>[] {
   const usual = Object.keys(t.purpose)
   // The person's language first, the others in the order of the file.
   const languages = [t.language, ...tracks.map((track) => track.language)]
-  const mine = [...tracks].sort((a, b) => languages.indexOf(a.language) - languages.indexOf(b.language) || usual.indexOf(a.purpose) - usual.indexOf(b.purpose))
+  const mine = [...tracks].sort(
+    (a, b) =>
+      languages.indexOf(a.language) - languages.indexOf(b.language) ||
+      usual.indexOf(a.purpose) - usual.indexOf(b.purpose),
+  )
   const all = mine.map((track, i) => {
     if (!track.language) return { text: track.name || t.track(i + 1), more: '' }
-    const markets = new Set(tracks.filter((other) => other.market && other.language === track.language).map((other) => other.market))
-    return { text: t.spoken(track.language), more: [track.market && markets.size > 1 && t.market(track.market), t.purpose[track.purpose]].filter(Boolean).join(', ') }
+    const markets = new Set(
+      tracks.filter((other) => other.market && other.language === track.language).map((other) => other.market),
+    )
+    return {
+      text: t.spoken(track.language),
+      more: [track.market && markets.size > 1 && t.market(track.market), t.purpose[track.purpose]]
+        .filter(Boolean)
+        .join(', '),
+    }
   })
   return mine.map((track, i) => {
     const { text, more } = all[i]!
     const before = all.slice(0, i).filter((name) => name.text === text && name.more === more).length
-    return { id: track.index, text: before ? `${text} ${before + 1}` : text, more: more && more[0]!.toLocaleUpperCase(t.language) + more.slice(1) }
+    return {
+      id: track.index,
+      text: before ? `${text} ${before + 1}` : text,
+      more: more && more[0]!.toLocaleUpperCase(t.language) + more.slice(1),
+    }
   })
 }
 
@@ -32,7 +47,12 @@ export function nameOf(tracks: Track[], index: number, t: Speech) {
 }
 
 /** `from`: the button that opens it. */
-interface Opened { playing: Playing; playback: Playback; from: HTMLElement; close: () => void }
+interface Opened {
+  playing: Playing
+  playback: Playback
+  from: HTMLElement
+  close: () => void
+}
 
 export function QualityMenu({ playing, playback, from, close }: Opened) {
   const t = useSpeech()
@@ -41,7 +61,17 @@ export function QualityMenu({ playing, playback, from, close }: Opened) {
     { id: undefined, text: t.automatic, more: automatic ? QUALITY[playing.quality] : undefined },
     ...playing.qualities.map((id) => ({ id, text: QUALITY[id] })),
   ]
-  return <Menu title={t.quality} from={from} close={close} of={all} chosen={automatic ? undefined : Playback.quality} choose={playback.chooseQuality} below={hasOther(playing, playback) && <Other playing={playing} choose={playback.chooseOther} />} />
+  return (
+    <Menu
+      title={t.quality}
+      from={from}
+      close={close}
+      of={all}
+      chosen={automatic ? undefined : Playback.quality}
+      choose={playback.chooseQuality}
+      below={hasOther(playing, playback) && <Other playing={playing} choose={playback.chooseOther} />}
+    />
+  )
 }
 
 /** A film has its versions on its page. */
@@ -52,21 +82,54 @@ function Other({ playing, choose }: { playing: Playing; choose: () => void }) {
   const t = useSpeech()
   const leave = useLeave()
   return (
-    <button type="button" className="option option-below" onClick={() => { choose(); leave() }}>
+    <button
+      type="button"
+      className="option option-below"
+      onClick={() => {
+        choose()
+        leave()
+      }}
+    >
       <span>{t.otherVersion}</span>
-      <span className="quiet numbers">{playing.versions.indexOf(playing.version) + 1}/{playing.versions.length}</span>
+      <span className="quiet numbers">
+        {playing.versions.indexOf(playing.version) + 1}/{playing.versions.length}
+      </span>
     </button>
   )
 }
 
-export function SoundMenu({ playing, playback, from, close, subtitles, chooseSubtitles }: Opened & { subtitles: number | null; chooseSubtitles: (track: Track | null) => void }) {
+export function SoundMenu({
+  playing,
+  playback,
+  from,
+  close,
+  subtitles,
+  chooseSubtitles,
+}: Opened & { subtitles: number | null; chooseSubtitles: (track: Track | null) => void }) {
   const t = useSpeech()
   // Another sound takes a moment to come: the choice shows at once.
   const [picked, setPicked] = useState<{ during: Playing; sound: number }>()
   const sound = picked?.during === playing ? picked.sound : (playing.audio_playing ?? null)
   const lists = {
-    sound: { Icon: Volume2, text: t.sound, chosen: sound, of: named(playing.audio, t), choose: (index: number | null) => { if (index !== null) { setPicked({ during: playing, sound: index }); playback.chooseSound(index) } } },
-    subtitles: { Icon: Captions, text: t.subtitles, chosen: subtitles, of: [{ id: null, text: t.off }, ...named(playing.subtitles, t)], choose: (index: number | null) => chooseSubtitles(playing.subtitles.find((s) => s.index === index) ?? null) },
+    sound: {
+      Icon: Volume2,
+      text: t.sound,
+      chosen: sound,
+      of: named(playing.audio, t),
+      choose: (index: number | null) => {
+        if (index !== null) {
+          setPicked({ during: playing, sound: index })
+          playback.chooseSound(index)
+        }
+      },
+    },
+    subtitles: {
+      Icon: Captions,
+      text: t.subtitles,
+      chosen: subtitles,
+      of: [{ id: null, text: t.off }, ...named(playing.subtitles, t)],
+      choose: (index: number | null) => chooseSubtitles(playing.subtitles.find((s) => s.index === index) ?? null),
+    },
   }
   const both = playing.audio.length > 1 && playing.subtitles.length > 0
   const [shown, show] = useState<keyof typeof lists>(playing.audio.length > 1 ? 'sound' : 'subtitles')
@@ -76,15 +139,31 @@ export function SoundMenu({ playing, playback, from, close, subtitles, chooseSub
       {(['sound', 'subtitles'] as const).map((which) => {
         const { Icon, text, of, chosen } = lists[which]
         return (
-          <button key={which} type="button" role="tab" className="track" aria-selected={which === shown} onClick={() => show(which)}>
-            <Icon aria-hidden="true" /><span>{text}</span><span>{of.find((o) => o.id === chosen)?.text}</span>
+          <button
+            key={which}
+            type="button"
+            role="tab"
+            className="track"
+            aria-selected={which === shown}
+            onClick={() => show(which)}
+          >
+            <Icon aria-hidden="true" />
+            <span>{text}</span>
+            <span>{of.find((o) => o.id === chosen)?.text}</span>
           </button>
         )
       })}
     </div>
   )
   return (
-    <Sheet title={both ? t.soundAndSubtitles : list.text} from={from} wide={both ? '27rem' : undefined} close={close} above={tabs} lines={both ? Math.max(lists.sound.of.length, lists.subtitles.of.length) : undefined}>
+    <Sheet
+      title={both ? t.soundAndSubtitles : list.text}
+      from={from}
+      wide={both ? '27rem' : undefined}
+      close={close}
+      above={tabs}
+      lines={both ? Math.max(lists.sound.of.length, lists.subtitles.of.length) : undefined}
+    >
       <Options key={shown} of={list.of} chosen={list.chosen} choose={list.choose} />
     </Sheet>
   )

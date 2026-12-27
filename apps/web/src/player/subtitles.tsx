@@ -11,14 +11,25 @@ const seconds = (clock: string) => clock.split(':').reduce((total, part) => tota
 
 /** Reads WebVTT. The last line may still be incomplete: it comes next time. */
 function cuesOf(vtt: string): Cue[] {
-  return vtt.replaceAll('\r', '').split('\n\n').flatMap((block) => {
-    const lines = block.split('\n')
-    const at = lines.findIndex((l) => l.includes('-->'))
-    const times = lines[at]?.match(/([\d:.]+)\s+-->\s+([\d:.]+)/)
-    if (!times) return []
-    const text = lines.slice(at + 1).join('\n').replace(/<[^>]*>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').trim()
-    return text ? [{ start: seconds(times[1]!), end: seconds(times[2]!), text }] : []
-  })
+  return vtt
+    .replaceAll('\r', '')
+    .split('\n\n')
+    .flatMap((block) => {
+      const lines = block.split('\n')
+      const at = lines.findIndex((l) => l.includes('-->'))
+      const times = lines[at]?.match(/([\d:.]+)\s+-->\s+([\d:.]+)/)
+      if (!times) return []
+      const text = lines
+        .slice(at + 1)
+        .join('\n')
+        .replace(/<[^>]*>/g, '')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .trim()
+      return text ? [{ start: seconds(times[1]!), end: seconds(times[2]!), text }] : []
+    })
 }
 
 /** An element keeps its tracks for ever: one for each name. */
@@ -27,7 +38,23 @@ const trackOf = (video: HTMLVideoElement, name: string, language: string) =>
 
 /** Drawn by us, so that they look the same everywhere. The player of the iPhone
     (`itsOwn`) only shows those that it is given. */
-export function Subtitles({ address, name, language, video, position, raised, itsOwn }: { address: string; name: string; language: string; video: () => HTMLVideoElement; position: () => number; raised: boolean; itsOwn: boolean }) {
+export function Subtitles({
+  address,
+  name,
+  language,
+  video,
+  position,
+  raised,
+  itsOwn,
+}: {
+  address: string
+  name: string
+  language: string
+  video: () => HTMLVideoElement
+  position: () => number
+  raised: boolean
+  itsOwn: boolean
+}) {
   const [cues, setCues] = useState<Cue[]>([])
   const [text, setText] = useState('')
   useEffect(() => {
@@ -36,20 +63,31 @@ export function Subtitles({ address, name, language, video, position, raised, it
     // The file grows while the film is being received: often read at first, until
     // it is well ahead.
     const read = async () => {
-      const vtt = await fetch(address).then((r) => (r.ok ? r.text() : ''), () => '')
+      const vtt = await fetch(address).then(
+        (r) => (r.ok ? r.text() : ''),
+        () => '',
+      )
       if (over) return
       const all = cuesOf(vtt)
       if (all.length > 0) setCues(all)
       next = setTimeout(read, (all.at(-1)?.end ?? 0) < position() + 60 ? 2_500 : 15_000)
     }
     void read()
-    return () => { over = true; clearTimeout(next) }
+    return () => {
+      over = true
+      clearTimeout(next)
+    }
   }, [address, position])
   useEffect(() => {
     if (itsOwn) return
     const every = setInterval(() => {
       const now = position()
-      setText(cues.filter((c) => c.start <= now && now < c.end).map((c) => c.text).join('\n'))
+      setText(
+        cues
+          .filter((c) => c.start <= now && now < c.end)
+          .map((c) => c.text)
+          .join('\n'),
+      )
     }, 100)
     return () => clearInterval(every)
   }, [cues, position, itsOwn])
@@ -57,14 +95,23 @@ export function Subtitles({ address, name, language, video, position, raised, it
   useEffect(() => {
     if (!ITS_OWN || cues.length === 0) return
     const track = trackOf(video(), name, language)
-    for (const c of cues) track.addCue(new VTTCue(c.start, c.end, c.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')))
-    return () => { for (const cue of [...track.cues ?? []]) track.removeCue(cue) }
+    for (const c of cues)
+      track.addCue(new VTTCue(c.start, c.end, c.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')))
+    return () => {
+      for (const cue of [...(track.cues ?? [])]) track.removeCue(cue)
+    }
   }, [name, language, video, cues])
   useEffect(() => {
     if (!ITS_OWN) return
     const track = trackOf(video(), name, language)
     track.mode = itsOwn ? 'showing' : 'hidden'
-    return () => { track.mode = 'disabled' }
+    return () => {
+      track.mode = 'disabled'
+    }
   }, [itsOwn, name, language, video])
-  return text && !itsOwn ? <p className="player-subtitles" data-raised={raised}><span>{text}</span></p> : null
+  return text && !itsOwn ? (
+    <p className="player-subtitles" data-raised={raised}>
+      <span>{text}</span>
+    </p>
+  ) : null
 }

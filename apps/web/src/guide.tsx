@@ -29,10 +29,20 @@ export const Guide = memo(function Guide({ id, channel, inside }: { id: string; 
   }, [])
   const [chosen, setChosen] = useState<string>()
   const [open, setOpen] = useState<Programme>()
-  const days = useMemo(() => [...Map.groupBy(schedule.data?.programmes ?? [], (p) => dayOf(p.start))].sort(([a], [b]) => a - b), [schedule.data])
+  const days = useMemo(
+    () => [...Map.groupBy(schedule.data?.programmes ?? [], (p) => dayOf(p.start))].sort(([a], [b]) => a - b),
+    [schedule.data],
+  )
 
   if (schedule.isError) return <Failed retry={() => void schedule.refetch()} />
-  if (!schedule.data) return <div className="programmes" aria-hidden="true">{Array.from({ length: 7 }, (_, i) => <div key={i} className="skeleton programme" />)}</div>
+  if (!schedule.data)
+    return (
+      <div className="programmes" aria-hidden="true">
+        {Array.from({ length: 7 }, (_, i) => (
+          <div key={i} className="skeleton programme" />
+        ))}
+      </div>
+    )
   if (days.length === 0) return <Message icon={<Tv />} title={t.noGuide} />
 
   const at = inside?.at ?? now
@@ -43,11 +53,36 @@ export const Guide = memo(function Guide({ id, channel, inside }: { id: string; 
   const shown = days.find(([d]) => String(d) === day)?.[1] ?? []
   return (
     <>
-      <div className="days"><Choices of={days.map(([d]) => ({ id: String(d), text: t.day(d) }))} value={day} choose={setChosen} label={t.guide} /></div>
+      <div className="days">
+        <Choices
+          of={days.map(([d]) => ({ id: String(d), text: t.day(d) }))}
+          value={day}
+          choose={setChosen}
+          label={t.guide}
+        />
+      </div>
       <ol className="programmes" key={day}>
-        {shown.map((p) => <OneProgramme key={p.start} id={id} programme={p} current={p === current} now={now} replayDays={schedule.data.replay_days} play={inside?.play} open={setOpen} />)}
+        {shown.map((p) => (
+          <OneProgramme
+            key={p.start}
+            id={id}
+            programme={p}
+            current={p === current}
+            now={now}
+            replayDays={schedule.data.replay_days}
+            play={inside?.play}
+            open={setOpen}
+          />
+        ))}
       </ol>
-      {open && channel && <ProgrammeSheet channel={channel} replayDays={schedule.data.replay_days} programme={open} close={() => setOpen(undefined)} />}
+      {open && channel && (
+        <ProgrammeSheet
+          channel={channel}
+          replayDays={schedule.data.replay_days}
+          programme={open}
+          close={() => setOpen(undefined)}
+        />
+      )}
     </>
   )
 })
@@ -55,15 +90,35 @@ export const Guide = memo(function Guide({ id, channel, inside }: { id: string; 
 /** What is watched is what people look for first, often far down the day. */
 function centre(li: HTMLElement) {
   const list = li.closest('.player-guide .programmes')
-  if (list) list.scrollTop += li.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - li.offsetHeight) / 2
+  if (list)
+    list.scrollTop +=
+      li.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - li.offsetHeight) / 2
   else if (li.getBoundingClientRect().bottom > innerHeight) li.scrollIntoView({ block: 'center' })
 }
 
-function OneProgramme({ id, programme: p, current, now, replayDays, play, open }: { id: string; programme: Programme; current: boolean; now: number; replayDays: number; play?: Inside['play']; open: (p: Programme) => void }) {
+function OneProgramme({
+  id,
+  programme: p,
+  current,
+  now,
+  replayDays,
+  play,
+  open,
+}: {
+  id: string
+  programme: Programme
+  current: boolean
+  now: number
+  replayDays: number
+  play?: Inside['play']
+  open: (p: Programme) => void
+}) {
   const t = useSpeech()
   const { when, kept } = stateOf(p, replayDays, now)
   const on = when === 'on'
-  const show = useCallback((li: HTMLLIElement | null) => { if (current && li) centre(li) }, []) // eslint-disable-line -- only when the list appears
+  const show = useCallback((li: HTMLLIElement | null) => {
+    if (current && li) centre(li)
+  }, []) // eslint-disable-line -- only when the list appears
   const text = (
     <>
       <span className="programme-time">{t.time(p.start)}</span>
@@ -79,12 +134,40 @@ function OneProgramme({ id, programme: p, current, now, replayDays, play, open }
   const icon = <Play className="programme-play" fill="currentColor" aria-hidden="true" />
   return (
     <li ref={show} className="programme" data-on={current} aria-current={current || undefined}>
-      {play
-        ? on || kept ? <button className="programme-link" onClick={() => play(on ? undefined : p)}>{text}{!on && !current && icon}</button> : <div className="programme-link quiet">{text}</div>
-        : on ? <Link to={playPath(id)} className="programme-link">{text}</Link>
-          : kept ? <Link to={fromStart(id, p)} className="programme-link">{text}{icon}</Link>
-            : <button className="programme-link quiet" onClick={() => open(p)}>{text}</button>}
-      {on && kept && (play ? <button className="button" onClick={() => play(p)}>{t.fromStart}</button> : <Link to={fromStart(id, p)} className="button">{t.fromStart}</Link>)}
+      {play ? (
+        on || kept ? (
+          <button className="programme-link" onClick={() => play(on ? undefined : p)}>
+            {text}
+            {!on && !current && icon}
+          </button>
+        ) : (
+          <div className="programme-link quiet">{text}</div>
+        )
+      ) : on ? (
+        <Link to={playPath(id)} className="programme-link">
+          {text}
+        </Link>
+      ) : kept ? (
+        <Link to={fromStart(id, p)} className="programme-link">
+          {text}
+          {icon}
+        </Link>
+      ) : (
+        <button className="programme-link quiet" onClick={() => open(p)}>
+          {text}
+        </button>
+      )}
+      {on &&
+        kept &&
+        (play ? (
+          <button className="button" onClick={() => play(p)}>
+            {t.fromStart}
+          </button>
+        ) : (
+          <Link to={fromStart(id, p)} className="button">
+            {t.fromStart}
+          </Link>
+        ))}
     </li>
   )
 }

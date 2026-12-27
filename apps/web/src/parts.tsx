@@ -5,11 +5,28 @@ import { expectTitle, type NewProfile, type Platform, type Title } from './api'
 import { useMe, useSpeech } from './me'
 
 /** Large pictures come from a service that offers several sizes. */
-export function sized(url: string | null | undefined, size: 'w300' | 'w342' | 'w500' | 'w780' | 'w1280'): string | undefined {
-  return url?.replace(/^http:\/\/image\.tmdb/, 'https://image.tmdb').replace(/(image\.tmdb\.org\/t\/p\/)[^/]+/, `$1${size}`)
+export function sized(
+  url: string | null | undefined,
+  size: 'w300' | 'w342' | 'w500' | 'w780' | 'w1280',
+): string | undefined {
+  return url
+    ?.replace(/^http:\/\/image\.tmdb/, 'https://image.tmdb')
+    .replace(/(image\.tmdb\.org\/t\/p\/)[^/]+/, `$1${size}`)
 }
 
-export function Picture({ src, name, className = '', style, eager }: { src?: string; name?: string; className?: string; style?: CSSProperties; eager?: boolean }) {
+export function Picture({
+  src,
+  name,
+  className = '',
+  style,
+  eager,
+}: {
+  src?: string
+  name?: string
+  className?: string
+  style?: CSSProperties
+  eager?: boolean
+}) {
   const [state, setState] = useState<'waiting' | 'there' | 'missing'>(src ? 'waiting' : 'missing')
   const image = useRef<HTMLImageElement>(null)
   useEffect(() => {
@@ -21,7 +38,16 @@ export function Picture({ src, name, className = '', style, eager }: { src?: str
         <span className="instead">{name || <Mark />}</span>
       ) : (
         <>
-          <img ref={image} src={src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" className={state} onLoad={() => setState('there')} onError={() => setState('missing')} />
+          <img
+            ref={image}
+            src={src}
+            alt=""
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            className={state}
+            onLoad={() => setState('there')}
+            onError={() => setState('missing')}
+          />
         </>
       )}
     </div>
@@ -42,7 +68,11 @@ export const channelPath = (id: string) => `/channel/${encodeURIComponent(id)}`
 
 export const QUALITY = { uhd: '4K', fhd: 'Full HD', hd: 'HD', sd: 'Standard' }
 
-export function playPath(id: string, episode?: { season: number; number: number }, more: { version?: number; at?: number } = {}) {
+export function playPath(
+  id: string,
+  episode?: { season: number; number: number },
+  more: { version?: number; at?: number } = {},
+) {
   const query = new URLSearchParams()
   if (episode && episode.number > 0) {
     query.set('season', String(episode.season))
@@ -66,18 +96,37 @@ export function Card({ title }: { title: Title }) {
   const { profile } = useMe()
   const to = titlePath(title.id)
   return (
-    <Link to={to} viewTransition className="card" onPointerDown={() => expectTitle(profile.id, title.id)} onClick={(e) => travel(e.currentTarget)}>
+    <Link
+      to={to}
+      viewTransition
+      className="card"
+      onPointerDown={() => expectTitle(profile.id, title.id)}
+      onClick={(e) => travel(e.currentTarget)}
+    >
       <Picture src={sized(title.image, 'w342')} className="poster" />
-      <span className="card-name" title={title.name}>{title.name}</span>
+      <span className="card-name" title={title.name}>
+        {title.name}
+      </span>
       {title.year && <span className="card-more">{title.year}</span>}
     </Link>
   )
 }
 
 /** The picture of a channel, through our server. */
-export const logoOf = (id: string, profile: number, image?: string | null) => (image ? `/api/picture?${new URLSearchParams({ profile: String(profile), id })}` : undefined)
+export const logoOf = (id: string, profile: number, image?: string | null) =>
+  image ? `/api/picture?${new URLSearchParams({ profile: String(profile), id })}` : undefined
 
-export function Logo({ id, name, profile, image }: { id: string; name: string; profile: number; image?: string | null }) {
+export function Logo({
+  id,
+  name,
+  profile,
+  image,
+}: {
+  id: string
+  name: string
+  profile: number
+  image?: string | null
+}) {
   return <Picture src={logoOf(id, profile, image)} name={name} className="logo" />
 }
 
@@ -90,7 +139,19 @@ export function PlatformLogo({ platform, eager }: { platform: Platform; eager?: 
 
 /** A line of cards that scrolls sideways, with buttons for those who do not
     know that it does. */
-export function Row({ title, to, action, children, className = '' }: { title: string; to?: string; action?: ReactNode; children: ReactNode; className?: string }) {
+export function Row({
+  title,
+  to,
+  action,
+  children,
+  className = '',
+}: {
+  title: string
+  to?: string
+  action?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
   const t = useSpeech()
   const list = useRef<HTMLUListElement>(null)
   const [ends, setEnds] = useState({ start: true, end: true })
@@ -106,25 +167,54 @@ export function Row({ title, to, action, children, className = '' }: { title: st
       ul.removeEventListener('scroll', look)
     }
   }, [children])
-  const move = (way: number) => list.current?.scrollBy({ left: way * list.current.clientWidth * 0.85, behavior: 'smooth' })
+  const move = (way: number) =>
+    list.current?.scrollBy({ left: way * list.current.clientWidth * 0.85, behavior: 'smooth' })
   const heading = useId()
   return (
     <section className={`row ${className}`} aria-labelledby={heading}>
       <div className="row-top">
         <h2 id={heading}>{title}</h2>
-        {to && <Link to={to} className="see-all">{t.seeAll}</Link>}
+        {to && (
+          <Link to={to} className="see-all">
+            {t.seeAll}
+          </Link>
+        )}
         {action}
       </div>
       <div className="row-frame">
-        <ul ref={list} className="row-list">{children}</ul>
-        <button className="row-move back" hidden={ends.start} onClick={() => move(-1)} aria-label={t.previous} tabIndex={-1}><ChevronLeft /></button>
-        <button className="row-move on" hidden={ends.end} onClick={() => move(1)} aria-label={t.next} tabIndex={-1}><ChevronRight /></button>
+        <ul ref={list} className="row-list">
+          {children}
+        </ul>
+        <button
+          className="row-move back"
+          hidden={ends.start}
+          onClick={() => move(-1)}
+          aria-label={t.previous}
+          tabIndex={-1}
+        >
+          <ChevronLeft />
+        </button>
+        <button className="row-move on" hidden={ends.end} onClick={() => move(1)} aria-label={t.next} tabIndex={-1}>
+          <ChevronRight />
+        </button>
       </div>
     </section>
   )
 }
 
-export function Choices<T extends string>({ of, value, choose, label, className = 'choices' }: { of: { id: T; text: string }[]; value: T; choose: (id: T) => void; label: string; className?: string }) {
+export function Choices<T extends string>({
+  of,
+  value,
+  choose,
+  label,
+  className = 'choices',
+}: {
+  of: { id: T; text: string }[]
+  value: T
+  choose: (id: T) => void
+  label: string
+  className?: string
+}) {
   const chosen = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const button = chosen.current
@@ -134,7 +224,13 @@ export function Choices<T extends string>({ of, value, choose, label, className 
   return (
     <div className={className} role="group" aria-label={label}>
       {of.map((c) => (
-        <button key={c.id} ref={c.id === value ? chosen : undefined} className="choice" aria-pressed={c.id === value} onClick={() => choose(c.id)}>
+        <button
+          key={c.id}
+          ref={c.id === value ? chosen : undefined}
+          className="choice"
+          aria-pressed={c.id === value}
+          onClick={() => choose(c.id)}
+        >
           {c.text}
         </button>
       ))}
@@ -144,7 +240,21 @@ export function Choices<T extends string>({ of, value, choose, label, className 
 
 /** A password that can be read while typing it: mistakes are hard to see
     otherwise. */
-export function PasswordField({ label, hint, value, change, fresh, focus }: { label: string; hint?: string; value: string; change: (v: string) => void; fresh?: boolean; focus?: boolean }) {
+export function PasswordField({
+  label,
+  hint,
+  value,
+  change,
+  fresh,
+  focus,
+}: {
+  label: string
+  hint?: string
+  value: string
+  change: (v: string) => void
+  fresh?: boolean
+  focus?: boolean
+}) {
   const t = useSpeech()
   const id = useId()
   const [shown, setShown] = useState(false)
@@ -152,8 +262,27 @@ export function PasswordField({ label, hint, value, change, fresh, focus }: { la
     <div className="field">
       <label htmlFor={id}>{label}</label>
       <div className="secret">
-        <input id={id} className="input" required minLength={fresh ? 8 : undefined} type={shown ? 'text' : 'password'} autoComplete={fresh ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} data-first={focus} value={value} onChange={(e) => change(e.target.value)} />
-        <button type="button" onClick={() => setShown(!shown)} aria-label={shown ? t.hidePassword : t.showPassword} title={shown ? t.hidePassword : t.showPassword}>{shown ? <EyeOff /> : <Eye />}</button>
+        <input
+          id={id}
+          className="input"
+          required
+          minLength={fresh ? 8 : undefined}
+          type={shown ? 'text' : 'password'}
+          autoComplete={fresh ? 'new-password' : 'current-password'}
+          autoCapitalize="none"
+          spellCheck={false}
+          data-first={focus}
+          value={value}
+          onChange={(e) => change(e.target.value)}
+        />
+        <button
+          type="button"
+          onClick={() => setShown(!shown)}
+          aria-label={shown ? t.hidePassword : t.showPassword}
+          title={shown ? t.hidePassword : t.showPassword}
+        >
+          {shown ? <EyeOff /> : <Eye />}
+        </button>
       </div>
       {hint && <span className="hint">{hint}</span>}
     </div>
@@ -161,7 +290,14 @@ export function PasswordField({ label, hint, value, change, fresh, focus }: { la
 }
 
 /** What a person chooses among. It lights their pages. */
-export const PALETTE = ['oklch(0.7 0.18 27)', 'oklch(0.77 0.16 58)', 'oklch(0.77 0.17 152)', 'oklch(0.77 0.125 205)', 'oklch(0.69 0.16 262)', 'oklch(0.71 0.18 340)']
+export const PALETTE = [
+  'oklch(0.7 0.18 27)',
+  'oklch(0.77 0.16 58)',
+  'oklch(0.77 0.17 152)',
+  'oklch(0.77 0.125 205)',
+  'oklch(0.69 0.16 262)',
+  'oklch(0.71 0.18 340)',
+]
 export const colourOf = (profile: { colour: number }) => PALETTE[profile.colour % PALETTE.length]!
 
 export function Avatar({ profile, large }: { profile: Pick<NewProfile, 'name' | 'colour'>; large?: boolean }) {
@@ -174,14 +310,23 @@ export function Avatar({ profile, large }: { profile: Pick<NewProfile, 'name' | 
 
 /** One icon becomes another. `of` names the one that is shown. */
 export function Swap({ of, children }: { of: string; children: ReactNode }) {
-  return <span className="swap-icon"><span key={of}>{children}</span></span>
+  return (
+    <span className="swap-icon">
+      <span key={of}>{children}</span>
+    </span>
+  )
 }
 
 /** To where one comes from, or to `to` when the page was opened directly. */
 export function Back({ to }: { to: string }) {
   const t = useSpeech()
   const go = useNavigate()
-  return <button className="button clear way-back" onClick={() => (history.state?.idx > 0 ? go(-1) : go(to))}><ArrowLeft />{t.back}</button>
+  return (
+    <button className="button clear way-back" onClick={() => (history.state?.idx > 0 ? go(-1) : go(to))}>
+      <ArrowLeft />
+      {t.back}
+    </button>
+  )
 }
 
 export function Message({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
@@ -199,7 +344,9 @@ export function Failed({ retry, title }: { retry: () => void; title?: string }) 
   return (
     <Message icon={<CloudOff />} title={title ?? t.wrong}>
       <p className="quiet">{t.wrongHint}</p>
-      <button className="button main" onClick={retry}>{t.retry}</button>
+      <button className="button main" onClick={retry}>
+        {t.retry}
+      </button>
     </Message>
   )
 }
@@ -209,7 +356,9 @@ export function NotFound() {
   return (
     <div className="page">
       <Message icon={<CloudOff />} title={t.notFound}>
-        <Link to="/" className="button main">{t.toHome}</Link>
+        <Link to="/" className="button main">
+          {t.toHome}
+        </Link>
       </Message>
     </div>
   )
@@ -220,7 +369,9 @@ export function Oops() {
   return (
     <div className="message">
       <h2>Canapp</h2>
-      <button className="button main" onClick={() => location.assign('/')}>Recharger / Reload</button>
+      <button className="button main" onClick={() => location.assign('/')}>
+        Recharger / Reload
+      </button>
     </div>
   )
 }
@@ -228,8 +379,16 @@ export function Oops() {
 export function PosterRowSkeleton() {
   return (
     <section className="row" aria-hidden="true">
-      <div className="row-top"><div className="skeleton" style={{ width: '12rem', height: '1.75rem' }} /></div>
-      <ul className="row-list">{Array.from({ length: 9 }, (_, i) => <li key={i}><div className="skeleton poster" /></li>)}</ul>
+      <div className="row-top">
+        <div className="skeleton" style={{ width: '12rem', height: '1.75rem' }} />
+      </div>
+      <ul className="row-list">
+        {Array.from({ length: 9 }, (_, i) => (
+          <li key={i}>
+            <div className="skeleton poster" />
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

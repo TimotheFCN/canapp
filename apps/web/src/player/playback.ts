@@ -7,7 +7,9 @@ import { below, lowest, screenQuality, Slowness } from './quality'
 const CODECS = (() => {
   const can = (type: string) => Hls.getMediaSource()?.isTypeSupported(`video/mp4; codecs="${type}"`) ?? false
   const types = { h264: 'avc1.640028', hevc: 'hvc1.1.6.L120.B0', av1: 'av01.0.08M.08', vp9: 'vp09.00.40.08' }
-  return Object.entries(types).filter(([, type]) => can(type)).map(([name]) => name)
+  return Object.entries(types)
+    .filter(([, type]) => can(type))
+    .map(([name]) => name)
 })()
 
 /** Loads the list of something that ends. hls.js asks for it again after the
@@ -16,20 +18,22 @@ const CODECS = (() => {
 
     A film that starts in the middle has a gap before: the time of the video
     element is then that of the film, for whoever shows it. */
-const listLoader = (gap: number) => class extends Hls.DefaultConfig.loader {
-  override load(...[context, config, callbacks]: Parameters<InstanceType<typeof Hls.DefaultConfig.loader>['load']>) {
-    super.load(context, config, {
-      ...callbacks,
-      onSuccess: (response, ...rest) => {
-        if (typeof response.data === 'string') {
-          const list = response.data.replace(/(?<=#EXT-X-TARGETDURATION:)\d+/, '2')
-          response.data = gap > 0 ? list.replace('#EXTINF:', `#EXTINF:${gap},\n#EXT-X-GAP\nbefore.m4s\n#EXTINF:`) : list
-        }
-        callbacks.onSuccess(response, ...rest)
-      },
-    })
+const listLoader = (gap: number) =>
+  class extends Hls.DefaultConfig.loader {
+    override load(...[context, config, callbacks]: Parameters<InstanceType<typeof Hls.DefaultConfig.loader>['load']>) {
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess: (response, ...rest) => {
+          if (typeof response.data === 'string') {
+            const list = response.data.replace(/(?<=#EXT-X-TARGETDURATION:)\d+/, '2')
+            response.data =
+              gap > 0 ? list.replace('#EXTINF:', `#EXTINF:${gap},\n#EXT-X-GAP\nbefore.m4s\n#EXTINF:`) : list
+          }
+          callbacks.onSuccess(response, ...rest)
+        },
+      })
+    }
   }
-}
 
 /** The server gives one stream to each window, so changing channel works even
     when the subscription allows only one. */
@@ -118,15 +122,28 @@ export class Playback {
   /** The language chosen by the person. */
   #sound: string | undefined
 
-  constructor(readonly channel: boolean, readonly wanted: Wanted) {
+  constructor(
+    readonly channel: boolean,
+    readonly wanted: Wanted,
+  ) {
     const live = channel && wanted.at == null
-    this.#state = { missed: false, waiting: true, paused: false, muted: false, ended: false, live, time: wanted.at ?? (channel ? present() : 0) }
+    this.#state = {
+      missed: false,
+      waiting: true,
+      paused: false,
+      muted: false,
+      ended: false,
+      live,
+      time: wanted.at ?? (channel ? present() : 0),
+    }
   }
 
   get = () => this.#state
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener)
-    return () => { this.#listeners.delete(listener) }
+    return () => {
+      this.#listeners.delete(listener)
+    }
   }
   #set(change: Partial<State>) {
     this.#state = { ...this.#state, ...change }
@@ -186,11 +203,17 @@ export class Playback {
       this.#soon(this.position(), video.currentTime)
     })
     // hls.js says nothing when the browser's decoder gives up.
-    on('error', () => { if (video.error?.code === MediaError.MEDIA_ERR_DECODE) this.#repair(true) })
+    on('error', () => {
+      if (video.error?.code === MediaError.MEDIA_ERR_DECODE) this.#repair(true)
+    })
     const network = setInterval(() => this.#slowness?.tick(), 1000)
-    const leave = () => { if (this.#state.playing) stop(this.#state.playing.id) }
+    const leave = () => {
+      if (this.#state.playing) stop(this.#state.playing.id)
+    }
     window.addEventListener('pagehide', leave, over)
-    const calm = setInterval(() => { if (!video.paused) this.#failures = 0 }, 60_000)
+    const calm = setInterval(() => {
+      if (!video.paused) this.#failures = 0
+    }, 60_000)
     void this.start(this.wanted.at ?? undefined)
     return () => {
       this.#latest++
@@ -210,13 +233,14 @@ export class Playback {
   now = () => present() - this.#delay
 
   /** Whether someone at this moment watches live, as far as a player can. */
-  isLive = (at: number) => this.channel && this.#state.live && this.now() - at < LATE + Math.max(this.#behind, this.#hls?.targetLatency ?? 0)
+  isLive = (at: number) =>
+    this.channel && this.#state.live && this.now() - at < LATE + Math.max(this.#behind, this.#hls?.targetLatency ?? 0)
 
   /** The moment at which the video element counts zero. */
   #origin() {
     if (!this.channel) return 0
     const { playing, time } = this.#state
-    return playing ? playing.at ?? (this.#zero ?? present() - this.#video.currentTime) - this.#delay : time
+    return playing ? (playing.at ?? (this.#zero ?? present() - this.#video.currentTime) - this.#delay) : time
   }
 
   /** The element has no picture of its own yet, or not the right one. */
@@ -254,8 +278,17 @@ export class Playback {
     const delay = at !== undefined && this.#state.live ? this.#delay : undefined
     const slow = Playback.#slow
     const body: PlayRequest = {
-      ...this.wanted, at: at === undefined ? undefined : Math.floor(at), delay, before, audio, sound: this.#sound, quality: Playback.quality,
-      codecs: CODECS, screen: lowest(screenQuality(), slow && slow.until > performance.now() ? slow.most : undefined), avoid: this.#avoid, player: WINDOW,
+      ...this.wanted,
+      at: at === undefined ? undefined : Math.floor(at),
+      delay,
+      before,
+      audio,
+      sound: this.#sound,
+      quality: Playback.quality,
+      codecs: CODECS,
+      screen: lowest(screenQuality(), slow && slow.until > performance.now() ? slow.most : undefined),
+      avoid: this.#avoid,
+      player: WINDOW,
     }
     return api.POST('/api/play', { body }).catch(() => undefined)
   }
@@ -278,7 +311,14 @@ export class Playback {
     this.#video.pause()
     this.#hls?.stopLoad()
     const live = this.channel && at === undefined
-    this.#set({ waiting: true, trouble: undefined, missed: false, ended: false, live, time: at ?? (this.channel ? this.now() : 0) })
+    this.#set({
+      waiting: true,
+      trouble: undefined,
+      missed: false,
+      ended: false,
+      live,
+      time: at ?? (this.channel ? this.now() : 0),
+    })
     const answer = await this.#ask(at, audio, before)
     if (mine !== this.#latest) return void (answer?.data && stop(answer.data.id))
     if (answer?.data) this.#show(answer.data)
@@ -288,8 +328,7 @@ export class Playback {
       if (this.#latest !== mine + 1) return
       this.#set({ missed: true })
       setTimeout(() => this.#set({ missed: false }), 8000)
-    }
-    else this.#set({ trouble: answer?.error ?? { reason: 'wrong' } })
+    } else this.#set({ trouble: answer?.error ?? { reason: 'wrong' } })
   }
 
   #show(playing: Playing) {
@@ -298,12 +337,13 @@ export class Playback {
     this.#moving = false
     const live = this.channel && playing.at == null
     this.#set({ playing, live })
-    const gap = this.channel ? 0 : playing.at ?? 0
+    const gap = this.channel ? 0 : (playing.at ?? 0)
     this.#list = undefined
     this.#first = gap + playing.from
     const hls = new Hls({
-      backBufferLength: 120, maxBufferLength: 60,
-      ...live
+      backBufferLength: 120,
+      maxBufferLength: 60,
+      ...(live
         ? { startPosition: -1, liveSyncDurationCount: 2, liveDurationInfinity: true }
         : {
             // Safari can fail to start at the very first moment of a picture.
@@ -312,25 +352,35 @@ export class Playback {
             // when the first picture is after the start: this is its beginning.
             liveSyncDurationCount: 1e6,
             pLoader: listLoader(gap) as unknown as HlsConfig['pLoader'],
-          },
+          }),
     })
     this.#hls = hls
-    this.#slowness = new Slowness(hls, () => receivedUntil(this.#video) - this.#video.currentTime, () => this.#ease(playing))
+    this.#slowness = new Slowness(
+      hls,
+      () => receivedUntil(this.#video) - this.#video.currentTime,
+      () => this.#ease(playing),
+    )
     this.#starting = true
     this.#zero = undefined
     this.#behind = 0
     this.#settled = false
     // The end of what is received is the present, or was a moment ago: the
     // quickest answers tell best.
-    if (live) hls.on(Hls.Events.LEVEL_UPDATED, (_, { details }) => {
-      const zero = present() - details.edge
-      if (this.#zero === undefined || zero < this.#zero || zero > this.#zero + 8) this.#zero = zero
-    })
+    if (live)
+      hls.on(Hls.Events.LEVEL_UPDATED, (_, { details }) => {
+        const zero = present() - details.edge
+        if (this.#zero === undefined || zero < this.#zero || zero > this.#zero + 8) this.#zero = zero
+      })
     if (!this.channel) {
-      hls.on(Hls.Events.LEVEL_UPDATED, (_, { details }) => { this.#list = details })
+      hls.on(Hls.Events.LEVEL_UPDATED, (_, { details }) => {
+        this.#list = details
+      })
       // All of it, and not only what was received.
       const { duration } = playing
-      if (duration) hls.on(Hls.Events.MEDIA_ATTACHED, (_, { mediaSource }) => { if (mediaSource?.readyState === 'open') mediaSource.duration = duration })
+      if (duration)
+        hls.on(Hls.Events.MEDIA_ATTACHED, (_, { mediaSource }) => {
+          if (mediaSource?.readyState === 'open') mediaSource.duration = duration
+        })
     }
     // hls.js empties the element and fills it again when a part does not fit. That
     // stops it without a word: it starts once more, about where it was.
@@ -343,7 +393,8 @@ export class Playback {
     // The part that did not fit is left out: then it would wait for ever.
     hls.on(Hls.Events.FRAG_BUFFERED, () => {
       const v = this.#video
-      if (this.#starting && (again || !v.seeking) && v.buffered.length > 0 && v.currentTime < v.buffered.start(0)) v.currentTime = v.buffered.start(0) + 0.05
+      if (this.#starting && (again || !v.seeking) && v.buffered.length > 0 && v.currentTime < v.buffered.start(0))
+        v.currentTime = v.buffered.start(0) + 0.05
     })
     hls.on(Hls.Events.ERROR, (_, e) => {
       // "Not found" is the server saying that the stream failed. hls.js would
@@ -368,7 +419,9 @@ export class Playback {
   #play() {
     this.#set({ paused: false })
     // Some browsers want a press first.
-    this.#video.play().catch((e: DOMException) => { if (e.name === 'NotAllowedError') this.#set({ paused: true, waiting: false }) })
+    this.#video.play().catch((e: DOMException) => {
+      if (e.name === 'NotAllowedError') this.#set({ paused: true, waiting: false })
+    })
   }
 
   #repair(picture: boolean) {
@@ -389,7 +442,8 @@ export class Playback {
       chose this one. */
   #ease(playing: Playing) {
     const most = below(playing.quality, playing.qualities)
-    if (!most || this.#moving || Playback.quality || this.wanted.version != null || playing !== this.#state.playing) return
+    if (!most || this.#moving || Playback.quality || this.wanted.version != null || playing !== this.#state.playing)
+      return
     Playback.#slow = { most, until: performance.now() + SLOW_FOR }
     // Without a picture yet, there is nothing to go on from.
     if (this.#starting) void this.#load(this.#from(this.position()))
@@ -407,7 +461,8 @@ export class Playback {
     const playing = (await this.#ask(next))?.data
     // A live channel is behind already, so it changes at once.
     const until = !playing ? Infinity : playing.at != null ? playing.at + playing.from - this.#origin() : 0
-    while (!over() && v.currentTime < until && receivedUntil(v) - v.currentTime > 0.3) await new Promise((done) => setTimeout(done, 100))
+    while (!over() && v.currentTime < until && receivedUntil(v) - v.currentTime > 0.3)
+      await new Promise((done) => setTimeout(done, 100))
     if (over()) return void (playing && stop(playing.id))
     if (playing) this.#show(playing)
     // Perhaps it was only a bad moment: once more, now that nothing is left.
@@ -417,7 +472,8 @@ export class Playback {
   /** Where this moment is in what was received, if it is there. */
   #received(moment: number) {
     if (this.#moving) return
-    if (!this.channel) return this.#list && moment >= (this.#state.playing?.at ?? 0) && moment <= this.#list.edge ? moment : undefined
+    if (!this.channel)
+      return this.#list && moment >= (this.#state.playing?.at ?? 0) && moment <= this.#list.edge ? moment : undefined
     const { seekable } = this.#video
     if (seekable.length === 0) return
     const inside = moment - this.#origin()
@@ -435,7 +491,12 @@ export class Playback {
     if (inside !== undefined) this.#move(inside)
     // Between what was received and the present, there is nothing.
     else if (this.channel && (!this.kept || (this.#state.live && moment > this.position()))) this.toLive()
-    else void this.start(Math.min(moment, this.#newest()), this.#state.playing?.audio_playing ?? undefined, this.channel && to < from ? from : undefined)
+    else
+      void this.start(
+        Math.min(moment, this.#newest()),
+        this.#state.playing?.audio_playing ?? undefined,
+        this.channel && to < from ? from : undefined,
+      )
   }
 
   /** A few seconds back or forward. */
@@ -474,7 +535,8 @@ export class Playback {
     // It plays once it is there.
     if (this.#changing()) return
     // Paused for longer than the server remembers.
-    if (this.#state.live && v.seekable.length > 0 && v.currentTime < v.seekable.start(0)) void this.start(this.#from(this.position()))
+    if (this.#state.live && v.seekable.length > 0 && v.currentTime < v.seekable.start(0))
+      void this.start(this.#from(this.position()))
     else this.#play()
   }
 
@@ -486,7 +548,9 @@ export class Playback {
     this.#move(edge)
   }
 
-  mute = () => { this.#video.muted = !this.#video.muted }
+  mute = () => {
+    this.#video.muted = !this.#video.muted
+  }
 
   /** After trouble: the same again. */
   retry = () => {
@@ -507,7 +571,8 @@ export class Playback {
     if (!playing) return
     const aside = new Set([...this.#avoid, playing.version])
     // All were seen: again from the first one.
-    if (playing.versions.every((v) => aside.has(v))) for (const v of playing.versions) if (v !== playing.version) aside.delete(v)
+    if (playing.versions.every((v) => aside.has(v)))
+      for (const v of playing.versions) if (v !== playing.version) aside.delete(v)
     this.#avoid = [...aside]
     void this.#load(this.#from(this.position()))
   }

@@ -1,5 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  CalendarDays,
+  Captions,
+  ChevronDown,
+  ChevronUp,
+  CirclePlay,
+  Maximize,
+  Minimize,
+  MonitorPlay,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  TriangleAlert,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { personalChanged, queries, type Programme, type Track } from '../api'
@@ -21,7 +42,14 @@ export function Player() {
   const [query] = useSearchParams()
   const { profile } = useMe()
   const number = (name: string) => (query.has(name) ? Number(query.get(name)) : undefined)
-  const wanted: Wanted = { profile: profile.id, title: id, season: number('season'), number: number('number'), version: number('version'), at: number('at') }
+  const wanted: Wanted = {
+    profile: profile.id,
+    title: id,
+    season: number('season'),
+    number: number('number'),
+    version: number('version'),
+    at: number('at'),
+  }
   return <Screen key={`${id} ${query}`} wanted={wanted} />
 }
 
@@ -30,7 +58,10 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const go = useNavigate()
   const id = wanted.title
   const [playback] = useState(() => new Playback(id.startsWith('live:'), wanted))
-  const { playing, trouble, missed, waiting, paused, muted, ended, time, live } = useSyncExternalStore(playback.subscribe, playback.get)
+  const { playing, trouble, missed, waiting, paused, muted, ended, time, live } = useSyncExternalStore(
+    playback.subscribe,
+    playback.get,
+  )
   const page = useQuery(queries.title(wanted.profile, id))
   const title = page.data?.title
   const channel = useChannel(playback, time)
@@ -51,34 +82,56 @@ function Screen({ wanted }: { wanted: Wanted }) {
 
   const leave = useCallback(() => {
     if (history.state?.idx > 0) go(-1)
-    else go(!playback.channel ? `/title/${encodeURIComponent(id)}` : wanted.at ? channelPath(id) : '/live', { replace: true })
+    else
+      go(!playback.channel ? `/title/${encodeURIComponent(id)}` : wanted.at ? channelPath(id) : '/live', {
+        replace: true,
+      })
   }, [go, id, playback, wanted.at])
-  const instead = useCallback((path: string | undefined) => { if (path) go(path, { replace: true }) }, [go])
+  const instead = useCallback(
+    (path: string | undefined) => {
+      if (path) go(path, { replace: true })
+    },
+    [go],
+  )
   const { up, down } = channel
   // Beside the picture the days stay there, to try another programme. A phone
   // has room for them or for the buttons.
   const at = channel.programme?.start ?? Math.floor(time / 60) * 60
-  const inside = useMemo<Inside>(() => ({
-    at,
-    play: (p) => {
-      if (p) playback.seek(p.start + 1)
-      else playback.toLive()
-      if (shape !== 'wide') setGuide(false)
-    },
-  }), [at, playback, shape])
+  const inside = useMemo<Inside>(
+    () => ({
+      at,
+      play: (p) => {
+        if (p) playback.seek(p.start + 1)
+        else playback.toLive()
+        if (shape !== 'wide') setGuide(false)
+      },
+    }),
+    [at, playback, shape],
+  )
   const { next } = episodes
-  useEffect(() => { if (ended) instead(next) }, [ended, next, instead])
+  useEffect(() => {
+    if (ended) instead(next)
+  }, [ended, next, instead])
 
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (menu || e.ctrlKey || e.metaKey || e.altKey) return
-      const [away, among] = [guide && e.key === 'Escape', e.target instanceof Element && e.target.closest('.player-guide')]
+      const [away, among] = [
+        guide && e.key === 'Escape',
+        e.target instanceof Element && e.target.closest('.player-guide'),
+      ]
       if (away) return setGuide(false)
       if (among) return
       const actions: Record<string, () => void> = {
-        ' ': playback.toggle, k: playback.toggle, f: fullscreen, m: playback.mute, Escape: leave,
-        ArrowLeft: () => playback.jump(e.shiftKey ? -60 : -10), ArrowRight: () => playback.jump(e.shiftKey ? 60 : 10),
-        ArrowUp: () => instead(up), ArrowDown: () => instead(down),
+        ' ': playback.toggle,
+        k: playback.toggle,
+        f: fullscreen,
+        m: playback.mute,
+        Escape: leave,
+        ArrowLeft: () => playback.jump(e.shiftKey ? -60 : -10),
+        ArrowRight: () => playback.jump(e.shiftKey ? 60 : 10),
+        ArrowUp: () => instead(up),
+        ArrowDown: () => instead(down),
       }
       wake()
       const action = actions[e.key]
@@ -100,7 +153,14 @@ function Screen({ wanted }: { wanted: Wanted }) {
     ? { name: channel.programme?.title || title?.name, more: channel.programme && title?.name }
     : { name: title?.name, more: episodes.name }
 
-  useMediaKeys(playback, heading.name, heading.more, sized(title?.image, 'w500'), () => instead(playback.channel ? up : next), up ? () => instead(down) : undefined)
+  useMediaKeys(
+    playback,
+    heading.name,
+    heading.more,
+    sized(title?.image, 'w500'),
+    () => instead(playback.channel ? up : next),
+    up ? () => instead(down) : undefined,
+  )
 
   const name = (
     <div className="player-title">
@@ -108,14 +168,39 @@ function Screen({ wanted }: { wanted: Wanted }) {
       {heading.more && <span className="quiet">{heading.more}</span>}
     </div>
   )
-  const back = shape === 'wide'
-    ? <button className="button clear" onClick={leave}><ArrowLeft />{t.back}</button>
-    : <button className="button clear round" onClick={leave} aria-label={t.back}><ArrowLeft /></button>
-  const sorry = trouble && <Sorry trouble={trouble} t={t} retry={playback.retry} toLive={playback.channel && !live ? playback.toLive : undefined} />
+  const back =
+    shape === 'wide' ? (
+      <button className="button clear" onClick={leave}>
+        <ArrowLeft />
+        {t.back}
+      </button>
+    ) : (
+      <button className="button clear round" onClick={leave} aria-label={t.back}>
+        <ArrowLeft />
+      </button>
+    )
+  const sorry = trouble && (
+    <Sorry
+      trouble={trouble}
+      t={t}
+      retry={playback.retry}
+      toLive={playback.channel && !live ? playback.toLive : undefined}
+    />
+  )
 
-  const line = playback.channel
-    ? <Broadcast time={time} now={channel.now} oldest={playback.oldest()} programmes={channel.programmes} live={isLive} seek={playback.seek} toLive={playback.toLive} />
-    : <Timeline time={time} duration={duration} seek={playback.seek} label={t.position} />
+  const line = playback.channel ? (
+    <Broadcast
+      time={time}
+      now={channel.now}
+      oldest={playback.oldest()}
+      programmes={channel.programmes}
+      live={isLive}
+      seek={playback.seek}
+      toLive={playback.toLive}
+    />
+  ) : (
+    <Timeline time={time} duration={duration} seek={playback.seek} label={t.position} />
+  )
   const moment = playback.channel && (
     <p className="player-moment numbers">
       <strong>{t.moment(time)}</strong>
@@ -124,16 +209,35 @@ function Screen({ wanted }: { wanted: Wanted }) {
       {missed && isLive && <span role="status">{t.noReplay}</span>}
     </p>
   )
-  const toLive = playback.channel && !isLive && <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>
+  const toLive = playback.channel && !isLive && (
+    <button className="button clear" onClick={playback.toLive}>
+      <CirclePlay />
+      {t.toLive}
+    </button>
+  )
   const zapper = up && isLive && (
     <div className="zapper spare" role="group" aria-label={t.channel}>
-      <button className="button plain round" onClick={() => instead(down)} aria-label={t.channelDown} title={t.channelDown}><ChevronDown /></button>
+      <button
+        className="button plain round"
+        onClick={() => instead(down)}
+        aria-label={t.channelDown}
+        title={t.channelDown}
+      >
+        <ChevronDown />
+      </button>
       <span aria-hidden="true">{t.channel}</span>
-      <button className="button plain round" onClick={() => instead(up)} aria-label={t.channelUp} title={t.channelUp}><ChevronUp /></button>
+      <button className="button plain round" onClick={() => instead(up)} aria-label={t.channelUp} title={t.channelUp}>
+        <ChevronUp />
+      </button>
     </div>
   )
   const nearEnd = duration > 0 && duration - time < 40
-  const nextEpisode = next && (shape === 'wide' || nearEnd) && <button className={`button ${nearEnd ? 'main' : 'clear'}`} onClick={() => instead(next)}><SkipForward />{t.nextEpisode}</button>
+  const nextEpisode = next && (shape === 'wide' || nearEnd) && (
+    <button className={`button ${nearEnd ? 'main' : 'clear'}`} onClick={() => instead(next)}>
+      <SkipForward />
+      {t.nextEpisode}
+    </button>
+  )
 
   // To the programme or the episode beside this one: with the other moves on a
   // phone, in words where there is room.
@@ -143,11 +247,38 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const beside = shape !== 'wide' && (playback.channel || !!next)
   const moves = (
     <div className="player-moves">
-      {beside && <button className="button clear round" onClick={again} disabled={!again} aria-label={t.fromStart}><SkipBack /></button>}
-      <button className="button clear round jump" onClick={() => playback.jump(-10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
-      <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}><Swap of={String(paused)}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</Swap></button>
-      <button className="button clear round jump" onClick={() => playback.jump(10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={isLive}><RotateCw /><span>10</span></button>
-      {beside && <button className="button clear round" onClick={onward} disabled={!onward} aria-label={onwardName}><SkipForward /></button>}
+      {beside && (
+        <button className="button clear round" onClick={again} disabled={!again} aria-label={t.fromStart}>
+          <SkipBack />
+        </button>
+      )}
+      <button
+        className="button clear round jump"
+        onClick={() => playback.jump(-10)}
+        aria-label={t.backTen}
+        title={t.backTen}
+      >
+        <RotateCcw />
+        <span>10</span>
+      </button>
+      <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}>
+        <Swap of={String(paused)}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</Swap>
+      </button>
+      <button
+        className="button clear round jump"
+        onClick={() => playback.jump(10)}
+        aria-label={t.forwardTen}
+        title={t.forwardTen}
+        disabled={isLive}
+      >
+        <RotateCw />
+        <span>10</span>
+      </button>
+      {beside && (
+        <button className="button clear round" onClick={onward} disabled={!onward} aria-label={onwardName}>
+          <SkipForward />
+        </button>
+      )}
     </div>
   )
 
@@ -156,10 +287,52 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const soundName = !playing?.subtitles.length ? t.sound : playing.audio.length > 1 ? t.soundAndSubtitles : t.subtitles
   const choices = (
     <>
-      {playback.channel && title?.guide && <button className={look} aria-expanded={guide} onClick={() => setGuide(!guide)} aria-label={t.guide} title={t.guide}><CalendarDays />{shape !== 'low' && <span className="word">{t.guide}</span>}</button>}
-      {playing && (playing.qualities.length > 1 || hasOther(playing, playback)) && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
-      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className={look} aria-haspopup="dialog" onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })} aria-label={soundName} title={soundName}><Captions />{shape !== 'low' && <span className="word">{soundName}</span>}</button>}
-      <button disabled={ITS_OWN && !begun} className={shape === 'tall' ? look : 'button clear round'} onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}{shape === 'tall' && <span>{t.fullscreen}</span>}</button>
+      {playback.channel && title?.guide && (
+        <button
+          className={look}
+          aria-expanded={guide}
+          onClick={() => setGuide(!guide)}
+          aria-label={t.guide}
+          title={t.guide}
+        >
+          <CalendarDays />
+          {shape !== 'low' && <span className="word">{t.guide}</span>}
+        </button>
+      )}
+      {playing && (playing.qualities.length > 1 || hasOther(playing, playback)) && (
+        <button
+          className={look}
+          aria-haspopup="dialog"
+          onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })}
+          aria-label={`${t.quality}: ${quality}`}
+          title={t.quality}
+        >
+          {shape === 'tall' && <SlidersHorizontal />}
+          <span>{quality}</span>
+        </button>
+      )}
+      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && (
+        <button
+          className={look}
+          aria-haspopup="dialog"
+          onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })}
+          aria-label={soundName}
+          title={soundName}
+        >
+          <Captions />
+          {shape !== 'low' && <span className="word">{soundName}</span>}
+        </button>
+      )}
+      <button
+        disabled={ITS_OWN && !begun}
+        className={shape === 'tall' ? look : 'button clear round'}
+        onClick={fullscreen}
+        aria-label={full ? t.leaveFullscreen : t.fullscreen}
+        title={full ? t.leaveFullscreen : t.fullscreen}
+      >
+        {full ? <Minimize /> : <Maximize />}
+        {shape === 'tall' && <span>{t.fullscreen}</span>}
+      </button>
     </>
   )
 
@@ -167,37 +340,82 @@ function Screen({ wanted }: { wanted: Wanted }) {
     <aside className="player-guide" aria-label={t.guide}>
       <div className="player-guide-top">
         <h2>{t.guide}</h2>
-        <button className="button clear round" onClick={() => setGuide(false)} aria-label={t.close}><X /></button>
+        <button className="button clear round" onClick={() => setGuide(false)} aria-label={t.close}>
+          <X />
+        </button>
       </div>
       <Guide id={id} inside={inside} />
     </aside>
   )
 
   return (
-    <div className="player" ref={frame} data-shape={shape} data-shown={shown} data-guide={guide} onPointerMove={wake} onPointerDown={wake}>
+    <div
+      className="player"
+      ref={frame}
+      data-shape={shape}
+      data-shown={shown}
+      data-guide={guide}
+      onPointerMove={wake}
+      onPointerDown={wake}
+    >
       <div className="player-picture">
-        <video ref={playback.attach} playsInline onClick={() => { if (matchMedia('(hover: hover)').matches) playback.toggle(); else if (shown && awake) sleep() }} />
-        {playing && subtitles !== null && <Subtitles key={`${playing.id} ${subtitles}`} name={nameOf(playing.subtitles, subtitles, t)} language={playing.subtitles.find((s) => s.index === subtitles)?.language ?? ''} video={playback.video} itsOwn={itsOwn} position={playback.position} address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)} raised={shown} />}
-        {!trouble && page.data?.details.backdrop && <img className="player-cover" data-over={begun} src={sized(page.data.details.backdrop, 'w1280')} alt="" />}
-        {waiting && !trouble && <div className="player-wait" role="status">{!begun && playback.channel && title && <Logo id={id} name={title.name} profile={wanted.profile} image={title.image} />}<span className="ring" /><span>{t.loading}</span></div>}
+        <video
+          ref={playback.attach}
+          playsInline
+          onClick={() => {
+            if (matchMedia('(hover: hover)').matches) playback.toggle()
+            else if (shown && awake) sleep()
+          }}
+        />
+        {playing && subtitles !== null && (
+          <Subtitles
+            key={`${playing.id} ${subtitles}`}
+            name={nameOf(playing.subtitles, subtitles, t)}
+            language={playing.subtitles.find((s) => s.index === subtitles)?.language ?? ''}
+            video={playback.video}
+            itsOwn={itsOwn}
+            position={playback.position}
+            address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)}
+            raised={shown}
+          />
+        )}
+        {!trouble && page.data?.details.backdrop && (
+          <img className="player-cover" data-over={begun} src={sized(page.data.details.backdrop, 'w1280')} alt="" />
+        )}
+        {waiting && !trouble && (
+          <div className="player-wait" role="status">
+            {!begun && playback.channel && title && (
+              <Logo id={id} name={title.name} profile={wanted.profile} image={title.image} />
+            )}
+            <span className="ring" />
+            <span>{t.loading}</span>
+          </div>
+        )}
       </div>
 
       {shape === 'tall' ? (
         <>
           {back}
-          {days || <div className="player-panel">
-            {name}
-            {sorry || (
-              <>
-                <div className="player-time">
-                  {(moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div>}
-                  {line}
-                </div>
-                {moves}
-                <div className="player-choices">{choices}</div>
-              </>
-            )}
-          </div>}
+          {days || (
+            <div className="player-panel">
+              {name}
+              {sorry || (
+                <>
+                  <div className="player-time">
+                    {(moment || nextEpisode) && (
+                      <div className="player-now">
+                        {moment}
+                        {toLive || zapper || nextEpisode}
+                      </div>
+                    )}
+                    {line}
+                  </div>
+                  {moves}
+                  <div className="player-choices">{choices}</div>
+                </>
+              )}
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -211,18 +429,49 @@ function Screen({ wanted }: { wanted: Wanted }) {
           {shape === 'low' && !trouble && !waiting && moves}
           {!trouble && (
             <div className="player-bottom">
-              {shape === 'low' && (moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div>}
+              {shape === 'low' && (moment || nextEpisode) && (
+                <div className="player-now">
+                  {moment}
+                  {toLive || zapper || nextEpisode}
+                </div>
+              )}
               {line}
               {shape === 'wide' && (
                 <div className="player-buttons">
                   {moves}
-                  <button className="button clear round" onClick={playback.mute} aria-label={muted ? t.unmute : t.mute} title={muted ? t.unmute : t.mute}>{muted ? <VolumeX /> : <Volume2 />}</button>
+                  <button
+                    className="button clear round"
+                    onClick={playback.mute}
+                    aria-label={muted ? t.unmute : t.mute}
+                    title={muted ? t.unmute : t.mute}
+                  >
+                    {muted ? <VolumeX /> : <Volume2 />}
+                  </button>
                   {moment}
                   {playback.channel && (toLive || <span className="is-live">{t.isLive}</span>)}
                   <span className="space" />
                   {zapper}
-                  {channel.restart && <button className="button clear spare" onClick={channel.restart} aria-label={t.fromStart} title={t.fromStart}><SkipBack /><span className="word">{t.fromStart}</span></button>}
-                  {channel.following && <button className="button clear round spare" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
+                  {channel.restart && (
+                    <button
+                      className="button clear spare"
+                      onClick={channel.restart}
+                      aria-label={t.fromStart}
+                      title={t.fromStart}
+                    >
+                      <SkipBack />
+                      <span className="word">{t.fromStart}</span>
+                    </button>
+                  )}
+                  {channel.following && (
+                    <button
+                      className="button clear round spare"
+                      onClick={channel.following}
+                      aria-label={t.nextProgramme}
+                      title={t.nextProgramme}
+                    >
+                      <SkipForward />
+                    </button>
+                  )}
                   {nextEpisode}
                   {choices}
                 </div>
@@ -232,8 +481,19 @@ function Screen({ wanted }: { wanted: Wanted }) {
         </>
       )}
 
-      {menu?.of === 'quality' && playing && <QualityMenu playing={playing} playback={playback} from={menu.from} close={() => setMenu(undefined)} />}
-      {menu?.of === 'sound' && playing && <SoundMenu playing={playing} playback={playback} from={menu.from} subtitles={subtitles} chooseSubtitles={setWish} close={() => setMenu(undefined)} />}
+      {menu?.of === 'quality' && playing && (
+        <QualityMenu playing={playing} playback={playback} from={menu.from} close={() => setMenu(undefined)} />
+      )}
+      {menu?.of === 'sound' && playing && (
+        <SoundMenu
+          playing={playing}
+          playback={playback}
+          from={menu.from}
+          subtitles={subtitles}
+          chooseSubtitles={setWish}
+          close={() => setMenu(undefined)}
+        />
+      )}
     </div>
   )
 }
@@ -260,7 +520,10 @@ function useChannel(playback: Playback, time: number) {
   }, [playback])
 
   const title = useQuery(queries.title(profile.id, id)).data?.title
-  const channels = useQuery({ ...queries.channels(profile.id, title?.market ?? profile.market, title?.event ?? false), enabled: playback.channel && !!title })
+  const channels = useQuery({
+    ...queries.channels(profile.id, title?.market ?? profile.market, title?.event ?? false),
+    enabled: playback.channel && !!title,
+  })
   const channel = channels.data?.find((c) => c.title.id === id)
   playback.kept = channel?.replay_days ?? 0
   const schedule = useQuery({ ...queries.schedule(profile.id, id), enabled: playback.channel && !!title?.guide })
@@ -275,16 +538,24 @@ function useChannel(playback: Playback, time: number) {
   const beside = useMemo(() => {
     const same = channels.data?.filter((c) => c.topic === channel?.topic) ?? []
     const at = same.findIndex((c) => c.title.id === id)
-    return at < 0 || same.length < 2 ? {} : { down: playPath(same.at(at - 1)!.title.id), up: playPath(same[(at + 1) % same.length]!.title.id) }
+    return at < 0 || same.length < 2
+      ? {}
+      : { down: playPath(same.at(at - 1)!.title.id), up: playPath(same[(at + 1) % same.length]!.title.id) }
   }, [channels.data, channel?.topic, id])
 
   return {
-    ...beside, now, programme, programmes,
+    ...beside,
+    now,
+    programme,
+    programmes,
     /** To the start of the programme, or of the one before for who is there already. */
-    restart: playback.kept > 0 && programme ? () => {
-      const before = time - programme.start < 15 ? programmes[index - 1] : undefined
-      playback.seek((before ?? programme).start + 1)
-    } : undefined,
+    restart:
+      playback.kept > 0 && programme
+        ? () => {
+            const before = time - programme.start < 15 ? programmes[index - 1] : undefined
+            playback.seek((before ?? programme).start + 1)
+          }
+        : undefined,
     /** Only what was already on. */
     following: index >= 0 && following && following.start < now ? () => playback.seek(following.start + 1) : undefined,
   }
@@ -297,7 +568,9 @@ function useEpisodes({ profile, title, season, number }: Wanted) {
   const episode = data?.episodes[index]
   const following = index >= 0 ? data?.episodes[index + 1] : undefined
   return {
-    name: episode && `${t.season(episode.season)}, ${t.episode(episode.number).toLocaleLowerCase()}${episode.name ? ` : ${episode.name}` : ''}`,
+    name:
+      episode &&
+      `${t.season(episode.season)}, ${t.episode(episode.number).toLocaleLowerCase()}${episode.name ? ` : ${episode.name}` : ''}`,
     next: following && playPath(title, following),
   }
 }
@@ -316,27 +589,50 @@ function useProgress(playback: Playback) {
       if (at === saved || at < 15) return
       saved = at
       void fetch('/api/progress', {
-        method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ profile, title, version: playing.version, season: season ?? 0, number: number ?? 0, position: Math.min(at, duration), duration }),
+        method: 'PUT',
+        keepalive: true,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          profile,
+          title,
+          version: playing.version,
+          season: season ?? 0,
+          number: number ?? 0,
+          position: Math.min(at, duration),
+          duration,
+        }),
       }).then(personalChanged, () => {})
     }
     const every = setInterval(save, 10_000)
-    return () => { clearInterval(every); save() }
+    return () => {
+      clearInterval(every)
+      save()
+    }
   }, [playback, playing])
 }
 
 /** The keys of a keyboard, headphones or a locked phone, and what they show. */
-function useMediaKeys(playback: Playback, title: string | undefined, artist: string | undefined, picture: string | undefined, next: () => void, previous: (() => void) | undefined) {
+function useMediaKeys(
+  playback: Playback,
+  title: string | undefined,
+  artist: string | undefined,
+  picture: string | undefined,
+  next: () => void,
+  previous: (() => void) | undefined,
+) {
   const { playing, paused } = useSyncExternalStore(playback.subscribe, playback.get)
   const go = useRef({ next, previous })
-  useEffect(() => { go.current = { next, previous } })
+  useEffect(() => {
+    go.current = { next, previous }
+  })
   const hasPrevious = !!previous
   useEffect(() => {
     const session = navigator.mediaSession
     if (!session || !playing) return
     session.metadata = new MediaMetadata({ title, artist, artwork: picture ? [{ src: picture }] : [] })
     const keys: [MediaSessionAction, MediaSessionActionHandler | null][] = [
-      ['play', playback.toggle], ['pause', playback.toggle],
+      ['play', playback.toggle],
+      ['pause', playback.toggle],
       ['seekbackward', (e) => playback.jump(-(e.seekOffset ?? 10))],
       ['seekforward', (e) => playback.jump(e.seekOffset ?? 10)],
       ['nexttrack', () => go.current.next()],
@@ -348,7 +644,9 @@ function useMediaKeys(playback: Playback, title: string | undefined, artist: str
       session.metadata = null
     }
   }, [playback, playing, title, artist, picture, hasPrevious])
-  useEffect(() => { if (navigator.mediaSession) navigator.mediaSession.playbackState = paused ? 'paused' : 'playing' }, [paused])
+  useEffect(() => {
+    if (navigator.mediaSession) navigator.mediaSession.playbackState = paused ? 'paused' : 'playing'
+  }, [paused])
 }
 
 /** The buttons leave when nobody touches anything. */
@@ -360,31 +658,46 @@ function useAwake() {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setAwake(false), 4000)
   }, [])
-  useEffect(() => { wake(); return () => clearTimeout(timer.current) }, [wake])
+  useEffect(() => {
+    wake()
+    return () => clearTimeout(timer.current)
+  }, [wake])
   return [awake, wake, useCallback(() => setAwake(false), [])] as const
 }
 
 function Sorry({ trouble, t, retry, toLive }: { trouble: Trouble; t: Speech; retry: () => void; toLive?: () => void }) {
   const people = trouble.reason === 'busy' ? new Intl.ListFormat(t.language).format(trouble.watching) : ''
-  const [icon, title, hint] = ({
-    busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)],
-    unreachable: [<TriangleAlert key="" />, t.unreachable, t.unreachableHint],
-    unsupported: [<TriangleAlert key="" />, t.unsupported, t.unsupportedHint],
-    'not-playable': [<TriangleAlert key="" />, t.notPlayable, t.notPlayableHint],
-    'no-replay': [<TriangleAlert key="" />, t.noReplay],
-    replaced: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
-    wrong: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
-  } satisfies Record<Trouble['reason'], [ReactNode, string, string?]>)[trouble.reason]
+  const [icon, title, hint] = (
+    {
+      busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)],
+      unreachable: [<TriangleAlert key="" />, t.unreachable, t.unreachableHint],
+      unsupported: [<TriangleAlert key="" />, t.unsupported, t.unsupportedHint],
+      'not-playable': [<TriangleAlert key="" />, t.notPlayable, t.notPlayableHint],
+      'no-replay': [<TriangleAlert key="" />, t.noReplay],
+      replaced: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
+      wrong: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
+    } satisfies Record<Trouble['reason'], [ReactNode, string, string?]>
+  )[trouble.reason]
   return (
     <div className="message player-sorry" role="alert">
       {icon}
       <h2>{title}</h2>
       {hint && <p className="quiet">{hint}</p>}
       <div className="actions">
-        {toLive && <button className="button main" onClick={toLive}>{t.toLive}</button>}
-        {trouble.reason === 'not-playable'
-          ? <Link to="/settings" className="button main">{t.addSubscription}</Link>
-          : <button className={`button ${toLive ? 'clear' : 'main'}`} onClick={retry}>{t.retry}</button>}
+        {toLive && (
+          <button className="button main" onClick={toLive}>
+            {t.toLive}
+          </button>
+        )}
+        {trouble.reason === 'not-playable' ? (
+          <Link to="/settings" className="button main">
+            {t.addSubscription}
+          </Link>
+        ) : (
+          <button className={`button ${toLive ? 'clear' : 'main'}`} onClick={retry}>
+            {t.retry}
+          </button>
+        )}
       </div>
     </div>
   )

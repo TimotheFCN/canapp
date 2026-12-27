@@ -32,7 +32,9 @@ export function Search() {
     const wait = setTimeout(() => setQuery(q ? { q } : {}, { replace: true, preventScrollReset: true }), 300)
     return () => clearTimeout(wait)
   }, [q, setQuery])
-  useEffect(() => { if (!text) input.current?.focus() }, []) // eslint-disable-line
+  useEffect(() => {
+    if (!text) input.current?.focus()
+  }, []) // eslint-disable-line
 
   const asked = { enabled: q.length > 1, placeholderData: <T,>(old: T) => old }
   const kinds = ['live', 'movie', 'series'] as const
@@ -45,7 +47,8 @@ export function Search() {
   // Each answers in its own time.
   const [live = [], films = [], series = []] = titles.map((r) => r.data ?? [])
   const programmes = onTv.data ?? []
-  const remember = () => localStorage.setItem(RECENT, JSON.stringify([q, ...recent().filter((s) => s !== q)].slice(0, 6)))
+  const remember = () =>
+    localStorage.setItem(RECENT, JSON.stringify([q, ...recent().filter((s) => s !== q)].slice(0, 6)))
   const waiting = q.length > 1 && all.some((r) => r.isPending)
   const found = all.some((r) => (r.data?.length ?? 0) > 0)
 
@@ -54,8 +57,32 @@ export function Search() {
       <h1 className="hidden">{t.search}</h1>
       <div className="search-box">
         <Glass aria-hidden="true" />
-        <input ref={input} type="search" enterKeyHint="search" autoComplete="off" spellCheck={false} aria-label={t.searchHint} placeholder={t.searchHint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
-        {text && <button className="button plain round" onClick={() => { setText(''); input.current?.focus() }} aria-label={t.clear}><X /></button>}
+        <input
+          ref={input}
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={t.searchHint}
+          placeholder={t.searchHint}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+        {text && (
+          <button
+            className="button plain round"
+            onClick={() => {
+              setText('')
+              input.current?.focus()
+            }}
+            aria-label={t.clear}
+          >
+            <X />
+          </button>
+        )}
       </div>
       {q.length < 2 ? (
         <Before choose={setText} />
@@ -80,14 +107,41 @@ export function Search() {
               ))}
             </Row>
           )}
-          {films.length > 0 && <Row title={t.films}>{films.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
-          {series.length > 0 && <Row title={t.series}>{series.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
-          {programmes.length > 0 && (
-            <Row title={t.onTv} className="logos">
-              {programmes.map((s) => <li key={`${s.channel.id} ${s.programme.start}`}><OnTv showing={s} open={() => setOpen(s)} /></li>)}
+          {films.length > 0 && (
+            <Row title={t.films}>
+              {films.map((x) => (
+                <li key={x.id}>
+                  <Card title={x} />
+                </li>
+              ))}
             </Row>
           )}
-          {open && <ProgrammeSheet channel={open.channel} replayDays={open.replay_days} programme={open.programme} close={() => setOpen(undefined)} />}
+          {series.length > 0 && (
+            <Row title={t.series}>
+              {series.map((x) => (
+                <li key={x.id}>
+                  <Card title={x} />
+                </li>
+              ))}
+            </Row>
+          )}
+          {programmes.length > 0 && (
+            <Row title={t.onTv} className="logos">
+              {programmes.map((s) => (
+                <li key={`${s.channel.id} ${s.programme.start}`}>
+                  <OnTv showing={s} open={() => setOpen(s)} />
+                </li>
+              ))}
+            </Row>
+          )}
+          {open && (
+            <ProgrammeSheet
+              channel={open.channel}
+              replayDays={open.replay_days}
+              programme={open.programme}
+              close={() => setOpen(undefined)}
+            />
+          )}
         </div>
       )}
     </div>
@@ -106,12 +160,32 @@ function Before({ choose }: { choose: (text: string) => void }) {
       {searches.length > 0 && (
         <section className="recent">
           <h2>{t.recentSearches}</h2>
-          <div>{searches.map((s) => <button key={s} className="button" onClick={() => choose(s)}><Glass aria-hidden="true" />{s}</button>)}</div>
+          <div>
+            {searches.map((s) => (
+              <button key={s} className="button" onClick={() => choose(s)}>
+                <Glass aria-hidden="true" />
+                {s}
+              </button>
+            ))}
+          </div>
         </section>
       )}
       <div className="results">
-        {[[t.popularFilms, films] as const, [t.popularSeries, series] as const].map(([name, titles]) => titles.isPending ? <PosterRowSkeleton key={name} />
-          : !!titles.data?.length && <Row key={name} title={name}>{titles.data.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>)}
+        {[[t.popularFilms, films] as const, [t.popularSeries, series] as const].map(([name, titles]) =>
+          titles.isPending ? (
+            <PosterRowSkeleton key={name} />
+          ) : (
+            !!titles.data?.length && (
+              <Row key={name} title={name}>
+                {titles.data.map((x) => (
+                  <li key={x.id}>
+                    <Card title={x} />
+                  </li>
+                ))}
+              </Row>
+            )
+          ),
+        )}
       </div>
     </>
   )

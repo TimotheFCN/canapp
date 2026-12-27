@@ -24,11 +24,25 @@ export const fromStart = (channel: string, p: Programme) => playPath(channel, un
 
 export function OnAir({ now }: { now: Programme }) {
   const share = (present() - now.start) / (now.stop - now.start)
-  return <span className="bar"><span style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} /></span>
+  return (
+    <span className="bar">
+      <span style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} />
+    </span>
+  )
 }
 
 /** One programme, and what can be done with it now. */
-export function ProgrammeSheet({ channel, replayDays, programme: p, close }: { channel: Title; replayDays: number; programme: Programme; close: () => void }) {
+export function ProgrammeSheet({
+  channel,
+  replayDays,
+  programme: p,
+  close,
+}: {
+  channel: Title
+  replayDays: number
+  programme: Programme
+  close: () => void
+}) {
   const t = useSpeech()
   const { profile } = useMe()
   const { when, kept } = stateOf(p, replayDays, present())
@@ -38,18 +52,36 @@ export function ProgrammeSheet({ channel, replayDays, programme: p, close }: { c
         <Logo id={channel.id} name={channel.name} profile={profile.id} image={channel.image} />
         <span>
           {channel.name}
-          <span className="quiet">{t.day(dayOf(p.start))}, {t.time(p.start)} – {t.time(p.stop)}</span>
+          <span className="quiet">
+            {t.day(dayOf(p.start))}, {t.time(p.start)} – {t.time(p.stop)}
+          </span>
         </span>
         <ChevronRight aria-hidden="true" />
       </Link>
       {when === 'on' && <OnAir now={p} />}
       {p.subtitle && <p>{p.subtitle}</p>}
       {p.description && <p className="quiet">{p.description}</p>}
-      {(when === 'on' || kept) && <div className="sheet-end">
-        {when === 'on' && <Link to={playPath(channel.id)} className="button main" data-first><Play fill="currentColor" />{t.watchLive}</Link>}
-        {when === 'on' && kept && <Link to={fromStart(channel.id, p)} className="button">{t.fromStart}</Link>}
-        {when === 'over' && kept && <Link to={fromStart(channel.id, p)} className="button main" data-first><Play fill="currentColor" />{t.watch}</Link>}
-      </div>}
+      {(when === 'on' || kept) && (
+        <div className="sheet-end">
+          {when === 'on' && (
+            <Link to={playPath(channel.id)} className="button main" data-first>
+              <Play fill="currentColor" />
+              {t.watchLive}
+            </Link>
+          )}
+          {when === 'on' && kept && (
+            <Link to={fromStart(channel.id, p)} className="button">
+              {t.fromStart}
+            </Link>
+          )}
+          {when === 'over' && kept && (
+            <Link to={fromStart(channel.id, p)} className="button main" data-first>
+              <Play fill="currentColor" />
+              {t.watch}
+            </Link>
+          )}
+        </div>
+      )}
     </Sheet>
   )
 }

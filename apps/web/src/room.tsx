@@ -13,7 +13,14 @@ export function Room({ colour, children }: { colour: string; children: ReactNode
   return (
     <RoomContext value={setLight}>
       <div className="room" aria-hidden="true">
-        {layers.map((of) => <Light key={of} of={of} last={of === wanted} alone={() => setLayers((now) => (now.at(-1) === of ? [of] : now))} />)}
+        {layers.map((of) => (
+          <Light
+            key={of}
+            of={of}
+            last={of === wanted}
+            alone={() => setLayers((now) => (now.at(-1) === of ? [of] : now))}
+          />
+        ))}
       </div>
       {children}
     </RoomContext>
@@ -48,7 +55,10 @@ function paint(canvas: HTMLCanvasElement, light: HTMLImageElement | string) {
     // One lamp on the left above the screen, one on its right.
     const { innerWidth: width, innerHeight: height } = window
     const far = Math.max(width, height)
-    for (const [x, y, share] of [[0.12, -0.12, 0.62], [1.04, 0.34, 0.3]] as const) {
+    for (const [x, y, share] of [
+      [0.12, -0.12, 0.62],
+      [1.04, 0.34, 0.3],
+    ] as const) {
       brush.save()
       brush.translate(x * SIZE, y * SIZE)
       brush.scale((0.75 * far * SIZE) / width, (0.6 * far * SIZE) / height)
@@ -116,8 +126,13 @@ function Light({ of, last, alone }: { of: string; last: boolean; alone: () => vo
     }
     const image = new Image()
     image.src = of
-    image.decode().then(() => show(image), () => {})
-    return () => { over = true }
+    image.decode().then(
+      () => show(image),
+      () => {},
+    )
+    return () => {
+      over = true
+    }
   }, [picture, of])
   const covers = on && last
   const done = useEffectEvent(alone)

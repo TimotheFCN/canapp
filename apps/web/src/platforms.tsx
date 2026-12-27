@@ -15,14 +15,26 @@ export function Platforms() {
   const { data: platforms = [] } = useQuery(queries.platforms(profile.id))
   const [arranging, setArranging] = useState(false)
   if (platforms.length === 0) return null
-  const button = platforms.length > 1 && <button className="see-all" onClick={() => setArranging(!arranging)}>{arranging ? t.done : t.reorder}</button>
+  const button = platforms.length > 1 && (
+    <button className="see-all" onClick={() => setArranging(!arranging)}>
+      {arranging ? t.done : t.reorder}
+    </button>
+  )
   return (
     <Row title={t.platforms} action={button} className={arranging ? 'platforms arranging' : 'platforms'}>
-      {arranging
-        ? <Suspense><Movable platforms={platforms} save={(order) => void orderPlatforms(profile.id, order)} /></Suspense>
-        : platforms.map((p) => (
-          <li key={p.id}><Link to={platformPath(p.id)} className="card" aria-label={p.name} title={p.name}><PlatformLogo platform={p} /></Link></li>
-        ))}
+      {arranging ? (
+        <Suspense>
+          <Movable platforms={platforms} save={(order) => void orderPlatforms(profile.id, order)} />
+        </Suspense>
+      ) : (
+        platforms.map((p) => (
+          <li key={p.id}>
+            <Link to={platformPath(p.id)} className="card" aria-label={p.name} title={p.name}>
+              <PlatformLogo platform={p} />
+            </Link>
+          </li>
+        ))
+      )}
     </Row>
   )
 }

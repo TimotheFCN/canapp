@@ -13,7 +13,12 @@ export function PlatformPage() {
   const platforms = useQuery(queries.platforms(profile.id))
   const platform = platforms.data?.find((p) => p.id === id)
   useLight(platform?.logo)
-  if (platforms.isError) return <div className="page"><Failed retry={() => void platforms.refetch()} /></div>
+  if (platforms.isError)
+    return (
+      <div className="page">
+        <Failed retry={() => void platforms.refetch()} />
+      </div>
+    )
   if (platforms.data && !platform) return <NotFound />
   return (
     <div className="page">
@@ -36,5 +41,13 @@ function Offered({ name, kind, platform, sort }: { name: string; kind: Kinds; pl
   if (titles.isPending) return <PosterRowSkeleton />
   if (!titles.data?.length) return null
   const to = `${kind === 'movie' ? '/films' : '/series'}?${new URLSearchParams({ platform: String(platform), sort })}`
-  return <Row title={name} to={to}>{titles.data.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>
+  return (
+    <Row title={name} to={to}>
+      {titles.data.map((x) => (
+        <li key={x.id}>
+          <Card title={x} />
+        </li>
+      ))}
+    </Row>
+  )
 }

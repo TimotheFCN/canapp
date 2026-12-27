@@ -1,5 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { AudioLines, Baby, Globe, KeyRound, Languages, Lock, LockOpen, LogOut, MonitorSmartphone, Pencil, Plus, SlidersHorizontal, Trash2, UsersRound } from 'lucide-react'
+import {
+  AudioLines,
+  Baby,
+  Globe,
+  KeyRound,
+  Languages,
+  Lock,
+  LockOpen,
+  LogOut,
+  MonitorSmartphone,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  UsersRound,
+} from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { api, client, doorChanged, guarded, queries, type Device, type NewProfile } from '../api'
@@ -62,25 +77,90 @@ export function Settings() {
       <h1>{t.settings}</h1>
       <div className="me">
         <Avatar profile={profile} />
-        <div><h2>{profile.name}</h2>{account.name !== profile.name && <p className="quiet">{t.accountOf(account.name)}</p>}</div>
-        <button className="button" onClick={() => setDoing('profile')}><Pencil />{t.change}</button>
-        {account.kind === 'shared' && <button className="button" onClick={another}><UsersRound />{t.switchProfile}</button>}
+        <div>
+          <h2>{profile.name}</h2>
+          {account.name !== profile.name && <p className="quiet">{t.accountOf(account.name)}</p>}
+        </div>
+        <button className="button" onClick={() => setDoing('profile')}>
+          <Pencil />
+          {t.change}
+        </button>
+        {account.kind === 'shared' && (
+          <button className="button" onClick={another}>
+            <UsersRound />
+            {t.switchProfile}
+          </button>
+        )}
       </div>
-      {failed && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
-      {account.kind === 'admin' && <Group><Line icon={<SlidersHorizontal />} name={t.administration} to="/admin" /></Group>}
+      {failed && (
+        <p role="alert" className="alert">
+          {t.wrong}. {t.wrongHint}
+        </p>
+      )}
+      {account.kind === 'admin' && (
+        <Group>
+          <Line icon={<SlidersHorizontal />} name={t.administration} to="/admin" />
+        </Group>
+      )}
       <Group title={t.preferences}>
-        <Line icon={<Languages />} name={t.languageLabel} value={named(languageChoices(), profile.language)} act={(from) => setChoosing({ what: 'language', from })} />
-        <Line icon={<Globe />} name={t.country} value={named(countries, profile.market)} act={(from) => setChoosing({ what: 'country', from })} />
-        <Line icon={<AudioLines />} name={t.sound} value={profile.original ? t.original : t.dubbed} act={(from) => setChoosing({ what: 'sound', from })} />
-        {account.kind === 'shared' && !profile.child && <Line icon={<Lock />} name={t.pin} value={profile.pin ? t.on : t.off} act={() => setDoing(profile.pin ? 'pin' : 'new-pin')} />}
-        {account.kind !== 'admin' && <SwitchLine icon={<Baby />} name={t.childProfile} on={!!profile.child} change={(child) => change({ child })} />}
+        <Line
+          icon={<Languages />}
+          name={t.languageLabel}
+          value={named(languageChoices(), profile.language)}
+          act={(from) => setChoosing({ what: 'language', from })}
+        />
+        <Line
+          icon={<Globe />}
+          name={t.country}
+          value={named(countries, profile.market)}
+          act={(from) => setChoosing({ what: 'country', from })}
+        />
+        <Line
+          icon={<AudioLines />}
+          name={t.sound}
+          value={profile.original ? t.original : t.dubbed}
+          act={(from) => setChoosing({ what: 'sound', from })}
+        />
+        {account.kind === 'shared' && !profile.child && (
+          <Line
+            icon={<Lock />}
+            name={t.pin}
+            value={profile.pin ? t.on : t.off}
+            act={() => setDoing(profile.pin ? 'pin' : 'new-pin')}
+          />
+        )}
+        {account.kind !== 'admin' && (
+          <SwitchLine
+            icon={<Baby />}
+            name={t.childProfile}
+            on={!!profile.child}
+            change={(child) => change({ child })}
+          />
+        )}
       </Group>
-      {devices.isError ? <Failed retry={() => void devices.refetch()} /> : (
+      {devices.isError ? (
+        <Failed retry={() => void devices.refetch()} />
+      ) : (
         <Group title={t.devices}>
           {devices.data?.map((d) => (
             <Line
-              key={d.id} icon={<MonitorSmartphone />} name={d.name} more={d.here ? t.thisDevice : Date.now() / 1000 - d.seen < LATELY ? t.seenLately : t.lastSeen(t.ago(d.seen))}
-              end={!d.here && <button className="button plain" onClick={() => setDoing(d)} aria-label={`${t.signOutDevice} ${d.name}`}>{t.signOutDevice}</button>}
+              key={d.id}
+              icon={<MonitorSmartphone />}
+              name={d.name}
+              more={
+                d.here ? t.thisDevice : Date.now() / 1000 - d.seen < LATELY ? t.seenLately : t.lastSeen(t.ago(d.seen))
+              }
+              end={
+                !d.here && (
+                  <button
+                    className="button plain"
+                    onClick={() => setDoing(d)}
+                    aria-label={`${t.signOutDevice} ${d.name}`}
+                  >
+                    {t.signOutDevice}
+                  </button>
+                )
+              }
             />
           ))}
           <Line icon={<Plus />} name={t.connectDevice} act={() => setDoing('connect')} />
@@ -90,23 +170,80 @@ export function Settings() {
         <Line icon={<KeyRound />} name={t.changePassword} act={() => setDoing('password')} />
         <Line icon={<LogOut />} name={t.signOut} act={() => setDoing(devices.data?.find((d) => d.here))} />
       </Group>
-      {account.kind === 'shared' && <Group><Line icon={<Trash2 />} name={t.removeProfile} danger act={() => setDoing('remove-profile')} /></Group>}
+      {account.kind === 'shared' && (
+        <Group>
+          <Line icon={<Trash2 />} name={t.removeProfile} danger act={() => setDoing('remove-profile')} />
+        </Group>
+      )}
       {/* Their terms ask for this logo and these words. */}
       <a className="credit" href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
         <img src={logo} alt="TMDB" width="92" height="12" />
-        <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming platforms by JustWatch.</span>
+        <span lang="en">
+          This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming platforms by JustWatch.
+        </span>
       </a>
 
-      {choosing?.what === 'language' && <Menu title={t.languageLabel} from={choosing.from} close={shut} of={languageChoices()} chosen={profile.language} choose={(language) => change({ language })} />}
-      {choosing?.what === 'country' && <Menu title={t.country} from={choosing.from} close={shut} of={countries} chosen={profile.market} choose={(market) => change({ market })} />}
-      {choosing?.what === 'sound' && <Menu title={t.sound} from={choosing.from} close={shut} of={soundChoices(t)} chosen={!!profile.original} choose={(original) => change({ original })} />}
-      {doing === 'profile' && <Sheet title={t.editProfile} close={close}><Look profile={profile} /></Sheet>}
+      {choosing?.what === 'language' && (
+        <Menu
+          title={t.languageLabel}
+          from={choosing.from}
+          close={shut}
+          of={languageChoices()}
+          chosen={profile.language}
+          choose={(language) => change({ language })}
+        />
+      )}
+      {choosing?.what === 'country' && (
+        <Menu
+          title={t.country}
+          from={choosing.from}
+          close={shut}
+          of={countries}
+          chosen={profile.market}
+          choose={(market) => change({ market })}
+        />
+      )}
+      {choosing?.what === 'sound' && (
+        <Menu
+          title={t.sound}
+          from={choosing.from}
+          close={shut}
+          of={soundChoices(t)}
+          chosen={!!profile.original}
+          choose={(original) => change({ original })}
+        />
+      )}
+      {doing === 'profile' && (
+        <Sheet title={t.editProfile} close={close}>
+          <Look profile={profile} />
+        </Sheet>
+      )}
       {doing === 'connect' && <ConnectDevice close={close} />}
-      {doing === 'pin' && <Sheet title={t.pin} close={close}><PinLines id={profile.id} change={() => setDoing('new-pin')} /></Sheet>}
+      {doing === 'pin' && (
+        <Sheet title={t.pin} close={close}>
+          <PinLines id={profile.id} change={() => setDoing('new-pin')} />
+        </Sheet>
+      )}
       {doing === 'new-pin' && <NewPin profile={profile} close={close} />}
-      {doing === 'password' && <NewPassword title={t.changePassword} close={close} save={(password) => api.PUT('/api/password', { body: { password } })} />}
-      {doing === 'remove-profile' && <Sure title={t.removeProfile} hint={t.removeProfileSure} button={t.remove} yes={removeProfile} close={close} />}
-      {typeof doing === 'object' && <Sure title={doing.here ? t.signOut : `${t.signOutDevice} ${doing.name}`} hint={t.signOutDeviceSure} button={doing.here ? t.signOut : t.signOutDevice} yes={() => signOut(doing)} close={close} />}
+      {doing === 'password' && (
+        <NewPassword
+          title={t.changePassword}
+          close={close}
+          save={(password) => api.PUT('/api/password', { body: { password } })}
+        />
+      )}
+      {doing === 'remove-profile' && (
+        <Sure title={t.removeProfile} hint={t.removeProfileSure} button={t.remove} yes={removeProfile} close={close} />
+      )}
+      {typeof doing === 'object' && (
+        <Sure
+          title={doing.here ? t.signOut : `${t.signOutDevice} ${doing.name}`}
+          hint={t.signOutDeviceSure}
+          button={doing.here ? t.signOut : t.signOutDevice}
+          yes={() => signOut(doing)}
+          close={close}
+        />
+      )}
     </div>
   )
 }
@@ -129,8 +266,16 @@ function Look({ profile }: { profile: NewProfile & { id: number } }) {
   return (
     <form className="form" onSubmit={(e) => void save(e)}>
       <NameAndColour value={value} change={(c) => setValue((old) => ({ ...old, ...c }))} />
-      {state === 'failed' && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
-      <div className="sheet-end"><button className="button main" disabled={state === 'saving'}>{t.save}</button></div>
+      {state === 'failed' && (
+        <p role="alert" className="alert">
+          {t.wrong}. {t.wrongHint}
+        </p>
+      )}
+      <div className="sheet-end">
+        <button className="button main" disabled={state === 'saving'}>
+          {t.save}
+        </button>
+      </div>
     </form>
   )
 }
@@ -139,7 +284,9 @@ function PinLines({ id, change }: { id: number; change: () => void }) {
   const t = useSpeech()
   const leave = useLeave()
   const remove = async () => {
-    const answer = await guarded(() => api.DELETE('/api/profiles/{id}/pin', { params: { path: { id } } })).catch(() => undefined)
+    const answer = await guarded(() => api.DELETE('/api/profiles/{id}/pin', { params: { path: { id } } })).catch(
+      () => undefined,
+    )
     if (!answer) return
     await client.invalidateQueries({ queryKey: ['profiles'] })
     leave()

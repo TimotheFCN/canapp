@@ -23,7 +23,8 @@ export function useShape(frame: RefObject<HTMLElement | null>): Shape {
 /** The iPhone has its own player for full screen, the same in every browser: it
     turns with the phone, and people know its buttons. What its browsers offer
     for a whole page is made for larger screens. */
-export const ITS_OWN = 'webkitSetPresentationMode' in HTMLVideoElement.prototype && Math.min(screen.width, screen.height) < 600
+export const ITS_OWN =
+  'webkitSetPresentationMode' in HTMLVideoElement.prototype && Math.min(screen.width, screen.height) < 600
 
 /** `itsOwn`: in the player of the iPhone, which only shows the video element. */
 export function useFullscreen(frame: RefObject<HTMLElement | null>) {
@@ -43,7 +44,10 @@ export function useFullscreen(frame: RefObject<HTMLElement | null>) {
     else {
       // Phones that can turn the picture do. Computers refuse.
       const { orientation } = screen as { orientation?: { lock?: (to: string) => Promise<void> } }
-      frame.current?.requestFullscreen().then(() => orientation?.lock?.('landscape')).catch(() => {})
+      frame.current
+        ?.requestFullscreen()
+        .then(() => orientation?.lock?.('landscape'))
+        .catch(() => {})
     }
   }, [frame])
   return { full, change, itsOwn: full && ITS_OWN }

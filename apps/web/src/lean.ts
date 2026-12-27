@@ -1,7 +1,8 @@
 /** A poster under the mouse leans towards it and catches the light, like a
     card that one holds. Fingers and keyboards are left alone. */
 export function leanToPointer(): () => void {
-  if (!matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches) return () => {}
+  if (!matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches)
+    return () => {}
   let card: HTMLElement | undefined
   const rest = () => {
     if (card) for (const name of ['--lean-x', '--lean-y']) card.style.removeProperty(name)
