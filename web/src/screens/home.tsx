@@ -7,6 +7,7 @@ import { api, need, personalChanged, queries, type Channel, type Resume } from '
 import { useMe, useSpeech } from '../me'
 import { Card, Failed, Logo, Message, Picture, playPath, PosterRowSkeleton, Row, sized, titlePath } from '../parts'
 import type { components } from '../api-types'
+import { OnAir } from '../programme'
 
 type Featured = components['schemas']['Featured']
 
@@ -30,7 +31,7 @@ export function Home() {
     return (
       <div className="page">
         <Message icon={<Sofa />} title={t.emptyHome}>
-          <p className="quiet">{account.kind === 'admin' ? t.emptyHomeHint : t.emptyHomeOthers}</p>
+          {!profile.child && <p className="quiet">{account.kind === 'admin' ? t.emptyHomeHint : t.emptyHomeOthers}</p>}
           {account.kind === 'admin' && <Link to="/admin" className="button main">{t.addSubscription}</Link>}
         </Message>
       </div>
@@ -110,11 +111,14 @@ export function Facts({ of }: { of: (string | number | null | undefined)[] }) {
   return <p className="facts">{of.filter(Boolean).map((f) => <span key={f}>{f}</span>)}</p>
 }
 
-function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
+function ResumeCard({ resume: { title, watch, programme } }: { resume: Resume }) {
   const t = useSpeech()
   const { profile } = useMe()
-  const left = Math.ceil((watch.duration - watch.position) / 60)
-  const more = [watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, watch.duration > 0 && t.left(t.minutes(left))].filter(Boolean).join(', ')
+  const duration = programme ? programme.stop - programme.start : watch.duration
+  const position = watch.position - (programme?.start ?? 0)
+  const name = programme?.title ?? title.name
+  const left = Math.ceil((duration - position) / 60)
+  const more = [programme && title.name, watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, duration > 0 && t.left(t.minutes(left))].filter(Boolean).join(', ')
   const forget = async () => {
     await need(api.DELETE('/api/progress', { params: { query: { profile: profile.id, id: title.id } } }))
     personalChanged()
@@ -122,22 +126,17 @@ function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
   return (
     <div className="tile">
       <Link to={playPath(title.id, watch, { at: watch.position })} className="tile-link">
-        <span className="tile-picture">
-          <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />
-          <span className="tile-play"><Play fill="currentColor" aria-hidden="true" /></span>
-          {watch.duration > 0 && <span className="bar"><span style={{ width: `${(watch.position / watch.duration) * 100}%` }} /></span>}
+        <span className={`tile-picture ${programme ? 'channel' : ''}`}>
+          {programme ? <Logo id={title.id} name={title.name} profile={profile.id} image={title.image} /> : <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />}
+          {!programme && <span className="tile-play"><Play fill="currentColor" aria-hidden="true" /></span>}
+          {duration > 0 && <span className="bar"><span style={{ width: `${(position / duration) * 100}%` }} /></span>}
         </span>
-        <span className="card-name">{title.name}</span>
+        <span className="card-name">{name}</span>
         <span className="card-more">{more}</span>
       </Link>
-      <button className="tile-remove" onClick={() => void forget()} aria-label={`${t.remove} ${title.name}`} title={t.remove}><X /></button>
+      <button className="tile-remove" onClick={() => void forget()} aria-label={`${t.remove} ${name}`} title={t.remove}><X /></button>
     </div>
   )
-}
-
-export function OnAir({ now }: { now: NonNullable<Channel['now']> }) {
-  const share = (Date.now() / 1000 - now.start) / (now.stop - now.start)
-  return <span className="bar"><span style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} /></span>
 }
 
 function OnNow({ channel: { title, now } }: { channel: Channel }) {

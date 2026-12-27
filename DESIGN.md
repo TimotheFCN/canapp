@@ -4,7 +4,7 @@ This describes the whole plan. What exists today:
 
 | Part | State |
 |---|---|
-| Import, reading of names, matching, versions, search | Built |
+| Import, reading of names, matching, versions, search by title, person or programme | Built |
 | TV guide (XMLTV), channel topics, event channels | Built |
 | Profiles, continue watching, favourites | Built |
 | Streams: version choice, limit per source, sharing a channel | Built |
@@ -13,9 +13,13 @@ This describes the whole plan. What exists today:
 | Metadata service (TMDB): posters, descriptions, matching, adult films | Built |
 | Encryption of source logins and of the TMDB key | Built |
 | Accounts, sign-in with a password or a code, administration | Built |
-| Personal sources | Missing: every account sees every source |
+| Personal sources | Built, tried with pretend sources |
+| Children's profile, age ratings | Built |
+| This evening's programmes, similar titles | Built |
 | Switching version or source when a stream fails | Built, tried with a pretend source |
-| Recordings, catch-up | Missing |
+| Going back on a channel, for days if the source keeps it: one timeline, from live to the past | Built, tried with a real source |
+| Quality choice in the player | Built, tried with a real source |
+| Recordings | Missing |
 | Xtream-compatible output, Android, Samsung, Apple, downloads | Missing |
 
 ## Measured with a real source
@@ -25,6 +29,16 @@ channels start in 1.6 s, films in 3 to 4 s, a jump inside a film takes 1 to 1.5 
 
 - Each new connection to the source takes 0.6 to 0.8 s. The relay therefore
   remembers the start and the index of a film.
+- A past moment of a channel starts in 1 to 3 s, and a jump takes about 1 s. The
+  source is asked for a new file from the wanted minute, cut anywhere: the tools
+  must read up to the first whole picture before they know what it is.
+- That file is the minutes joined together, up to a few seconds ago, and its bytes
+  never change. The relay asks for what follows from the same byte every 5 s, so
+  a person can stay a minute behind live without a stop.
+- A source sends a third of such a file at once, then paces the rest by its size
+  over the minutes asked for. Asking for minutes to come makes it crawl.
+- What a source keeps can stop for minutes while the channel itself works. A
+  missing past never counts against the channel.
 - Parts follow the film's own key frames: 2 to 3 s for channels, up to 10 s for
   films. Limits are counted in seconds, never in parts.
 - A browser's hardware decoder can crash. hls.js does not report it, so the player
@@ -90,29 +104,26 @@ never converted by default. Audio conversion and repackaging are allowed.
 
 A **source** is one place content comes from (Xtream account, network tuner,
 local files). A **login** is one set of credentials on a source, with its own
-stream limit. Every source has one owner:
+stream limit. A source is for everyone, or for one account:
 
-| Owner | Added by | Usable by |
+| For | Added by | Usable by |
 |---|---|---|
-| Server | Admin | Profiles the admin allows |
-| Profile | That user | That profile only |
+| Everyone | The administrator | Every account |
+| One account | The administrator | That account only, before the others |
 
-Both kinds can exist on the same server and use the same code. The only
-differences are who may see the source and who may use its slots.
+Only the administrator adds sources: otherwise anyone with an account could make the
+server open any address. A source leaves with the account it is for.
 
-### Which source a stream uses
-
-1. The profile's own sources.
-2. The server pool, if the admin allows it for that profile.
-
-The admin chooses per profile: own only, pool only, or own then pool.
-A profile's own source is never used for anyone else.
+What someone may see is decided in one place. The connection that reads the database
+knows who asks, and the names `title` and `version` stand there for what this person
+may see. A new screen cannot forget the rule. The same place hides from a child's
+profile what is not for children.
 
 ### Catalogue
 
 - Title information (poster, description, cast) is stored once and shared.
-- Availability is stored per source. A profile sees a title or channel only if
-  a source it may use has it.
+- Availability is stored per source. A person sees a title or channel only if
+  a source of their account, or one for everyone, has it.
 - Versions from every usable source are merged under one title.
 - Progress, favourites and language choices belong to the profile and the
   title, not to the source. Changing subscription does not lose them.
@@ -176,14 +187,24 @@ Nothing about a country is written in code.
 - Guide times are stored in UTC and shown in the device's time zone.
 - Texts of the web app are typed: a language that misses one does not compile.
 - Later: right-to-left languages, titles and descriptions in each profile's
-  language, channel numbers and age ratings per country.
+  language, channel numbers.
 
 ### Adult content
 
 Titles from adult categories are never shown or found. Some sources also put such
 titles in ordinary categories: those are hidden once the metadata service has marked
-them as adult or erotic. A title it does not know stays visible, so this
-is not yet enough to leave children alone with the app: age ratings must come first.
+them as adult or erotic. A title it does not know stays visible.
+
+### Children
+
+- A title shows its age rating in the country of the server's language, if it has one.
+- A child's profile works the other way round from the rest: it only shows what is
+  known to be for children. A film or series must be labelled for families, and rated
+  10 or less in each of the countries we read. Without a rating, or without the
+  metadata service, it is not shown.
+- It has no channels. Sources file cartoons for adults and evening channels under
+  "kids", so nothing reliable says which are for children.
+- Nothing prevents a child from choosing another profile yet.
 
 ### The metadata service
 
@@ -193,6 +214,8 @@ is not yet enough to leave children alone with the app: age ratings must come fi
   people watch first, then the newest titles, at half of the speed allowed.
 - An answer is shown at once. Matching everything again takes seconds, so it happens
   at the end, and every ten minutes meanwhile.
+- A person's name finds what they made. What is similar comes first from the same
+  people, then from the same genres and years.
 - Answers are asked again after four months (two weeks for recent titles) and
   deleted after six, as their terms require.
 - The number of people who rated a title says how well known it is. It orders
@@ -310,6 +333,9 @@ Optional per-profile limit on pool slots, so one person cannot use them all.
 - With a pretend source, the picture stands still for 1.4 s in a film, 3 s when a
   channel breaks and 7 s when it goes silent.
 - Rewind: server disk buffer first, then the source's catch-up.
+- One idea of position: seconds from the start of a film, the time of day on a channel.
+  So a past programme is resumed like a film. The guide keeps the past of the channels
+  that can be replayed.
 - Each source can have its own outgoing network route (for example a proxy).
 
 ### How a stream reaches the browser
@@ -348,6 +374,7 @@ For everyone at home, including people who do not like computers.
 - Every problem says what happened and what to do next.
 - Movement explains: a poster travels to its page and back, sheets come from where
   they were opened. Nothing moves by itself. Reduced motion is respected.
+- The keyboard's media keys and the lock screen control the player.
 - Dark only for now, like a room where one watches television.
 
 ## Event channels (version 1)

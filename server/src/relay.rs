@@ -8,6 +8,7 @@
 //! tools read its first bytes and the index at its end several times, so the
 //! relay remembers them.
 
+use crate::store::now;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -22,15 +23,32 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
+/// What a source sends.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sent {
+    /// Endless.
+    Channel,
+    Film,
+    /// What a source kept of a channel. Each answer ends where it had arrived;
+    /// there is more until then, in Unix seconds.
+    Recording {
+        until: i64,
+    },
+}
+
+/// Where to ask, which can change with time for the same bytes.
+pub type Address = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// Says whether enough was received for now.
 pub type Enough = Box<dyn Fn() -> bool + Send + Sync>;
 
 struct Line {
-    url: String,
+    address: Address,
+    sent: Sent,
     enough: Enough,
     /// Whether the source refuses to go on.
     lost: Arc<AtomicBool>,
-    /// Nothing for channels, where the same bytes never come twice.
+    /// Only for films: the others are read once, from start to end.
     memory: Option<Arc<Memory>>,
     /// One permit: the connection to the source.
     connection: Arc<Semaphore>,
@@ -124,6 +142,10 @@ pub struct Relay {
 const SETTLE: Duration = Duration::from_millis(150);
 const WAITS: [Duration; 4] =
     [Duration::ZERO, Duration::from_millis(400), Duration::from_secs(1), Duration::from_secs(2)];
+/// Recordings are written every few seconds.
+const GROWS_EVERY: Duration = Duration::from_secs(5);
+/// Fruitless attempts in a row, after which a recording is over.
+const SILENT_AFTER: usize = 8;
 /// Refusals in a row, after a second and a half.
 const LOST_AFTER: usize = 3;
 
@@ -148,7 +170,7 @@ async fn connect(
             line.lost.store(true, Ordering::Relaxed);
         }
         tokio::time::sleep(wait).await;
-        let mut request = shared.http.get(&line.url);
+        let mut request = shared.http.get((line.address)());
         if let Some(range) = &range {
             request = request.header(header::RANGE, range);
         }
@@ -166,6 +188,53 @@ async fn connect(
         }
     }
     Err(StatusCode::BAD_GATEWAY)
+}
+
+/// The rest of a recording from this byte on, once there is some. Nothing if it
+/// is over.
+async fn go_on(
+    shared: &Shared,
+    line: &Line,
+    at: u64,
+    until: i64,
+    cancelled: &CancellationToken,
+    send: &mpsc::Sender<std::io::Result<Bytes>>,
+) -> Option<(reqwest::Response, OwnedSemaphorePermit)> {
+    let range: HeaderValue = format!("bytes={at}-").parse().expect("only digits");
+    let mut silent = 0;
+    loop {
+        // Asked before the wait: the last minute may be written during it.
+        let over = now() > until;
+        tokio::select! {
+            () = tokio::time::sleep(GROWS_EVERY) => {}
+            () = cancelled.cancelled() => return None,
+            () = send.closed() => return None,
+        }
+        let permit = line.connection.clone().acquire_owned().await.expect("never closed");
+        let request = shared.http.get((line.address)()).header(header::RANGE, range.clone()).send();
+        let answer = tokio::select! {
+            answer = request => answer,
+            () = cancelled.cancelled() => return None,
+        };
+        match answer {
+            Ok(r) if r.status() == StatusCode::PARTIAL_CONTENT && r.content_length() != Some(0) => {
+                line.lost.store(false, Ordering::Relaxed);
+                return Some((r, permit));
+            }
+            // Nothing new, or a source that only sends everything again.
+            Ok(r) if over || r.status() == StatusCode::OK => return None,
+            Ok(r) if [StatusCode::PARTIAL_CONTENT, StatusCode::RANGE_NOT_SATISFIABLE].contains(&r.status()) => {}
+            Ok(r) => eprintln!("the source answered {}", r.status()),
+            Err(e) => eprintln!("the source did not answer: {}", e.without_url()),
+        }
+        silent += 1;
+        if silent == SILENT_AFTER {
+            line.lost.store(true, Ordering::Relaxed);
+            return None;
+        }
+        tokio::time::sleep(SETTLE).await;
+        drop(permit);
+    }
 }
 
 /// Where the tools want to start. They always read on from there.
@@ -203,8 +272,11 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
         if let Some(memory) = &memory {
             memory.learn(&answer);
         }
-        for name in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES] {
-            head.extend(answer.headers().get(&name).cloned().map(|value| (name, value)));
+        let told = [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES];
+        // The length of a recording is only the present one.
+        let told = &told[..if matches!(line.sent, Sent::Recording { .. }) { 1 } else { 4 }];
+        for name in told {
+            head.extend(answer.headers().get(name).cloned().map(|value| (name.clone(), value)));
         }
         let status = answer.status();
         connection = Some((answer, permit));
@@ -242,7 +314,7 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 }
             };
         }
-        let Some((mut answer, permit)) = connection else { return };
+        let Some((mut answer, mut permit)) = connection else { return };
         let mut received = 0;
         loop {
             while (line.enough)() && !cancelled.is_cancelled() && !send.is_closed() {
@@ -253,6 +325,20 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 () = cancelled.cancelled() => break,
                 () = send.closed() => break,
             };
+            if let (Sent::Recording { until }, Ok(None) | Err(_)) = (line.sent, &part) {
+                drop(answer);
+                tokio::time::sleep(SETTLE).await;
+                drop(permit);
+                // Nothing was kept there.
+                if at == 0 {
+                    return;
+                }
+                match go_on(&shared, &line, at, until, &cancelled, &send).await {
+                    Some(more) => (answer, permit) = more,
+                    None => return,
+                }
+                continue;
+            }
             let part = match part {
                 Ok(Some(part)) => Ok(part),
                 Ok(None) => break,
@@ -262,9 +348,9 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 if received < KEPT_PER_CONNECTION {
                     memory.keep(at, part);
                 }
-                at += part.len() as u64;
                 received += part.len() as u64;
             }
+            at += part.as_ref().map_or(0, |part| part.len() as u64);
             let failed = part.is_err();
             let sent = tokio::select! {
                 sent = send.send(part) => sent.is_ok(),
@@ -303,17 +389,25 @@ impl Relay {
 
     /// The local address that stands for `url` until it is closed. `lost` says
     /// whether the source refuses to go on.
-    pub fn open(&self, id: &str, url: String, live: bool, enough: Enough, lost: Arc<AtomicBool>) -> String {
-        let memory = (!live).then(|| {
+    pub fn open(&self, id: &str, address: Address, sent: Sent, enough: Enough, lost: Arc<AtomicBool>) -> String {
+        let memory = (sent == Sent::Film).then(|| {
             let mut films = self.films.lock().unwrap();
+            let url = address();
             let known = films.iter().position(|(film, _)| *film == url).and_then(|i| films.remove(i));
-            let film = known.unwrap_or_else(|| (url.clone(), Arc::default()));
+            let film = known.unwrap_or_else(|| (url, Arc::default()));
             films.push_front(film.clone());
             films.truncate(FILMS_KEPT);
             film.1
         });
-        let line =
-            Line { url, enough, lost, memory, connection: Arc::new(Semaphore::new(1)), current: Mutex::default() };
+        let line = Line {
+            address,
+            sent,
+            enough,
+            lost,
+            memory,
+            connection: Arc::new(Semaphore::new(1)),
+            current: Mutex::default(),
+        };
         self.lines.lock().unwrap().insert(id.to_owned(), Arc::new(line));
         format!("{}/{id}", self.address)
     }

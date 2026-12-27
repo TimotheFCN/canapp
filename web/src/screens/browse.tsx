@@ -2,21 +2,22 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, need, queries } from '../api'
-import { useSpeech } from '../me'
+import { useMe, useSpeech } from '../me'
 import { Card, Choices, Failed } from '../parts'
 
 const PAGE = 60
 
 export function Browse({ kind }: { kind: 'movie' | 'series' }) {
   const t = useSpeech()
+  const { profile } = useMe()
   const [query, setQuery] = useSearchParams()
   const change = (key: string, value: string) => setQuery((q) => { q.set(key, value); return q }, { replace: true })
   const genre = query.get('genre') ?? 'all'
   const sort = query.get('sort') === 'name' ? 'name' : 'recent'
-  const genres = useQuery(queries.genres(kind))
+  const genres = useQuery(queries.genres(profile.id, kind))
   const titles = useInfiniteQuery({
-    queryKey: ['browse', kind, genre, sort],
-    queryFn: ({ pageParam }) => need(api.GET('/api/search', { params: { query: { kind, sort, genre: genre === 'all' ? undefined : genre, limit: PAGE, offset: pageParam } } })),
+    queryKey: ['browse', profile.id, kind, genre, sort],
+    queryFn: ({ pageParam }) => need(api.GET('/api/search', { params: { query: { profile: profile.id, kind, sort, genre: genre === 'all' ? undefined : genre, limit: PAGE, offset: pageParam } } })),
     initialPageParam: 0,
     getNextPageParam: (last, all) => (last.length < PAGE ? undefined : all.length * PAGE),
   })

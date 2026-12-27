@@ -164,7 +164,11 @@ id = "news"
 words = ["NEWS", "INFO", "INFOS", "INFORMATION", "INFORMATIONS", "NACHRICHTEN", "NOTICIAS", "NOTIZIE"]
 [[topic]]
 id = "kids"
-words = ["KIDS", "KIDS TV", "JEUNESSE", "ENFANTS", "KINDER", "INFANTIL", "BAMBINI", "CHILDREN", "MANGA", "MANGAS", "CARTOON", "CARTOONS"]
+words = ["KIDS", "KIDS TV", "JEUNESSE", "ENFANTS", "KINDER", "INFANTIL", "BAMBINI", "CHILDREN", "CARTOON", "CARTOONS"]
+# Often not for children.
+[[topic]]
+id = "animation"
+words = ["MANGA", "MANGAS", "ANIME", "ANIMES"]
 [[topic]]
 id = "movies"
 words = ["CINEMA", "CINE", "MOVIE", "MOVIES", "FILM", "FILMS", "KINO", "CINE ACTORS", "SERIE", "SERIES", "SERIEN"]

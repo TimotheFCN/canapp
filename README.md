@@ -50,11 +50,14 @@ Canapp has one goal: **you press play, and the right thing plays.**
 ### One title, one card
 The same film from three sources in four qualities is one card. Canapp picks the
 version that suits your screen, your language and your connection. If it fails,
-Canapp tries the next one. You can still choose a version yourself.
+Canapp tries the next one. You can still choose a version yourself, or change the
+quality while you watch.
 
 ### Live TV that feels like TV
-- A full guide, with what is on now and next
-- Pause, rewind, and restart a programme when the source or buffer allows it
+- A full guide, with what is on now, next and this evening
+- Programmes found by name, on every channel
+- Pause, or drag back to any moment: to the start of the programme, or days ago
+  when the source keeps it
 - Channel changes designed to be quick
 - Recordings
 
@@ -68,14 +71,14 @@ for you is an idea for later.
   One account, always of one person, administers the server
 - A new television or phone signs in with a short code typed on another device
 - Own profile, favourites and suggestions
+- A children's profile, with only the films and series rated for them
 - Preferred audio and subtitle languages, set once
 - **Continue watching** on any device, from where you stopped
 - Next episode ready when you finish one
 
 ### Several sources, one catalogue
 Connect as many sources as you like. They fill each other's gaps and back each
-other up. Subscriptions can be shared by the household, or belong to one profile
-and stay private to it.
+other up. A subscription can be for the whole household, or for one account only.
 
 ### No surprise cut-offs
 Many subscriptions limit how many streams can run at once. Canapp keeps count,
@@ -156,7 +159,7 @@ device. Video conversion may come later as an option.
 2. **Server:** streams, limits, version choice, Xtream-compatible output, so
    existing players can already be used
 3. **Web app:** profiles, guide, continue watching
-4. **Live rewind and recordings**
+4. **Live rewind and catch-up**
 
 The browser is the only app for now. Later:
 
@@ -165,7 +168,7 @@ The browser is the only app for now. Later:
 7. **iPhone, iPad and Apple TV**
 8. **Offline downloads**
 
-Later: matches and events linked to their channel.
+Later: recordings, and matches and events linked to their channel.
 
 Each step must be useful on its own before the next one starts.
 

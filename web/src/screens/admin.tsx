@@ -16,6 +16,7 @@ function Space() {
   const t = useSpeech()
   const { profile } = useMe()
   const sources = useQuery(queries.sources())
+  const accounts = useQuery(queries.accounts())
   const metadata = useQuery(queries.metadata())
   const [connecting, setConnecting] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -54,6 +55,7 @@ function Space() {
               <div>
                 <h3>{s.name}</h3>
                 <p className="quiet">{s.refreshing ? t.reading : !s.playable ? t.fileOnly : s.refreshed ? t.upToDate(t.ago(s.refreshed)) : ''}</p>
+                {s.account != null && <p className="quiet">{t.onlyFor(accounts.data?.find((a) => a.id === s.account)?.name ?? '')}</p>}
                 {s.error && !s.refreshing && <p className="alert">{t.failed}</p>}
               </div>
               {s.playable && <button className="button plain" disabled={s.refreshing} onClick={() => void refresh(s.name)}><RefreshCw className={s.refreshing ? 'turning' : ''} />{t.refresh}</button>}
@@ -91,7 +93,7 @@ function Space() {
           <MetadataForm known={!!metadata.data?.language} language={metadata.data?.language ?? profile.language} done={() => { setConnecting(false); void client.invalidateQueries({ queryKey: ['metadata'] }) }} />
         </Sheet>
       )}
-      {adding && <Sheet title={t.addSubscription} close={() => setAdding(false)}><SourceForm market={profile.market} done={() => { setAdding(false); void again() }} /></Sheet>}
+      {adding && <Sheet title={t.addSubscription} close={() => setAdding(false)}><SourceForm market={profile.market} accounts={accounts.data ?? []} done={() => { setAdding(false); void again() }} /></Sheet>}
       {removing && (
         <Sure
           title={`${t.remove} ${removing === 'metadata' ? 'TMDB' : removing.name}`}
@@ -155,7 +157,7 @@ function Accounts() {
       {adding && <Sheet title={t.addAccount} close={() => setAdding(false)}><AccountForm done={() => { setAdding(false); void again() }} /></Sheet>}
       {managed && !doing && (
         <Sheet title={managed.name} close={() => setManaged(undefined)}>
-          <div className="actions">
+          <div className="sheet-choices">
             <button className="button" onClick={() => setDoing('connect')}><MonitorSmartphone />{t.connectDevice}</button>
             {managed.kind === 'personal' && <button className="button" onClick={() => void share()}><UsersRound />{t.letShare}</button>}
             <button className="button" onClick={() => setDoing('password')}><KeyRound />{t.giveNewPassword}</button>
@@ -212,7 +214,7 @@ function AccountForm({ done }: { done: () => void }) {
   )
 }
 
-function SourceForm({ market, done }: { market: string; done: () => void }) {
+function SourceForm({ market, accounts, done }: { market: string; accounts: AccountCard[]; done: () => void }) {
   const t = useSpeech()
   const [value, setValue] = useState<NewSource>({ name: '', url: '', username: '', password: '', market, streams: 1 })
   const [failed, setFailed] = useState(false)
@@ -245,6 +247,15 @@ function SourceForm({ market, done }: { market: string; done: () => void }) {
         </select>
         <span className="hint">{t.screensHint}</span>
       </div>
+      {accounts.length > 1 && (
+        <div className="field">
+          <label htmlFor="for-whom">{t.forWhom}</label>
+          <select id="for-whom" className="input" value={value.account ?? ''} onChange={(e) => change({ account: Number(e.target.value) || null })}>
+            <option value="">{t.everyone}</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+      )}
       {failed && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
       <div className="form-end"><button className="button main">{t.addSubscription}</button></div>
     </form>

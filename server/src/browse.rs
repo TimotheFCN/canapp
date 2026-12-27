@@ -4,7 +4,8 @@ use crate::entry::{Details, Episode, Kind, Programme};
 use crate::identify;
 use crate::people::{Resume, Watch};
 use crate::read;
-use crate::store::{Store, Title, Version, json, now};
+use crate::store::{DAY, Store, Title, Version, json, now};
+use crate::text;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -26,6 +27,24 @@ pub struct Channel {
     pub favourite: bool,
     pub now: Option<Programme>,
     pub next: Option<Programme>,
+    /// How many days back its programmes can be watched.
+    pub replay_days: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Schedule {
+    pub programmes: Vec<Programme>,
+    /// How many days back they can be watched.
+    pub replay_days: i64,
+}
+
+/// A programme found by its name, and the channel that shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Showing {
+    pub channel: Title,
+    /// How many days back this channel can be watched.
+    pub replay_days: i64,
+    pub programme: Programme,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -74,7 +93,6 @@ pub struct Group {
 }
 
 const ROW: usize = 24;
-const DAY: i64 = 86400;
 
 /// A different but stable order every day.
 fn shuffle<T>(items: &mut [T], day: i64, id: impl Fn(&T) -> &str) {
@@ -88,7 +106,7 @@ impl Store {
         let day = now() / DAY;
         let recent = |kind| -> Result<Vec<Title>> {
             self.titles(
-                "FROM title t WHERE NOT t.adult AND t.kind = ?1 AND t.image IS NOT NULL
+                "FROM title t WHERE NOT t.adult AND t.kind = ?1 AND t.event = 0 AND t.image IS NOT NULL
                    AND t.year <= CAST(strftime('%Y', 'now') AS INTEGER)
                  ORDER BY t.year DESC, t.added DESC, t.key LIMIT ?2",
                 params![Kind::as_str(kind), ROW],
@@ -121,7 +139,8 @@ impl Store {
     /// versions is the closest thing.
     fn selection(&self, kind: Kind, genre: &str, day: i64) -> Result<Vec<Title>> {
         let mut titles = self.titles(
-            "FROM title t JOIN title_genre g ON g.title = t.rowid
+            // CROSS: a genre has fewer titles than a kind, which SQLite cannot know.
+            "FROM title_genre g CROSS JOIN title t ON t.rowid = g.title
              WHERE g.genre = ?2 AND t.kind = ?1 AND NOT t.adult AND t.image IS NOT NULL
              ORDER BY t.votes DESC, t.versions DESC, t.year DESC, t.key LIMIT ?3",
             params![kind.as_str(), genre, ROW * 4],
@@ -163,22 +182,49 @@ impl Store {
 
     pub fn page(&self, profile: i64, title_id: &str) -> Result<Option<Page>> {
         let Some(title) = self.title(title_id)? else { return Ok(None) };
-        let similar = self.titles(
-            "FROM title t JOIN title me ON me.id = ?1 JOIN title_genre g ON g.title = t.rowid
-             WHERE t.kind = me.kind AND t.kind <> 'live' AND t.id <> me.id AND NOT t.adult AND t.image IS NOT NULL
-               AND g.genre IN (SELECT genre FROM title_genre WHERE title = me.rowid)
-             GROUP BY t.rowid
-             ORDER BY count(*) DESC, abs(coalesce(t.year, 0) - coalesce(me.year, 0)), t.votes DESC, t.versions DESC, t.key LIMIT ?2",
-            params![title_id, ROW],
-        )?;
+        let details = self.details(title_id)?;
         Ok(Some(Page {
-            details: self.details(title_id)?,
+            similar: self.similar(title_id, &details)?,
+            details,
             versions: self.versions(title_id)?,
-            similar,
             favourite: self.is_favourite(profile, title_id)?,
             watched: self.watched(profile, title_id)?,
             title,
         }))
+    }
+
+    /// Films or series like this one: first the best known with the same people,
+    /// then those of the same genres and years.
+    fn similar(&self, title_id: &str, details: &Details) -> Result<Vec<Title>> {
+        let people = details.people().map(|p| format!("\"{}\"", text::key(p))).collect::<Vec<_>>().join(" OR ");
+        let mut similar = Vec::new();
+        if !people.is_empty() {
+            similar = self.titles(
+                "FROM title t WHERE t.rowid IN
+                     (SELECT o.rowid FROM title_search s JOIN title o ON o.rowid = s.rowid JOIN title me ON me.id = ?1
+                      WHERE title_search MATCH 'people : (' || ?2 || ')' AND o.kind = me.kind AND o.id <> me.id
+                          AND NOT o.adult AND o.image IS NOT NULL
+                      ORDER BY s.rank LIMIT 20)
+                 ORDER BY t.votes DESC, t.key LIMIT ?3",
+                params![title_id, people, ROW / 3],
+            )?;
+        }
+        let same_genres = self.titles(
+            "FROM title t JOIN title me ON me.id = ?1 JOIN title_genre g ON g.title = t.rowid
+             WHERE t.kind = me.kind AND t.kind <> 'live' AND t.id <> me.id AND NOT t.adult AND t.image IS NOT NULL
+               AND g.genre IN (SELECT genre FROM title_genre WHERE title = me.rowid)
+             GROUP BY t.rowid
+             ORDER BY count(*) DESC, abs(coalesce(t.year, 0) - coalesce(me.year, 0)) / 8, t.votes DESC, t.versions DESC, t.key
+             LIMIT ?2",
+            params![title_id, ROW],
+        )?;
+        for title in same_genres {
+            if similar.iter().all(|s| s.id != title.id) {
+                similar.push(title);
+            }
+        }
+        similar.truncate(ROW);
+        Ok(similar)
     }
 
     /// The genres of films or series, largest first; or the topics of channels.
@@ -219,7 +265,7 @@ impl Store {
         })
     }
 
-    fn programmes(&self, guide: &str, from: i64, limit: usize) -> Result<Vec<Programme>> {
+    pub(crate) fn programmes(&self, guide: &str, from: i64, limit: usize) -> Result<Vec<Programme>> {
         let mut stmt = self.db.prepare_cached(
             "SELECT data FROM programme WHERE guide = ?1 AND stop > ?2
                AND source_id = (SELECT min(source_id) FROM programme WHERE guide = ?1)
@@ -229,11 +275,36 @@ impl Store {
         rows.map(|r| json(&r?)).collect()
     }
 
-    pub fn schedule(&self, title_id: &str) -> Result<Vec<Programme>> {
-        match self.title(title_id)?.and_then(|t| t.guide) {
-            Some(guide) => self.programmes(&guide, now() - 3 * 3600, 200),
-            None => Ok(Vec::new()),
-        }
+    /// How many days back the programmes of a channel can be watched.
+    pub(crate) fn replay_days(&self, title_id: &str) -> Result<i64> {
+        let mut stmt = self
+            .db
+            .prepare_cached("SELECT coalesce(max(data ->> 'catchup_days'), 0) FROM version WHERE title_id = ?1")?;
+        Ok(stmt.query_row([title_id], |r| r.get(0))?)
+    }
+
+    pub fn schedule(&self, title_id: &str) -> Result<Schedule> {
+        let replay_days = self.replay_days(title_id)?;
+        let since = now() - (replay_days * DAY).max(3 * 3600);
+        let programmes = match self.title(title_id)?.and_then(|t| t.guide) {
+            Some(guide) => self.programmes(&guide, since, 3000)?,
+            None => Vec::new(),
+        };
+        Ok(Schedule { programmes, replay_days })
+    }
+
+    /// The guide of a channel and the first of its days that can be watched
+    /// again, if its programmes are not known that far back.
+    pub fn unknown_past(&self, title_id: &str) -> Result<Option<String>> {
+        let days = self.replay_days(title_id)?;
+        let Some(guide) = self.title(title_id)?.and_then(|t| t.guide).filter(|_| days > 0) else { return Ok(None) };
+        let oldest: Option<i64> = self.db.query_row(
+            "SELECT min(start) FROM programme WHERE guide = ?1
+               AND source_id = (SELECT min(source_id) FROM programme WHERE guide = ?1)",
+            [&guide],
+            |r| r.get(0),
+        )?;
+        Ok(oldest.is_some_and(|o| o > now() - days * DAY + DAY / 2).then_some(guide))
     }
 
     fn channel(&self, profile: i64, title: Title) -> Result<Channel> {
@@ -247,6 +318,7 @@ impl Store {
         Ok(Channel {
             topic: topic.query_row([&title.id], |r| r.get(0)).optional()?,
             favourite: self.is_favourite(profile, &title.id)?,
+            replay_days: self.replay_days(&title.id)?,
             title,
             now: on,
             next,
@@ -260,6 +332,67 @@ impl Store {
             params![market, event],
         )?;
         titles.into_iter().map(|t| self.channel(profile, t)).collect()
+    }
+
+    /// What is worth an evening on each channel, by its title: two programmes at
+    /// most, without the short ones between them. The evening starts at `from`.
+    pub fn evening(&self, market: &str, from: i64) -> Result<BTreeMap<String, Vec<Programme>>> {
+        const LONG: i64 = 25 * 60;
+        let mut stmt = self.db.prepare_cached(
+            "SELECT id, guide FROM title WHERE kind = 'live' AND NOT event AND NOT adult AND guide IS NOT NULL
+               AND (market = ?1 OR market IS NULL)",
+        )?;
+        let channels = stmt.query_map([market], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut evening = BTreeMap::new();
+        for channel in channels {
+            let (id, guide) = channel?;
+            // What is nearly over then belongs to the afternoon.
+            let mut programmes = self.programmes(&guide, from + LONG, 20)?;
+            programmes.retain(|p| p.stop - p.start >= LONG && p.start < from + 6 * 3600);
+            programmes.truncate(2);
+            if !programmes.is_empty() {
+                evening.insert(id, programmes);
+            }
+        }
+        Ok(evening)
+    }
+
+    /// What the channels of this person show, by name: on now, then coming, then
+    /// what can still be watched. Many channels repeat the same thing: the
+    /// nearest is enough.
+    pub fn search_programmes(&self, profile: i64, words: &str) -> Result<Vec<Showing>> {
+        const SHOWN: usize = 20;
+        let query = text::query(&text::key(words));
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.db.prepare_cached(
+            "WITH found AS (
+                 SELECT p.start, p.stop, p.data, t.id, t.position, f.title_id IS NOT NULL AS favourite,
+                     (SELECT coalesce(max(data ->> 'catchup_days'), 0) FROM version WHERE title_id = t.id) AS days
+                 FROM programme_search s JOIN programme p ON p.id = s.rowid
+                     JOIN title t ON t.guide = p.guide AND NOT t.event AND NOT t.adult
+                     JOIN profile me ON me.id = ?1
+                     LEFT JOIN favourite f ON f.profile_id = me.id AND f.title_id = t.id
+                 WHERE programme_search MATCH ?2 AND (t.market = me.market OR f.title_id IS NOT NULL)
+                     AND p.source_id = (SELECT min(source_id) FROM programme WHERE guide = p.guide))
+             SELECT id, days, data FROM found WHERE stop > ?3 OR start > ?3 - days * ?4
+             ORDER BY CASE WHEN stop <= ?3 THEN 2 WHEN start > ?3 THEN 1 ELSE 0 END,
+                 abs(start - ?3), NOT favourite, position",
+        )?;
+        let now = now();
+        let mut rows = stmt.query(params![profile, query, now, DAY])?;
+        let mut seen = BTreeSet::new();
+        let mut showings = Vec::new();
+        while let Some(r) = rows.next()?.filter(|_| showings.len() < SHOWN) {
+            let programme: Programme = json(&r.get::<_, String>(2)?)?;
+            if seen.insert((text::key(&programme.title), programme.stop <= now))
+                && let Some(channel) = self.title(&r.get::<_, String>(0)?)?
+            {
+                showings.push(Showing { channel, replay_days: r.get(1)?, programme });
+            }
+        }
+        Ok(showings)
     }
 
     /// Favourite channels, then general ones of the home country.

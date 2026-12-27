@@ -7,7 +7,7 @@ import { deviceLanguage, languages } from '../i18n'
 import { useSpeech } from '../me'
 import { Avatar, Mark, PALETTE, Sheet } from '../parts'
 
-export function Who({ profiles, choose }: { profiles: Profile[]; choose: (p: Profile) => void }) {
+export function Who({ account, profiles, choose }: { account: Account; profiles: Profile[]; choose: (p: Profile) => void }) {
   const t = useSpeech()
   const [adding, setAdding] = useState(false)
   return (
@@ -21,7 +21,7 @@ export function Who({ profiles, choose }: { profiles: Profile[]; choose: (p: Pro
         ))}
         <li><button className="quiet" onClick={() => setAdding(true)}><span className="avatar new" data-large><Plus /></span>{t.newProfile}</button></li>
       </ul>
-      {adding && <Sheet title={t.newProfile} close={() => setAdding(false)}><ProfileForm done={choose} button={t.save} /></Sheet>}
+      {adding && <Sheet title={t.newProfile} close={() => setAdding(false)}><ProfileForm account={account} like={profiles[0]} done={choose} button={t.save} /></Sheet>}
     </main>
   )
 }
@@ -33,7 +33,7 @@ export function Welcome({ account, done }: { account: Account; done: (p: Profile
       <div className="brand"><Mark /><span>Canapp</span></div>
       <h1>{t.hello(account.name)}</h1>
       <p className="quiet">{account.kind === 'shared' ? t.welcomeShared : t.welcomeAlone}</p>
-      <ProfileForm name={account.kind === 'shared' ? '' : account.name} done={done} button={t.continueSetup} />
+      <ProfileForm account={account} done={done} button={t.continueSetup} />
     </main>
   )
 }
@@ -44,12 +44,12 @@ function deviceMarket(known: string[]): string {
   return region === 'gb' ? 'uk' : (region ?? 'fr')
 }
 
-export function ProfileForm({ profile, name = '', done, button, more }: { profile?: Profile; name?: string; done: (p: Profile) => void; button: ReactNode; more?: ReactNode }) {
+export function ProfileForm({ account, profile, like, done, button, more }: { account: Account; profile?: Profile; /** Has the same language and country, most of the time. */ like?: Profile; done: (p: Profile) => void; button: ReactNode; more?: ReactNode }) {
   const t = useSpeech()
   const markets = useQuery(queries.markets())
   const [changes, setChanges] = useState<Partial<NewProfile>>({})
   const [saving, setSaving] = useState<'no' | 'yes' | 'failed'>('no')
-  const start: NewProfile = profile ?? { name, colour: Math.floor(Math.random() * PALETTE.length), language: deviceLanguage(), market: deviceMarket(markets.data?.map((m) => m.id) ?? []), original: false }
+  const start: NewProfile = profile ?? { name: account.kind === 'shared' ? '' : account.name, colour: Math.floor(Math.random() * PALETTE.length), language: like?.language ?? deviceLanguage(), market: like?.market ?? deviceMarket(markets.data?.map((m) => m.id) ?? []), original: false, child: false }
   const [first] = useState(start.colour)
   const value: NewProfile = { ...start, colour: first, ...changes }
   const change = (c: Partial<NewProfile>) => setChanges((old) => ({ ...old, ...c }))
@@ -57,11 +57,12 @@ export function ProfileForm({ profile, name = '', done, button, more }: { profil
     e.preventDefault()
     setSaving('yes')
     try {
-      const { name, colour, language, market, original } = value
-      const body = { name: name.trim(), colour, language, market, original }
+      const { name, colour, language, market, original, child } = value
+      const body = { name: name.trim(), colour, language, market, original, child }
       const saved = await need(profile ? api.PUT('/api/profiles/{id}', { params: { path: { id: profile.id } }, body }) : api.POST('/api/profiles', { body }))
       await client.invalidateQueries({ queryKey: ['profiles'] })
-      void client.invalidateQueries({ queryKey: ['home'] })
+      // Another country, or a child: everything may be different.
+      void client.invalidateQueries()
       setSaving('no')
       setChanges({})
       done(saved)
@@ -115,6 +116,12 @@ export function ProfileForm({ profile, name = '', done, button, more }: { profil
           ))}
         </div>
       </fieldset>
+      {account.kind !== 'admin' && (
+        <label className="toggle">
+          <span>{t.childProfile}</span>
+          <input type="checkbox" role="switch" checked={value.child} onChange={(e) => change({ child: e.target.checked })} />
+        </label>
+      )}
       {saving === 'failed' && <p role="alert" className="alert">{t.wrong}. {t.wrongHint}</p>}
       <div className="form-end">
         {more}

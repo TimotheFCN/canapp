@@ -7,7 +7,7 @@
 use crate::catalogue::Shared;
 use crate::entry::Kind;
 use crate::identify::{self, Known};
-use crate::store::{Shown, Store, json, kind_of, now};
+use crate::store::{DAY, Shown, Store, json, kind_of, now};
 use crate::text;
 use crate::tmdb::{Client, Episode, Refused};
 use anyhow::Result;
@@ -20,7 +20,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 use utoipa::ToSchema;
 
-const DAY: i64 = 86400;
 const KEEP: i64 = 175 * DAY;
 const SEARCH_AGAIN: i64 = 120 * DAY;
 /// New episodes come every week.
@@ -359,12 +358,7 @@ impl Store {
             && identify::is_about(known, &text::key(&shown.name), shown.year)
         {
             shown.learn(known);
-            shown.save(&tx, rowid)?;
-            let names: Vec<String> = known.titles.iter().map(|t| text::key(t)).collect();
-            tx.execute(
-                "UPDATE title_search SET names = names || ' | ' || ?2 WHERE rowid = ?1",
-                params![rowid, names.join(" | ")],
-            )?;
+            shown.save(&tx, rowid, known.titles.iter().map(|t| text::key(t)))?;
         }
         tx.commit()?;
         Ok(())

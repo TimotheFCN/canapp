@@ -196,6 +196,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The evening programmes of the channels of a country, by title. */
+        get: operations["evening"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/favourite": {
         parameters: {
             query?: never;
@@ -395,7 +412,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The programmes of a channel, from a few hours ago. */
+        /** The programmes of a channel, from the first that can be watched again. */
         get: operations["schedule"];
         put?: never;
         post?: never;
@@ -414,6 +431,23 @@ export interface paths {
         };
         /** Films, series and channels, by name or genre. */
         get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/programmes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Programmes of the channels, by name. */
+        get: operations["search_programmes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -545,6 +579,11 @@ export interface components {
             favourite: boolean;
             next?: components["schemas"]["Programme"] | null;
             now?: components["schemas"]["Programme"] | null;
+            /**
+             * Format: int64
+             * @description How many days back its programmes can be watched.
+             */
+            replay_days: number;
             title: components["schemas"]["Title"];
             /** @description What it is about: "sport", "news"... */
             topic?: string | null;
@@ -558,6 +597,12 @@ export interface components {
         };
         /** @description What a film or series is about. */
         Details: {
+            /**
+             * Format: int32
+             * @description From what age, in the country of the server's language.
+             * @default null
+             */
+            age: number | null;
             /**
              * @description A wide picture.
              * @default null
@@ -667,6 +712,8 @@ export interface components {
             token?: string | null;
         };
         NewProfile: {
+            /** @description Only sees what is for children. */
+            child?: boolean;
             /**
              * Format: int32
              * @description Index in the apps' palette.
@@ -681,6 +728,11 @@ export interface components {
             original?: boolean;
         };
         NewSource: {
+            /**
+             * Format: int64
+             * @description The only account that may use it; everyone if there is none.
+             */
+            account?: number | null;
             /** @description Country of names that do not say. */
             market?: string | null;
             name: string;
@@ -711,10 +763,11 @@ export interface components {
             address: string;
             /**
              * Format: double
-             * @description Exactly where the playlist starts, in seconds from the beginning: a
-             *     little before what was asked, where the picture can start.
+             * @description Exactly where the playlist starts, counted like `Request::at`: a little
+             *     before what was asked, where the picture can start. Nothing for a channel
+             *     that is watched live.
              */
-            at: number;
+            at?: number | null;
             audio: components["schemas"]["Track"][];
             audio_playing?: number | null;
             /**
@@ -724,6 +777,9 @@ export interface components {
             duration?: number | null;
             /** @description To stop it. */
             id: string;
+            /** @description What the person can choose, best first. "sd" also stands for unknown. */
+            qualities: components["schemas"]["Quality"][];
+            quality: components["schemas"]["Quality"];
             /**
              * @description Each at `subtitles-<index>.vtt`, next to the playlist. Their times count
              *     from the beginning of the film, not of the playlist.
@@ -779,14 +835,19 @@ export interface components {
             reason: "not-playable";
         } | {
             /** @enum {string} */
+            reason: "no-replay";
+        } | {
+            /** @enum {string} */
             reason: "replaced";
         };
         Request: {
             /**
-             * Format: int32
-             * @description Seconds from the beginning.
+             * Format: int64
+             * @description Where to start. For a film or an episode: seconds from the beginning,
+             *     which is the default. For a channel: a past moment in Unix seconds, or
+             *     what is on now.
              */
-            at?: number;
+            at?: number | null;
             /** @description An audio track of `Playing::audio`. */
             audio?: number | null;
             /** @description Versions that just failed in this player. Similar ones are tried before. */
@@ -802,12 +863,18 @@ export interface components {
             player: string;
             /** Format: int64 */
             profile: number;
+            quality?: components["schemas"]["Quality"] | null;
             screen?: components["schemas"]["Quality"] | null;
             /**
              * Format: int32
              * @description For an episode.
              */
             season?: number | null;
+            /**
+             * @description A language of the sound chosen by the person, for a version whose tracks
+             *     are not known yet.
+             */
+            sound?: string | null;
             title: string;
             /**
              * Format: int64
@@ -817,6 +884,7 @@ export interface components {
         };
         /** @description Something to continue. `position` is 0 for the next episode of a series. */
         Resume: {
+            programme?: components["schemas"]["Programme"] | null;
             title: components["schemas"]["Title"];
             watch: components["schemas"]["Watch"];
         };
@@ -826,6 +894,24 @@ export interface components {
             kind: components["schemas"]["Kind"];
             titles: components["schemas"]["Title"][];
         };
+        Schedule: {
+            programmes: components["schemas"]["Programme"][];
+            /**
+             * Format: int64
+             * @description How many days back they can be watched.
+             */
+            replay_days: number;
+        };
+        /** @description A programme found by its name, and the channel that shows it. */
+        Showing: {
+            channel: components["schemas"]["Title"];
+            programme: components["schemas"]["Programme"];
+            /**
+             * Format: int64
+             * @description How many days back this channel can be watched.
+             */
+            replay_days: number;
+        };
         SignIn: {
             name: string;
             password: string;
@@ -834,6 +920,11 @@ export interface components {
         Sort: "name" | "recent";
         /** @description Never contains the login. */
         Source: {
+            /**
+             * Format: int64
+             * @description The only account that may use it; everyone if there is none.
+             */
+            account?: number | null;
             error?: string | null;
             market?: string | null;
             name: string;
@@ -900,21 +991,26 @@ export interface components {
             market?: string | null;
             multi_audio: boolean;
             name: string;
+            /** @description From a source that is only for this account. */
+            personal?: boolean;
             quality?: components["schemas"]["Quality"] | null;
             quality_from?: components["schemas"]["Evidence"] | null;
             source: string;
             subtitled: boolean;
             video_codec?: string | null;
         };
-        /** @description How far a profile got. A film is season 0, number 0. */
+        /** @description How far a profile got. Films and channels are season 0, number 0. */
         Watch: {
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Nothing on a channel, which has no end.
+             */
             duration: number;
             /** Format: int32 */
             number: number;
             /**
              * Format: int32
-             * @description Seconds.
+             * @description Seconds since the beginning; on a channel, the Unix time of the moment.
              */
             position: number;
             /** Format: int32 */
@@ -1311,6 +1407,32 @@ export interface operations {
             };
         };
     };
+    evening: {
+        parameters: {
+            query: {
+                profile: number;
+                market: string;
+                /** @description When the evening starts for this person, in Unix seconds. */
+                from: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["Programme"][];
+                    };
+                };
+            };
+        };
+    };
     keep: {
         parameters: {
             query: {
@@ -1356,6 +1478,7 @@ export interface operations {
     genres: {
         parameters: {
             query: {
+                profile: number;
                 kind: components["schemas"]["Kind"];
             };
             header?: never;
@@ -1727,14 +1850,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Programme"][];
+                    "application/json": components["schemas"]["Schedule"];
                 };
             };
         };
     };
     search: {
         parameters: {
-            query?: {
+            query: {
+                profile: number;
                 /** @description Words of the name; everything if empty. */
                 q?: string;
                 kind?: components["schemas"]["Kind"];
@@ -1759,6 +1883,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Title"][];
+                };
+            };
+        };
+    };
+    search_programmes: {
+        parameters: {
+            query: {
+                profile: number;
+                /** @description Words of the name. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Showing"][];
                 };
             };
         };

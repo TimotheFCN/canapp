@@ -1,6 +1,7 @@
 //! Playing from a source that counts connections, as they all do.
 
 use canapp::catalogue::{Catalogue, Shared};
+use canapp::entry::Kind;
 use canapp::identify::Doubt;
 use canapp::people::Watch;
 use canapp::rules::Rules;
@@ -40,7 +41,7 @@ async fn house() -> House {
 async fn described_house(metadata: String) -> House {
     let connections = Connections::allowing(1);
     let provider = Provider { film: Some(FILM.1.clone()), connections: connections.clone(), ..first() };
-    let store = Store::temporary(Rules::default()).unwrap();
+    let mut store = Store::temporary(Rules::default()).unwrap();
     store
         .save_source(&NewSource {
             name: "first".into(),
@@ -49,6 +50,7 @@ async fn described_house(metadata: String) -> House {
             password: PASSWORD.into(),
             market: None,
             streams: 1,
+            account: None,
         })
         .unwrap();
     let store = Catalogue::new(store).unwrap();
@@ -102,7 +104,9 @@ impl House {
     fn fail(&self, playing: &Playing, fault: Fault) -> i64 {
         let version = playing.0["version"].as_i64().unwrap();
         let origin = self.store.read().origin(version).unwrap().unwrap();
-        self.connections.fail(&format!("{}/{}", origin.kind.as_str(), origin.remote_id), fault);
+        let past = origin.kind == Kind::Live && !playing.0["at"].is_null();
+        let kind = if past { "timeshift" } else { origin.kind.as_str() };
+        self.connections.fail(&format!("{kind}/{}", origin.remote_id), fault);
         version
     }
 
@@ -421,4 +425,143 @@ async fn a_film_that_breaks_off_continues_with_another_version() {
     let list = house.text(next.0["address"].as_str().unwrap()).await;
     assert!(list.contains("ENDLIST"), "the end of a whole film is told");
     assert_eq!(house.connections.counts().refused, 0);
+}
+
+fn now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_can_be_watched_from_a_past_moment() {
+    let house = house().await;
+    let channel = house.id("chaine une");
+    let schedule = house.text(&format!("/api/schedule?profile=1&id={channel}")).await;
+    let schedule: Value = serde_json::from_str(&schedule).unwrap();
+    let programmes = schedule["programmes"].as_array().unwrap();
+    // The guide only knows two hours; the source remembers the week.
+    let old = programmes.iter().find(|p| p["title"] == "Émission passée 100").unwrap();
+    assert_eq!(schedule["replay_days"], 7);
+
+    // Sources only count in minutes, people do not.
+    let minute = old["start"].as_i64().unwrap() / 60 * 60;
+    for moment in [minute, minute + 1830] {
+        let playing = house.play(json!({"profile": 1, "title": channel, "at": moment})).await.unwrap();
+        assert_near(playing.0["at"].as_f64().unwrap(), moment as f64);
+        let asked = *house.connections.replays().last().unwrap();
+        assert_eq!(asked, (moment / 60 * 60, 180), "on the clock of the source");
+    }
+    assert_eq!(house.connections.counts().refused, 0);
+
+    for impossible in [now() - 40 * 24 * 3600, now() + 600] {
+        let ask = json!({"profile": 1, "title": channel, "at": impossible});
+        assert_eq!(house.play(ask).await.unwrap_err().0["reason"], "no-replay");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn programmes_are_found_by_name() {
+    let house = house().await;
+    let search = async |words: &str| -> Vec<Value> {
+        let found = house.text(&format!("/api/search/programmes?profile=1&q={words}")).await;
+        serde_json::from_str(&found).unwrap()
+    };
+    let titles = |found: &[Value]| -> Vec<String> {
+        found.iter().map(|s| s["programme"]["title"].as_str().unwrap().to_owned()).collect()
+    };
+    // The guide starts two hours ago, an hour each: on now, then what comes.
+    let found = search("emission").await;
+    assert_eq!(titles(&found)[..3], ["Émission 2 & compagnie", "Émission 3 & compagnie", "Émission 4 & compagnie"]);
+    assert_eq!(titles(&search("compagnie%2021").await), ["Émission 21 & compagnie"]);
+    assert!(search("personne").await.is_empty() && search("").await.is_empty());
+
+    // The past can be found once it is known, where it was kept.
+    assert!(search("passee%20100").await.is_empty());
+    house.text(&format!("/api/schedule?profile=1&id={}", house.id("chaine une"))).await;
+    let past = search("passee%20100").await;
+    assert_eq!(titles(&past), ["Émission passée 100"]);
+    assert_eq!(past[0]["replay_days"], 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_past_programme_can_be_resumed() {
+    let house = house().await;
+    let channel = house.id("chaine une");
+    let schedule = house.text(&format!("/api/schedule?profile=1&id={channel}")).await;
+    let schedule: Value = serde_json::from_str(&schedule).unwrap();
+    let old = schedule["programmes"].as_array().unwrap().iter().find(|p| p["title"] == "Émission passée 100").unwrap();
+    let (start, stop) = (old["start"].as_i64().unwrap(), old["stop"].as_i64().unwrap());
+
+    let resume_after = async |moment: i64| -> Value {
+        let progress = json!({"profile": 1, "title": channel, "version": 1, "season": 0, "number": 0, "position": moment, "duration": 0});
+        let saved = house.http.put(format!("{}/api/progress", house.address)).json(&progress).send().await.unwrap();
+        assert!(saved.status().is_success());
+        let home: Value = serde_json::from_str(&house.text("/api/home?profile=1").await).unwrap();
+        home["resume"].clone()
+    };
+    let resume = resume_after(start + 600).await;
+    assert_eq!((&resume[0]["programme"], &resume[0]["watch"]["position"]), (old, &json!(start + 600)));
+    // Nothing is left of the end credits, nor of what the source no longer has.
+    assert_eq!(resume_after(stop - 30).await, json!([]));
+    assert_eq!(resume_after(now() - 30 * 24 * 3600).await, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_was_not_kept_still_plays_live() {
+    let house = house().await;
+    let channel = house.id("chaine une");
+    let best = house.play(json!({"profile": 1, "title": channel})).await.unwrap().0;
+    let ask = |quality: &str| json!({"profile": 1, "title": channel, "at": now() - 3600, "quality": quality});
+    for quality in ["fhd", "hd"] {
+        let kept = house.play(ask(quality)).await.unwrap();
+        assert_eq!(kept.0["quality"], quality);
+        house.fail(&kept, Fault::Gone);
+        house.stop(&kept).await;
+    }
+    assert_eq!(house.play(ask("fhd")).await.unwrap_err().0["reason"], "no-replay");
+    let live = house.play(json!({"profile": 1, "title": channel})).await.unwrap().0;
+    assert_eq!(live["version"], best["version"]);
+}
+
+/// Without an index, a file is cut at the next picture that can start.
+fn assert_near(at: f64, asked: f64) {
+    let gap = at - asked;
+    assert!((-0.2..2.1).contains(&gap), "{at} instead of {asked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_watched_a_little_late_goes_on() {
+    let house = house().await;
+    let channel = house.id("chaine une");
+    let playing = house.play(json!({"profile": 1, "title": channel, "at": now() - 45})).await.unwrap();
+    let length = async || {
+        let list = house.text(playing.0["address"].as_str().unwrap()).await;
+        assert!(!list.contains("ENDLIST"), "there is more to come");
+        let seconds = list.lines().filter_map(|l| l.strip_prefix("#EXTINF:")?.strip_suffix(',')?.parse::<f64>().ok());
+        seconds.sum::<f64>()
+    };
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (before, since) = (length().await, std::time::Instant::now());
+    let started = house.connections.replays().len();
+    assert!(playing.0["at"].as_f64().unwrap() + before < now() as f64 + 2.0, "nothing comes before it happens");
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    let (more, passed) = (length().await - before, since.elapsed().as_secs_f64());
+    assert!((passed - 9.0..passed + 9.0).contains(&more), "{more} s more after {passed} s");
+    assert_eq!(house.connections.replays().len(), started, "it is the same recording, and not another one");
+    assert_eq!(house.connections.counts().refused, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_can_choose_the_quality() {
+    let house = house().await;
+    let film = house.id("voyage dans la lune");
+    let channel = house.id("chaine une");
+    let best = house.play(json!({"profile": 1, "title": channel})).await.unwrap().0;
+    assert_eq!((&best["quality"], &best["qualities"]), (&json!("uhd"), &json!(["uhd", "fhd", "hd"])));
+    let less = house.play(json!({"profile": 1, "title": channel, "quality": "hd"})).await.unwrap().0;
+    assert_eq!((&less["quality"], &less["qualities"]), (&json!("hd"), &json!(["uhd", "fhd", "hd"])));
+    assert_ne!(less["version"], best["version"]);
+
+    // Like the version that was chosen by name, and only what is there.
+    let film = json!({"profile": 1, "title": film, "quality": "hd"});
+    assert!(house.play(film).await.is_ok(), "a quality that does not exist is no reason to refuse");
 }

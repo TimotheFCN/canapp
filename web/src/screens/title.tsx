@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { queries, setFavourite, type Episode, type Title, type Version, type Watch } from '../api'
 import { useMe, useSpeech } from '../me'
-import { Card, Choices, Failed, NotFound, Picture, playPath, Row, Sheet, sized } from '../parts'
+import { Card, Choices, Failed, NotFound, Picture, playPath, QUALITY, Row, Sheet, sized } from '../parts'
 import type { Speech } from '../i18n'
 import { Facts } from './home'
 
@@ -59,7 +59,7 @@ function OneTitle({ id }: { id: string }) {
         <Picture src={sized(title.image, 'w342')} className="poster" style={{ viewTransitionName: 'poster' }} eager />
         <div className="title-text">
           <h1>{title.name}</h1>
-          <Facts of={[title.year, film && details?.minutes ? t.minutes(details.minutes) : null, ...(details?.genres.slice(0, 3).map(t.Genre) ?? [])]} />
+          <Facts of={[title.year, film && details?.minutes ? t.minutes(details.minutes) : null, details?.age != null ? t.age(details.age) : null, ...(details?.genres.slice(0, 3).map(t.Genre) ?? [])]} />
           <div className="actions">
             {film && (
               <Link to={playPath(id, undefined, started && { at: started.position })} className="button main"><Play fill="currentColor" />{started ? t.resume : t.watch}</Link>
@@ -75,8 +75,8 @@ function OneTitle({ id }: { id: string }) {
           {!details ? <div className="skeleton title-plot-waiting" /> : details.plot && <p className="title-plot">{details.plot}</p>}
           {details && (details.director || details.cast.length > 0) && (
             <dl className="people">
-              {details.director && <><dt>{t.directedBy}</dt><dd>{details.director}</dd></>}
-              {details.cast.length > 0 && <><dt>{t.cast}</dt><dd>{details.cast.slice(0, 6).join(', ')}</dd></>}
+              {details.director && <><dt>{t.directedBy}</dt><dd><Person name={details.director} /></dd></>}
+              {details.cast.length > 0 && <><dt>{t.cast}</dt><dd>{details.cast.slice(0, 6).map((name) => <Person key={name} name={name} />)}</dd></>}
             </dl>
           )}
         </div>
@@ -86,6 +86,11 @@ function OneTitle({ id }: { id: string }) {
       {choosing && <Versions id={id} versions={versions} at={started?.position} close={() => setChoosing(false)} />}
     </article>
   )
+}
+
+/** Leads to what else this person made. */
+function Person({ name }: { name: string }) {
+  return <Link to={`/search?${new URLSearchParams({ q: name })}`} viewTransition className="person">{name}</Link>
 }
 
 /** The episode someone should press "Watch" for. */
@@ -155,11 +160,9 @@ function Episodes({ id, watched }: { id: string; watched: Watch[] }) {
   )
 }
 
-const QUALITY = { uhd: '4K', fhd: 'Full HD', hd: 'HD', sd: null }
-
 /** `home` and `alone`: what goes without saying. */
 function describe(v: Version, t: Speech, home: string, alone: boolean): { name: string; more: string } {
-  const quality = (v.quality && QUALITY[v.quality]) ?? t.standard
+  const quality = QUALITY[v.quality ?? 'sd']
   const colours = v.hdr === 'dolby-vision' ? 'Dolby Vision' : v.hdr ? `HDR, ${t.cinemaColours}` : null
   const language = v.multi_audio ? t.severalLanguages : v.subtitled ? t.original : v.market && v.market !== home ? t.market(v.market) : null
   return { name: [quality, colours].filter(Boolean).join(', '), more: [language, !alone && v.source].filter(Boolean).join(', ') }

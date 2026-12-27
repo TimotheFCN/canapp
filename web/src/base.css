@@ -41,6 +41,12 @@ ul { list-style: none; padding: 0; }
 .choice .mark { position: absolute; inset: 0; background: var(--lamp); border-radius: inherit; z-index: -1; }
 @media (hover: hover) { .choice:not([aria-pressed='true']):hover { color: var(--text); background: rgb(255 255 255 / 0.08); } }
 
+/* Two ways to look at the same page. */
+.switch { display: flex; padding: 4px; border-radius: 27px; background: var(--raised); }
+.switch .choice { text-align: center; }
+.switch .choice[aria-pressed='true'] { color: var(--text); }
+.switch .choice .mark { background: var(--highest); }
+
 /* Pictures appear softly over a quiet surface. */
 .picture { position: relative; overflow: hidden; background: var(--raised); border-radius: var(--radius-small); }
 .picture > img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 280ms var(--out); }

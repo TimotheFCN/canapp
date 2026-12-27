@@ -2,7 +2,7 @@
 //! takes seconds. Meanwhile, reading continues with what was there before, and
 //! whoever wants to change something waits without holding anyone else up.
 
-use crate::store::Store;
+use crate::store::{Store, Viewer};
 use anyhow::Result;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -19,9 +19,21 @@ impl Catalogue {
         Ok(Arc::new(Catalogue { writer: Mutex::new(store), reader }))
     }
 
-    /// For questions that are answered quickly. Changing anything fails.
+    /// For questions of the server itself that are answered quickly. Changing
+    /// anything fails.
     pub fn read(&self) -> MutexGuard<'_, Store> {
-        self.reader.lock().unwrap()
+        self.read_for(None)
+    }
+
+    /// The same for someone, who only sees what is for them.
+    pub fn seen_by(&self, viewer: Viewer) -> MutexGuard<'_, Store> {
+        self.read_for(Some(viewer))
+    }
+
+    fn read_for(&self, viewer: Option<Viewer>) -> MutexGuard<'_, Store> {
+        let store = self.reader.lock().unwrap();
+        store.read_for(viewer);
+        store
     }
 
     pub async fn write<T: Send + 'static>(

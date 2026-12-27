@@ -9,6 +9,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router'
 import { client } from './api'
 import { Doors, Shell } from './shell'
 import { Administration } from './screens/admin'
+import { ChannelPage } from './screens/channel'
 import { Browse } from './screens/browse'
 import { Home } from './screens/home'
 import { Live } from './screens/live'
@@ -27,6 +28,7 @@ const router = createBrowserRouter([
         children: [
           { path: '/', element: <Home /> },
           { path: '/live', element: <Live /> },
+          { path: '/channel/:id', element: <ChannelPage /> },
           { path: '/films', element: <Browse key="movie" kind="movie" /> },
           { path: '/series', element: <Browse key="series" kind="series" /> },
           { path: '/search', element: <Search /> },
@@ -37,7 +39,7 @@ const router = createBrowserRouter([
         ],
       },
       // The player is as large as all the rest together.
-      { path: '/play/:id', lazy: async () => ({ Component: (await import('./screens/player')).Player }) },
+      { path: '/play/:id', lazy: async () => ({ Component: (await import('./player/player')).Player }) },
     ],
   },
 ])

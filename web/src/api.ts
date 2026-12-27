@@ -7,6 +7,8 @@ export type Title = Schemas['Title']
 export type Kind = Schemas['Kind']
 export type Channel = Schemas['Channel']
 export type Programme = Schemas['Programme']
+export type Showing = Schemas['Showing']
+export type Quality = Schemas['Quality']
 export type Profile = Schemas['Profile']
 export type NewProfile = Schemas['NewProfile']
 export type NewSource = Schemas['NewSource']
@@ -85,13 +87,16 @@ export const queries = {
     queryFn: () => need(api.GET('/api/home', { params: { query: { profile } } })),
     staleTime: MINUTE,
   }),
-  genres: (kind: Kind) => queryOptions({ queryKey: ['genres', kind], queryFn: () => need(api.GET('/api/genres', { params: { query: { kind } } })) }),
+  genres: (profile: number, kind: Kind) => queryOptions({
+    queryKey: ['genres', profile, kind],
+    queryFn: () => need(api.GET('/api/genres', { params: { query: { profile, kind } } })),
+  }),
   title: (profile: number, id: string) => queryOptions({
     queryKey: ['title', profile, id],
     queryFn: () => need(api.GET('/api/title', { params: { query: { profile, id } } })),
   }),
   episodes: (profile: number, id: string) => queryOptions({
-    queryKey: ['episodes', id],
+    queryKey: ['episodes', profile, id],
     queryFn: () => need(api.GET('/api/episodes', { params: { query: { profile, id } } })),
   }),
   channels: (profile: number, market: string, event: boolean) => queryOptions({
@@ -100,13 +105,22 @@ export const queries = {
     staleTime: MINUTE,
     refetchInterval: 2 * MINUTE,
   }),
+  evening: (profile: number, market: string, from: number) => queryOptions({
+    queryKey: ['evening', profile, market, from],
+    queryFn: () => need(api.GET('/api/evening', { params: { query: { profile, market, from } } })),
+  }),
   schedule: (profile: number, id: string) => queryOptions({
-    queryKey: ['schedule', id],
+    queryKey: ['schedule', profile, id],
     queryFn: () => need(api.GET('/api/schedule', { params: { query: { profile, id } } })),
   }),
-  search: (q: string, kind: Kind, home: string) => queryOptions({
-    queryKey: ['search', q, kind, home],
-    queryFn: () => need(api.GET('/api/search', { params: { query: { q, kind, home, limit: 30 } } })),
+  search: (profile: number, q: string, kind: Kind, home: string) => queryOptions({
+    queryKey: ['search', profile, q, kind, home],
+    queryFn: () => need(api.GET('/api/search', { params: { query: { profile, q, kind, home, limit: 30 } } })),
+  }),
+  programmes: (profile: number, q: string) => queryOptions({
+    queryKey: ['programmes', profile, q],
+    queryFn: () => need(api.GET('/api/search/programmes', { params: { query: { profile, q } } })),
+    staleTime: MINUTE,
   }),
 }
 

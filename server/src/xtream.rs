@@ -1,7 +1,11 @@
 //! Reading the catalogue of an Xtream-compatible source.
 
-use crate::entry::{Details, Entry, Episode, Kind};
+use crate::entry::{Details, Entry, Episode, Kind, Programme};
 use anyhow::{Context, Result, bail};
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -86,6 +90,7 @@ fn details(v: &Value) -> Details {
         cast: some_list(&["cast", "actors"]),
         director: first(&["director"]),
         minutes: minutes(v),
+        age: None,
         backdrop: match v.get("backdrop_path") {
             Some(Value::Array(images)) => images.iter().find_map(Value::as_str).map(str::to_owned),
             _ => first(&["backdrop_path", "backdrop"]),
@@ -121,6 +126,38 @@ fn episodes(v: &Value) -> Vec<Episode> {
         .collect();
     episodes.sort_by_key(|e| (e.season, e.number));
     episodes
+}
+
+/// The clock a source uses in the addresses of past programmes.
+fn zone(info: &Value) -> TimeZone {
+    let named = text(info, "timezone").and_then(|name| TimeZone::get(&name).ok());
+    named.unwrap_or_else(|| {
+        // Its clock on the wall, against the time everywhere.
+        let ahead = (|| {
+            let wall: jiff::civil::DateTime = text(info, "time_now")?.parse().ok()?;
+            let wall = wall.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp().as_second();
+            let ahead = wall - number::<i64>(info, "timestamp_now")?;
+            Offset::from_seconds(i32::try_from((ahead + 450).div_euclid(900) * 900).ok()?).ok()
+        })();
+        TimeZone::fixed(ahead.unwrap_or(Offset::UTC))
+    })
+}
+
+fn programme(v: &Value, guide: &str) -> Option<Programme> {
+    // Sources encode these texts, except those that do not.
+    let decoded = |field: &str| {
+        let written = text(v, field)?;
+        let plain = BASE64_STANDARD.decode(&written).ok().and_then(|b| String::from_utf8(b).ok());
+        Some(plain.unwrap_or(written).trim().to_owned()).filter(|t| !t.is_empty())
+    };
+    Some(Programme {
+        guide: guide.to_owned(),
+        start: number(v, "start_timestamp")?,
+        stop: number(v, "stop_timestamp")?,
+        title: decoded("title")?,
+        subtitle: None,
+        description: decoded("description"),
+    })
 }
 
 impl Client {
@@ -194,6 +231,23 @@ impl Client {
         Ok((details(answer.get("info").unwrap_or(&Value::Null)), episodes(&answer)))
     }
 
+    /// The programmes of one channel, also those of the past days.
+    pub async fn programmes(&self, remote_id: &str, guide: &str) -> Result<Vec<Programme>> {
+        let action = "get_simple_data_table";
+        let answer = self.ask("player_api.php", &[("action", action), ("stream_id", remote_id)], action).await?;
+        let answer: Value =
+            answer.json().await.map_err(reqwest::Error::without_url).with_context(|| format!("reading {action}"))?;
+        let list = answer.get("epg_listings").and_then(Value::as_array);
+        let read = list.into_iter().flatten().filter_map(|v| programme(v, guide));
+        Ok(read.filter(|p| p.stop > p.start).collect())
+    }
+
+    pub async fn zone(&self) -> Result<TimeZone> {
+        let answer = self.ask("player_api.php", &[], "its clock").await?;
+        let answer: Value = answer.json().await.map_err(reqwest::Error::without_url).context("reading its clock")?;
+        Ok(zone(answer.get("server_info").unwrap_or(&Value::Null)))
+    }
+
     /// Writes the TV guide to a file, since it can be larger than the memory.
     pub async fn guide(&self, to: &mut (impl std::io::Write + Send)) -> Result<()> {
         let mut answer = self.ask("xmltv.php", &[], "the guide").await?;
@@ -205,6 +259,26 @@ impl Client {
 }
 
 impl Login {
+    /// What a channel showed for some minutes, from a time in Unix seconds that
+    /// is a whole minute. Contains the password too.
+    pub fn replay(&self, remote_id: &str, from: i64, minutes: i64, zone: &TimeZone) -> Result<String> {
+        let from = Timestamp::from_second(from)?.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d:%H-%M").to_string();
+        self.address(&[
+            "timeshift",
+            &self.username,
+            &self.password,
+            &minutes.to_string(),
+            &from,
+            &format!("{remote_id}.ts"),
+        ])
+    }
+
+    fn address(&self, path: &[&str]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.url).context("source address")?;
+        url.path_segments_mut().map_err(|()| anyhow::anyhow!("source address"))?.pop_if_empty().extend(path);
+        Ok(url.into())
+    }
+
     /// Contains the password: for the player only, never for people or logs.
     pub fn stream(&self, kind: Kind, remote_id: &str, extension: Option<&str>) -> Result<String> {
         let folder = match kind {
@@ -213,13 +287,6 @@ impl Login {
             Kind::Live => "live",
         };
         let file = format!("{remote_id}.{}", extension.unwrap_or(if kind == Kind::Live { "ts" } else { "mkv" }));
-        let mut url = reqwest::Url::parse(&self.url).context("source address")?;
-        url.path_segments_mut().map_err(|()| anyhow::anyhow!("source address"))?.pop_if_empty().extend([
-            folder,
-            &self.username,
-            &self.password,
-            &file,
-        ]);
-        Ok(url.into())
+        self.address(&[folder, &self.username, &self.password, &file])
     }
 }

@@ -37,6 +37,9 @@ export function Mark() {
 }
 
 export const titlePath = (id: string) => `/title/${encodeURIComponent(id)}`
+export const channelPath = (id: string) => `/channel/${encodeURIComponent(id)}`
+
+export const QUALITY = { uhd: '4K', fhd: 'Full HD', hd: 'HD', sd: 'Standard' }
 
 export function playPath(id: string, episode?: { season: number; number: number }, more: { version?: number; at?: number } = {}) {
   const query = new URLSearchParams()
@@ -102,7 +105,7 @@ export function Row({ title, to, children, className = '' }: { title: string; to
   )
 }
 
-export function Choices<T extends string>({ of, value, choose, label }: { of: { id: T; text: string }[]; value: T; choose: (id: T) => void; label: string }) {
+export function Choices<T extends string>({ of, value, choose, label, className = 'choices' }: { of: { id: T; text: string }[]; value: T; choose: (id: T) => void; label: string; className?: string }) {
   const group = useId()
   const chosen = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -111,7 +114,7 @@ export function Choices<T extends string>({ of, value, choose, label }: { of: { 
     if (button && list) list.scrollLeft = button.offsetLeft - (list.clientWidth - button.offsetWidth) / 2
   }, [])
   return (
-    <div className="choices" role="group" aria-label={label}>
+    <div className={className} role="group" aria-label={label}>
       {of.map((c) => (
         <button key={c.id} ref={c.id === value ? chosen : undefined} className="choice" aria-pressed={c.id === value} onClick={() => choose(c.id)}>
           {c.id === value && <motion.span layoutId={group} className="mark" />}

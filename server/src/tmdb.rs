@@ -51,6 +51,30 @@ const GENRES: [(u32, &[&str]); 26] = [
     (10770, &[]),
 ];
 
+/// Countries whose ratings we read, with the language they speak.
+const RATED: [(&str, &str); 9] = [
+    ("FR", "fr"),
+    ("US", "en"),
+    ("GB", "en"),
+    ("DE", "de"),
+    ("ES", "es"),
+    ("IT", "it"),
+    ("NL", "nl"),
+    ("PT", "pt"),
+    ("BR", "pt"),
+];
+
+/// The age a rating stands for: "12A", "TV-14" and "M/12" say it, others are words.
+fn age(rating: &str) -> Option<u8> {
+    let digits: String = rating.chars().filter(char::is_ascii_digit).collect();
+    match rating {
+        "TP" | "U" | "G" | "T" | "L" | "AL" | "TV-Y" | "TV-G" => Some(0),
+        "PG" | "TV-PG" => Some(8),
+        "R" | "TV-MA" => Some(17),
+        _ => digits.parse().ok().filter(|a| *a <= 18),
+    }
+}
+
 pub fn has_genre(ours: &str) -> bool {
     GENRES.iter().any(|(_, words)| words.contains(&ours))
 }
@@ -65,6 +89,9 @@ pub struct About {
     pub english_plot: Option<String>,
     pub image: Option<String>,
     pub adult: bool,
+    /// Made for families, and rated for children wherever it is rated. Ratings
+    /// alone say what is harmless: many quiet dramas are for everyone.
+    pub for_children: bool,
     /// How many people rated it: the well-known titles have many.
     pub votes: u32,
 }
@@ -125,6 +152,45 @@ struct Item {
     alternative_titles: Alternatives,
     #[serde(default)]
     translations: Translations,
+    /// Films and series do not have the same form.
+    #[serde(default, alias = "content_ratings")]
+    release_dates: Ratings,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Ratings {
+    results: Vec<Rating>,
+}
+
+#[derive(Deserialize)]
+struct Rating {
+    iso_3166_1: String,
+    #[serde(default)]
+    rating: String,
+    /// One film has several: cinema, disc...
+    #[serde(default)]
+    release_dates: Vec<Release>,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    #[serde(default)]
+    certification: String,
+}
+
+impl Ratings {
+    /// The strictest of some countries.
+    fn strictest(&self, counts: impl Fn(&str) -> bool) -> Option<u8> {
+        let there = self
+            .results
+            .iter()
+            .filter(|r| RATED.iter().any(|(country, language)| *country == r.iso_3166_1 && counts(language)));
+        there
+            .flat_map(|r| r.release_dates.iter().map(|d| &d.certification).chain([&r.rating]))
+            .filter_map(|r| age(r))
+            .max()
+    }
 }
 
 #[derive(Deserialize)]
@@ -259,6 +325,9 @@ impl Item {
             .map(|p| p.name)
             .take(3)
             .collect();
+        let here = self.release_dates.strictest(|l| l == language);
+        let for_children =
+            genres.contains(&"family") && self.release_dates.strictest(|_| true).is_some_and(|a| a <= 10);
         let plot = filled(self.overview);
         let english_plot = if plot.is_none() { in_language("en", |t| &t.overview) } else { None };
         Known {
@@ -273,11 +342,13 @@ impl Item {
                     cast: self.credits.cast.into_iter().filter(readable).map(|p| p.name).take(10).collect(),
                     director: filled(Some(directors.join(", "))),
                     minutes: self.runtime.filter(|m| *m > 0),
+                    age: here,
                     backdrop: picture(self.backdrop_path),
                 },
                 english_plot,
                 image: picture(self.poster_path),
                 adult: self.adult,
+                for_children,
                 votes: self.vote_count,
             },
         }
@@ -343,7 +414,9 @@ impl Client {
     }
 
     pub async fn about(&self, kind: Kind, id: u32) -> Result<Option<Known>> {
-        let more = ("append_to_response", "credits,alternative_titles,translations");
+        let ratings = if kind == Kind::Movie { "release_dates" } else { "content_ratings" };
+        let more = ("append_to_response", format!("credits,alternative_titles,translations,{ratings}"));
+        let more = (more.0, more.1.as_str());
         let item: Option<Item> = self.ask(&format!("{}/{id}", folder(kind)?), &[more]).await?;
         Ok(item.map(|i| i.into_known(kind, id, &self.language)))
     }

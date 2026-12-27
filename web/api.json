@@ -379,6 +379,61 @@
         }
       }
     },
+    "/api/evening": {
+      "get": {
+        "summary": "The evening programmes of the channels of a country, by title.",
+        "operationId": "evening",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "When the evening starts for this person, in Unix seconds.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Programme"
+                    }
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/favourite": {
       "put": {
         "summary": "Keeps a title for later, or a channel at the front.",
@@ -439,6 +494,15 @@
         "summary": "The genres of films or series, largest first.",
         "operationId": "genres",
         "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "kind",
             "in": "query",
@@ -791,7 +855,7 @@
     },
     "/api/schedule": {
       "get": {
-        "summary": "The programmes of a channel, from a few hours ago.",
+        "summary": "The programmes of a channel, from the first that can be watched again.",
         "operationId": "schedule",
         "parameters": [
           {
@@ -818,10 +882,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Programme"
-                  }
+                  "$ref": "#/components/schemas/Schedule"
                 }
               }
             }
@@ -834,6 +895,15 @@
         "summary": "Films, series and channels, by name or genre.",
         "operationId": "search",
         "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "q",
             "in": "query",
@@ -912,6 +982,46 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/Title"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/search/programmes": {
+      "get": {
+        "summary": "Programmes of the channels, by name.",
+        "operationId": "search_programmes",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words of the name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Showing"
                   }
                 }
               }
@@ -1138,7 +1248,8 @@
         "type": "object",
         "required": [
           "title",
-          "favourite"
+          "favourite",
+          "replay_days"
         ],
         "properties": {
           "favourite": {
@@ -1163,6 +1274,11 @@
                 "type": "null"
               }
             ]
+          },
+          "replay_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days back its programmes can be watched."
           },
           "title": {
             "$ref": "#/components/schemas/Title"
@@ -1198,6 +1314,16 @@
         "type": "object",
         "description": "What a film or series is about.",
         "properties": {
+          "age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From what age, in the country of the server's language.",
+            "default": null,
+            "minimum": 0
+          },
           "backdrop": {
             "type": [
               "string",
@@ -1535,6 +1661,10 @@
           "market"
         ],
         "properties": {
+          "child": {
+            "type": "boolean",
+            "description": "Only sees what is for children."
+          },
           "colour": {
             "type": "integer",
             "format": "int32",
@@ -1568,6 +1698,14 @@
           "streams"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The only account that may use it; everyone if there is none."
+          },
           "market": {
             "type": [
               "string",
@@ -1654,7 +1792,8 @@
           "id",
           "version",
           "address",
-          "at",
+          "quality",
+          "qualities",
           "audio",
           "subtitles"
         ],
@@ -1664,9 +1803,12 @@
             "description": "Where the player finds the HLS playlist."
           },
           "at": {
-            "type": "number",
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double",
-            "description": "Exactly where the playlist starts, in seconds from the beginning: a\nlittle before what was asked, where the picture can start."
+            "description": "Exactly where the playlist starts, counted like `Request::at`: a little\nbefore what was asked, where the picture can start. Nothing for a channel\nthat is watched live."
           },
           "audio": {
             "type": "array",
@@ -1693,6 +1835,16 @@
           "id": {
             "type": "string",
             "description": "To stop it."
+          },
+          "qualities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Quality"
+            },
+            "description": "What the person can choose, best first. \"sd\" also stands for unknown."
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
           },
           "subtitles": {
             "type": "array",
@@ -1891,6 +2043,21 @@
           },
           {
             "type": "object",
+            "description": "No source kept that moment of the channel.",
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "no-replay"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The same player asked for something else meanwhile.",
             "required": [
               "reason"
@@ -1917,10 +2084,12 @@
         ],
         "properties": {
           "at": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Seconds from the beginning.",
-            "minimum": 0
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Where to start. For a film or an episode: seconds from the beginning,\nwhich is the default. For a channel: a past moment in Unix seconds, or\nwhat is on now."
           },
           "audio": {
             "type": [
@@ -1961,6 +2130,17 @@
             "type": "integer",
             "format": "int64"
           },
+          "quality": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quality",
+                "description": "One of `Playing::qualities`, chosen by the person. Also used for what is\nlike `version`, if both are given."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "screen": {
             "oneOf": [
               {
@@ -1980,6 +2160,13 @@
             "format": "int32",
             "description": "For an episode.",
             "minimum": 0
+          },
+          "sound": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A language of the sound chosen by the person, for a version whose tracks\nare not known yet."
           },
           "title": {
             "type": "string"
@@ -2002,6 +2189,17 @@
           "watch"
         ],
         "properties": {
+          "programme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Programme",
+                "description": "On a channel, what it showed at that moment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "$ref": "#/components/schemas/Title"
           },
@@ -2032,6 +2230,48 @@
             "items": {
               "$ref": "#/components/schemas/Title"
             }
+          }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "required": [
+          "programmes",
+          "replay_days"
+        ],
+        "properties": {
+          "programmes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Programme"
+            }
+          },
+          "replay_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days back they can be watched."
+          }
+        }
+      },
+      "Showing": {
+        "type": "object",
+        "description": "A programme found by its name, and the channel that shows it.",
+        "required": [
+          "channel",
+          "replay_days",
+          "programme"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Title"
+          },
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          },
+          "replay_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days back this channel can be watched."
           }
         }
       },
@@ -2067,6 +2307,14 @@
           "refreshing"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The only account that may use it; everyone if there is none."
+          },
           "error": {
             "type": [
               "string",
@@ -2304,6 +2552,10 @@
           "name": {
             "type": "string"
           },
+          "personal": {
+            "type": "boolean",
+            "description": "From a source that is only for this account."
+          },
           "quality": {
             "oneOf": [
               {
@@ -2340,7 +2592,7 @@
       },
       "Watch": {
         "type": "object",
-        "description": "How far a profile got. A film is season 0, number 0.",
+        "description": "How far a profile got. Films and channels are season 0, number 0.",
         "required": [
           "season",
           "number",
@@ -2351,6 +2603,7 @@
           "duration": {
             "type": "integer",
             "format": "int32",
+            "description": "Nothing on a channel, which has no end.",
             "minimum": 0
           },
           "number": {
@@ -2361,7 +2614,7 @@
           "position": {
             "type": "integer",
             "format": "int32",
-            "description": "Seconds.",
+            "description": "Seconds since the beginning; on a channel, the Unix time of the moment.",
             "minimum": 0
           },
           "season": {

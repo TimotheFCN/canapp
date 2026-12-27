@@ -31,7 +31,9 @@ async fn house() -> House {
         // Nobody knows this one.
         ("FR | Vacances chez nous (1925)", 1, None),
     ]);
-    let store = Store::temporary(Rules::default()).unwrap();
+    provider.live.push(("FR | CHAÎNE JEUNESSE HD", "", 0));
+    provider.movies.push(("FR | Le Mécano de la « General » (1926)", 1, Some(961)));
+    let mut store = Store::temporary(Rules::default()).unwrap();
     let source = NewSource {
         name: "first".into(),
         url: start(provider).await,
@@ -39,6 +41,7 @@ async fn house() -> House {
         password: PASSWORD.into(),
         market: None,
         streams: 1,
+        account: None,
     };
     store.save_source(&source).unwrap();
     let store = Catalogue::new(store).unwrap();
@@ -97,18 +100,22 @@ async fn titles_are_described_merged_and_filtered() {
         films.iter().map(|f| (f.name.as_str(), f.versions, f.image.is_some())).collect::<Vec<_>>(),
         [
             ("Le Cabinet du docteur Caligari", 2, true),
+            ("Le Mécano de la « General »", 1, true),
             ("Le Voyage dans la Lune", 2, true),
             ("Metropolis", 3, true),
             ("Nosferatu le vampire", 2, true),
             ("Vacances chez nous", 1, false),
         ]
     );
-    let found = house.get("/api/search?q=trip%20to%20the%20moon").await;
+    let found = house.get("/api/search?profile=1&q=trip%20to%20the%20moon").await;
     assert_eq!(found[0]["name"], "Le Voyage dans la Lune");
     let page = house.get("/api/title?profile=1&id=movie:tmdb:775").await;
     assert_eq!(page["details"]["plot"], "L'histoire de « Le Voyage dans la Lune ».");
     assert_eq!((&page["details"]["director"], &page["details"]["minutes"]), (&json!("Une Réalisatrice"), &json!(15)));
     assert_eq!(page["details"]["genres"], json!(["scifi"]));
+    // For everyone in France, whatever other countries say.
+    assert_eq!(page["details"]["age"], 0);
+    assert_eq!(house.get("/api/title?profile=1&id=movie:tmdb:653").await["details"]["age"], 12);
 
     // The state says that it works, and never the token.
     let state = house.get("/api/metadata").await;
@@ -136,4 +143,49 @@ async fn what_someone_opens_is_asked_once() {
     assert_eq!(seen, [(Some("Titre 1.1"), true), (Some("Titre 1.2"), true), (Some("Partie 1"), false)]);
     let paths = house.asked.paths();
     assert!(paths.iter().filter(|p| *p == "tv/29146").count() <= 3, "{paths:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_only_sees_what_is_for_children() {
+    let house = house().await;
+    let child = |on: bool| json!({"name": "Ana", "colour": 0, "language": "fr", "market": "fr", "child": on});
+    let is_child = async |on: bool| {
+        let sent = house.http.put(format!("{}/api/profiles/1", house.address)).json(&child(on)).send().await.unwrap();
+        assert_eq!(sent.status(), 200);
+    };
+    let names = async |path: &str| -> Vec<String> {
+        let found = house.get(path).await;
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.get("title").unwrap_or(t)["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let films = "/api/search?profile=1&kind=movie";
+    let channels = "/api/channels?profile=1&market=fr";
+    assert!(names(channels).await.len() > 1);
+
+    // Nobody knows yet which films are for children. What a source calls a
+    // channel for children often is not one.
+    is_child(true).await;
+    assert_eq!(names(films).await, [""; 0]);
+    assert_eq!(names(channels).await, [""; 0]);
+
+    // The others are not for families, or not for children in some country, or
+    // have no rating.
+    house.connect(TOKEN, "fr").await;
+    house.until("the search is over", |films| films.iter().any(|f| f.id == "movie:tmdb:962")).await;
+    assert_eq!(names(films).await, ["Metropolis"]);
+    let status = async |id: &str| {
+        let page = house.http.get(format!("{}/api/title?profile=1&id={id}", house.address)).send().await.unwrap();
+        page.status().as_u16()
+    };
+    assert_eq!((status("movie:tmdb:19").await, status("movie:tmdb:653").await), (200, 404));
+    let play = json!({"profile": 1, "title": "movie:tmdb:653", "player": "1", "codecs": ["avc1"]});
+    let refused = house.http.post(format!("{}/api/play", house.address)).json(&play).send().await.unwrap();
+    assert_eq!(refused.status(), 409);
+
+    is_child(false).await;
+    assert_eq!((names(films).await.len(), status("movie:tmdb:653").await), (6, 200));
 }

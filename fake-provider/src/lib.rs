@@ -34,7 +34,7 @@ pub struct Provider {
 /// The streams being delivered, counted as sources do. More than `allowed`
 /// are refused.
 #[derive(Clone, Default)]
-pub struct Connections(Arc<Mutex<Counts>>, Arc<Mutex<HashMap<String, Fault>>>);
+pub struct Connections(Arc<Mutex<Counts>>, Arc<Mutex<HashMap<String, Fault>>>, Arc<Mutex<Vec<(i64, i64)>>>);
 
 /// What can go wrong with a stream, also while it is being watched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ struct Connection(Connections);
 
 impl Connections {
     pub fn allowing(allowed: usize) -> Connections {
-        Connections(Arc::new(Mutex::new(Counts { allowed, ..Default::default() })), Arc::default())
+        Connections(Arc::new(Mutex::new(Counts { allowed, ..Default::default() })), Arc::default(), Arc::default())
     }
 
     pub fn counts(&self) -> Counts {
@@ -69,6 +69,11 @@ impl Connections {
     /// `stream` is "live/1" or "movie/2", in the order of the provider's lists.
     pub fn fail(&self, stream: &str, fault: Fault) {
         self.1.lock().unwrap().insert(stream.to_owned(), fault);
+    }
+
+    /// The past programmes delivered: from when, and how many minutes.
+    pub fn replays(&self) -> Vec<(i64, i64)> {
+        self.2.lock().unwrap().clone()
     }
 
     fn fault(&self, stream: &str) -> Option<Fault> {
@@ -298,6 +303,39 @@ fn guide(p: &Provider) -> String {
     xml + "</tv>"
 }
 
+/// Far from here, and not by whole hours.
+const ZONE: &str = "Asia/Kathmandu";
+
+/// The film as a channel, in bytes.
+const RECORDED_PER_SECOND: u64 = 252_800;
+
+fn asked_byte(headers: &HeaderMap) -> Option<u64> {
+    headers.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?.split('-').next()?.parse().ok()
+}
+
+/// "2026-12-24:20-30", on the clock of this source.
+fn asked_time(text: &str) -> Option<i64> {
+    let time = jiff::civil::DateTime::strptime("%Y-%m-%d:%H-%M", text).ok()?;
+    Some(time.in_tz(ZONE).ok()?.timestamp().as_second())
+}
+
+fn now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().expect("after 1970").as_secs() as i64
+}
+
+/// Every hour of the past week, as sources write it.
+fn past(p: &Provider, channel: &str) -> Value {
+    use base64::Engine;
+    let coded = |text: String| base64::prelude::BASE64_STANDARD.encode(text);
+    let days = channel.parse::<usize>().ok().and_then(|n| p.live.get(n.checked_sub(1)?)).map_or(0, |c| c.2);
+    let hour = now() / 3600 * 3600;
+    let list = (-24 * i64::from(days)..2).map(|i| {
+        json!({"title": coded(format!("Émission passée {}", -i)), "description": coded("Déjà vue.".into()),
+               "start_timestamp": (hour + i * 3600).to_string(), "stop_timestamp": (hour + (i + 1) * 3600).to_string()})
+    });
+    json!({"epg_listings": list.collect::<Vec<_>>()})
+}
+
 /// A film can be read from anywhere; a channel is endless.
 async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(film) = &p.film else { return StatusCode::NOT_FOUND.into_response() };
@@ -306,31 +344,64 @@ async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) ->
     }
     // "/live/<user>/<password>/1.ts"
     let place: Vec<&str> = uri.path().split(['/', '.']).filter(|p| !p.is_empty()).collect();
-    let name = format!("{}/{}", place[0], place[3]);
+    let replay = place[0] == "timeshift";
+    let name = format!("{}/{}", place[0], place[if replay { 5 } else { 3 }]);
     let fault = p.connections.fault(&name);
     if fault == Some(Fault::Gone) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    let mut left = u64::MAX;
+    let (mut left, mut skip, mut kept) = (u64::MAX, 0, None);
+    let pace: &[&str] = if replay { &[] } else { &["-re"] };
+    // Recordings are cut anywhere, and not where a whole picture is.
+    let begin: &[&str] = if replay { &["-ss", "0.6", "-copyinkf"] } else { &[] };
+    if replay {
+        let asked = place[3].parse::<i64>().ok().zip(asked_time(place[4]));
+        let Some((minutes, from)) = asked.filter(|(_, from)| *from < now()) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        // Real ones nearly stop when they are asked for the future.
+        if minutes > (now() - from) / 60 + 1 {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        // What a channel sent does not change, and more comes every second.
+        let size = (minutes * 60).min(now() - from) as u64 * RECORDED_PER_SECOND;
+        kept = Some(size);
+        match asked_byte(&headers) {
+            Some(first) if first >= size => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+            Some(first) => skip = first,
+            None => p.connections.2.lock().unwrap().push((from, minutes)),
+        }
+        left = size - skip;
+    }
     let Some(connection) = p.connections.connect() else { return StatusCode::FORBIDDEN.into_response() };
-    let (status, fields, input): (_, HeaderMap, Box<dyn AsyncRead + Send + Unpin>) = if uri.path().starts_with("/live/")
-    {
+    let channel = replay || place[0] == "live";
+    let (status, fields, input): (_, HeaderMap, Box<dyn AsyncRead + Send + Unpin>) = if channel {
         let mut child = tokio::process::Command::new("ffmpeg")
-            .args(["-v", "quiet", "-re", "-stream_loop", "-1", "-i"])
+            .args(["-v", "quiet"])
+            .args(pace)
+            .args(["-stream_loop", "-1", "-i"])
             .arg(film)
-            .args(["-map", "0:v", "-map", "0:a:0", "-c", "copy", "-f", "mpegts", "-"])
+            .args(["-map", "0:v", "-map", "0:a:0", "-c", "copy"])
+            .args(begin)
+            .args(["-f", "mpegts", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
             .expect("ffmpeg is installed");
         // It ends by itself when nobody reads.
-        (StatusCode::OK, HeaderMap::new(), Box::new(child.stdout.take().expect("piped")))
+        let mut sent = child.stdout.take().expect("piped");
+        tokio::io::copy(&mut (&mut sent).take(skip), &mut tokio::io::sink()).await.expect("endless");
+        match kept {
+            Some(size) if asked_byte(&headers).is_some() => {
+                let span = format!("bytes {skip}-{}/{size}", size - 1).parse().expect("ASCII");
+                (StatusCode::PARTIAL_CONTENT, HeaderMap::from_iter([(header::CONTENT_RANGE, span)]), Box::new(sent))
+            }
+            _ => (StatusCode::OK, HeaderMap::new(), Box::new(sent)),
+        }
     } else {
         let mut file = tokio::fs::File::open(film).await.expect("the film exists");
         let size = file.metadata().await.expect("readable").len();
-        let range = headers
-            .get(header::RANGE)
-            .and_then(|r| r.to_str().ok()?.strip_prefix("bytes=")?.split('-').next()?.parse().ok());
+        let range = asked_byte(&headers);
         let from: u64 = range.unwrap_or(0).min(size);
         if fault == Some(Fault::Half) {
             if from >= size / 2 {
@@ -372,7 +443,11 @@ async fn player_api(State(p): State<Arc<Provider>>, Query(q): Query<HashMap<Stri
         return Json(json!({"user_info": {"auth": 0}})).into_response();
     }
     let action = field("action");
-    let body = answer(&p, action);
+    let body = match action {
+        "" => json!({"user_info": {"auth": 1}, "server_info": {"timezone": ZONE, "timestamp_now": now()}}),
+        "get_simple_data_table" => past(&p, field("stream_id")),
+        _ => answer(&p, action),
+    };
     if p.broken == Some(action) {
         let text = body.to_string();
         return text[..text.len() / 2].to_owned().into_response();

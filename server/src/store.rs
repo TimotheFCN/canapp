@@ -9,12 +9,13 @@ use crate::secret::Safe;
 use crate::text;
 use crate::tmdb;
 use anyhow::{Context, Result, bail};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 use utoipa::ToSchema;
@@ -23,6 +24,7 @@ const SCHEMA: &str = "
 CREATE TABLE source (
     id        INTEGER PRIMARY KEY,
     name      TEXT NOT NULL UNIQUE,
+    account_id INTEGER REFERENCES account(id) ON DELETE CASCADE, -- who it is for; NULL: everyone
     market    TEXT,                  -- for names that do not say
     login     BLOB,                  -- xtream::Login, encrypted; NULL: imported from a file
     streams   INTEGER NOT NULL DEFAULT 1, -- allowed at the same time
@@ -45,13 +47,18 @@ CREATE TABLE answer (
     episodes TEXT NOT NULL           -- [entry::Episode]
 );
 CREATE TABLE programme (
+    id        INTEGER PRIMARY KEY,
     source_id INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
     guide     TEXT NOT NULL,
     start     INTEGER NOT NULL,
     stop      INTEGER NOT NULL,
     data      TEXT NOT NULL,         -- entry::Programme
-    PRIMARY KEY (guide, start, source_id)
-) WITHOUT ROWID;
+    UNIQUE (guide, start, source_id)
+);
+CREATE VIRTUAL TABLE programme_search
+    USING fts5 (name, content = '', contentless_delete = 1, detail = none, tokenize = \"unicode61 remove_diacritics 0\");
+CREATE TRIGGER programme_gone AFTER DELETE ON programme
+    BEGIN DELETE FROM programme_search WHERE rowid = old.id; END;
 CREATE TABLE setting (
     name  TEXT PRIMARY KEY,
     value BLOB NOT NULL              -- encrypted
@@ -104,11 +111,14 @@ CREATE TABLE title (
     added    INTEGER NOT NULL,
     position INTEGER NOT NULL,       -- the order chosen by the sources
     details  TEXT NOT NULL,          -- entry::Details
+    shared   INTEGER NOT NULL,       -- some version is for everyone
+    children INTEGER NOT NULL,       -- known to be for them; channels never are
     votes    INTEGER NOT NULL,       -- how well known it is
     versions INTEGER NOT NULL
 );
 CREATE INDEX title_recent ON title (kind, event, year DESC, added DESC);
 CREATE INDEX title_name ON title (kind, event, key);
+CREATE INDEX title_guide ON title (guide) WHERE guide IS NOT NULL;
 CREATE TABLE title_genre (
     genre TEXT NOT NULL,
     title INTEGER NOT NULL REFERENCES title(rowid) ON DELETE CASCADE,
@@ -118,11 +128,12 @@ CREATE INDEX genre_title ON title_genre (title);
 CREATE TABLE version (
     entry_id INTEGER PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE,
     title_id TEXT NOT NULL,
+    owner    INTEGER,                -- the account of its source
     data     TEXT NOT NULL,          -- Version
     rank     INTEGER NOT NULL
 );
 CREATE INDEX version_title ON version (title_id, rank);
-CREATE VIRTUAL TABLE title_search USING fts5 (names, tokenize = \"unicode61 remove_diacritics 0\");
+CREATE VIRTUAL TABLE title_search USING fts5 (names, people, tokenize = \"unicode61 remove_diacritics 0\");
 
 CREATE TABLE account (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -148,6 +159,7 @@ CREATE TABLE profile (
     colour   INTEGER NOT NULL,       -- index in the apps' palette
     language TEXT NOT NULL,          -- of the interface
     market   TEXT NOT NULL,          -- whose channels come first
+    child    INTEGER NOT NULL,       -- only sees what is for children
     original INTEGER NOT NULL        -- prefers the original sound
 );
 -- entry_id remembers what was played, to find the title again if better
@@ -173,6 +185,25 @@ CREATE TABLE favourite (
 PRAGMA user_version = 1;
 ";
 
+/// On the connection that reads, these names stand for what the viewer may see,
+/// so that no question can forget it. The server itself sees everything.
+const VIEWS: &str = "
+CREATE TEMP VIEW version AS SELECT * FROM main.version v
+    WHERE (viewer() IS NULL OR owner IS NULL OR owner = viewer())
+        AND (NOT child() OR EXISTS (SELECT 1 FROM main.title t WHERE t.id = v.title_id AND t.children));
+CREATE TEMP VIEW title AS SELECT * FROM main.title t
+    WHERE (viewer() IS NULL OR shared
+        OR EXISTS (SELECT 1 FROM main.version v WHERE v.title_id = t.id AND v.owner = viewer()))
+        AND (NOT child() OR children);
+";
+
+/// Who asks: some titles are not for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewer {
+    pub account: i64,
+    pub child: bool,
+}
+
 /// Below this share of its previous size, a new catalogue is suspicious.
 const MIN_KEPT: f64 = 0.5;
 /// Small catalogues can legitimately change a lot.
@@ -182,9 +213,13 @@ pub struct Store {
     pub(crate) db: Connection,
     pub(crate) rules: Arc<Rules>,
     pub(crate) safe: Safe,
+    /// On the connection that reads.
+    viewer: Arc<Mutex<Option<Viewer>>>,
     /// Of a temporary catalogue, deleted after everyone who uses it.
     folder: Option<Arc<TempDir>>,
 }
+
+pub(crate) const DAY: i64 = 24 * 3600;
 
 pub fn now() -> i64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64)
@@ -195,6 +230,9 @@ pub fn now() -> i64 {
 pub struct Version {
     pub id: i64,
     pub source: String,
+    /// From a source that is only for this account.
+    #[serde(default)]
+    pub personal: bool,
     pub name: String,
     pub category: Option<String>,
     pub market: Option<String>,
@@ -267,6 +305,7 @@ pub(crate) fn json<T: DeserializeOwned>(s: &str) -> Result<T> {
 struct Row {
     entry_id: i64,
     source: String,
+    owner: Option<i64>,
     entry: Entry,
     facts: Facts,
     /// Measured length.
@@ -279,6 +318,7 @@ pub(crate) struct Shown {
     pub year: Option<u16>,
     image: Option<String>,
     adult: bool,
+    for_children: bool,
     votes: u32,
     details: Details,
     genres: BTreeSet<String>,
@@ -295,6 +335,7 @@ impl Shown {
                     year: r.get(2)?,
                     image: r.get(3)?,
                     adult: r.get(4)?,
+                    for_children: false,
                     votes: r.get(5)?,
                     details: Details::default(),
                     genres: BTreeSet::new(),
@@ -316,6 +357,7 @@ impl Shown {
         self.year = known.year.or(self.year);
         self.image = about.image.clone().or(self.image.take());
         self.adult |= about.adult;
+        self.for_children = about.for_children;
         self.votes = about.votes;
         let mut details = about.details.clone();
         details.complete_with(&self.details);
@@ -327,9 +369,17 @@ impl Shown {
         }
     }
 
-    pub fn save(&self, tx: &Transaction, rowid: i64) -> Result<()> {
+    /// `names` are found by a search, besides those that the title had.
+    pub fn save(&self, tx: &Transaction, rowid: i64, names: impl IntoIterator<Item = String>) -> Result<()> {
+        let names: Vec<String> = names.into_iter().collect();
+        let people: Vec<String> = self.details.people().map(text::key).collect();
         tx.prepare_cached(
-            "UPDATE title SET name = ?2, key = ?3, year = ?4, image = ?5, adult = ?6, votes = ?7, details = ?8
+            "INSERT OR REPLACE INTO title_search (rowid, names, people)
+             VALUES (?1, coalesce((SELECT names || ' | ' FROM title_search WHERE rowid = ?1), '') || ?2, ?3)",
+        )?
+        .execute(params![rowid, names.join(" | "), people.join(" | ")])?;
+        tx.prepare_cached(
+            "UPDATE title SET name = ?2, key = ?3, year = ?4, image = ?5, adult = ?6, votes = ?7, details = ?8, children = ?9
              WHERE rowid = ?1",
         )?
         .execute(params![
@@ -340,7 +390,8 @@ impl Shown {
             self.image,
             self.adult,
             self.votes,
-            serde_json::to_string(&self.details)?
+            serde_json::to_string(&self.details)?,
+            self.for_children && !self.adult
         ])?;
         tx.prepare_cached("DELETE FROM title_genre WHERE title = ?1")?.execute([rowid])?;
         let mut put = tx.prepare_cached("INSERT INTO title_genre (genre, title) VALUES (?1, ?2)")?;
@@ -367,6 +418,14 @@ impl Store {
     pub fn reader(&self) -> Result<Store> {
         let path = self.db.path().context("the catalogue has no file")?;
         let reader = Self::prepare(Path::new(path), self.rules.clone(), self.safe.clone(), self.folder.clone())?;
+        let viewer = reader.viewer.clone();
+        let flags = FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS;
+        let child = viewer.clone();
+        reader.db.create_scalar_function("viewer", 0, flags, move |_| Ok(viewer.lock().unwrap().map(|v| v.account)))?;
+        reader
+            .db
+            .create_scalar_function("child", 0, flags, move |_| Ok(child.lock().unwrap().is_some_and(|v| v.child)))?;
+        reader.db.execute_batch(VIEWS)?;
         reader.db.pragma_update(None, "query_only", true)?;
         Ok(reader)
     }
@@ -382,7 +441,12 @@ impl Store {
             1 => {}
             v => bail!("this catalogue was made by a newer version ({v})"),
         }
-        Ok(Store { db, rules, safe, folder })
+        Ok(Store { db, rules, safe, viewer: Arc::default(), folder })
+    }
+
+    /// Who the next answers are for: someone, or the server itself.
+    pub(crate) fn read_for(&self, viewer: Option<Viewer>) {
+        *self.viewer.lock().unwrap() = viewer;
     }
 
     /// Makes `entries` the current content of a source, all or nothing. The
@@ -489,8 +553,7 @@ impl Store {
 
     pub fn search(&self, search: Search) -> Result<Vec<Title>> {
         let key = text::key(search.text);
-        // Every word must be there; each may be the start of a longer one.
-        let query = key.split_whitespace().map(|w| format!("\"{w}\"*")).collect::<Vec<_>>().join(" ");
+        let query = text::query(&key);
         let kind = search.kind.map(Kind::as_str);
         let filter = "NOT t.adult AND (?1 IS NULL OR t.kind = ?1) AND (?2 IS NULL OR t.event = ?2)
              AND (?8 IS NULL OR EXISTS (SELECT 1 FROM title_genre g WHERE g.title = t.rowid AND g.genre = ?8))";
@@ -506,11 +569,14 @@ impl Store {
             };
             format!("FROM title t WHERE {filter} AND ?6 = '' AND ?7 = '' ORDER BY {home}, {order} LIMIT ?4 OFFSET ?5")
         } else {
-            // The exact name, then names starting with the words, then the rest.
+            // The exact name, then names starting with the words, other names,
+            // and what people of that name made.
             format!(
                 "FROM title_search s JOIN title t ON t.rowid = s.rowid
                  WHERE title_search MATCH ?6 AND {filter}
-                 ORDER BY {home}, t.key <> ?7, substr(t.key, 1, length(?7)) <> ?7, t.votes DESC, t.versions DESC,
+                 ORDER BY {home}, t.key <> ?7, substr(t.key, 1, length(?7)) <> ?7,
+                     t.rowid NOT IN (SELECT rowid FROM title_search WHERE title_search MATCH 'names : (' || ?6 || ')'),
+                     t.votes DESC, t.versions DESC,
                      bm25(title_search), t.year DESC, t.key
                  LIMIT ?4 OFFSET ?5"
             )
@@ -585,7 +651,7 @@ fn better_first(a: &Version, b: &Version) -> std::cmp::Ordering {
     rank(b).cmp(&rank(a)).then_with(|| (&a.source, &a.name).cmp(&(&b.source, &b.name)))
 }
 
-fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
+pub(crate) fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
     let reference: Reference = {
         let mut reference = Reference::default();
         let mut stmt = tx.prepare("SELECT kind, tmdb, data FROM known")?;
@@ -628,7 +694,7 @@ fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
 
 fn load(tx: &Transaction, kind: Kind, rules: &Rules) -> Result<Vec<Row>> {
     let mut stmt = tx.prepare(
-        "SELECT e.id, s.name, s.market, e.data, a.details, m.seconds FROM entry e JOIN source s ON s.id = e.source_id
+        "SELECT e.id, s.name, s.market, e.data, a.details, m.seconds, s.account_id FROM entry e JOIN source s ON s.id = e.source_id
          LEFT JOIN answer a ON a.entry_id = e.id LEFT JOIN measured m ON m.entry_id = e.id WHERE e.kind = ?1 ORDER BY e.id",
     )?;
     let mut rows = stmt.query([kind.as_str()])?;
@@ -642,7 +708,14 @@ fn load(tx: &Transaction, kind: Kind, rules: &Rules) -> Result<Vec<Row>> {
         }
         let market: Option<String> = r.get(2)?;
         if let Reading::Item(facts) = read::read(&entry, rules, market.as_deref()) {
-            out.push(Row { entry_id: r.get(0)?, source: r.get(1)?, entry, facts, seconds: r.get(5)? });
+            out.push(Row {
+                entry_id: r.get(0)?,
+                source: r.get(1)?,
+                owner: r.get(6)?,
+                entry,
+                facts,
+                seconds: r.get(5)?,
+            });
         }
     }
     Ok(out)
@@ -655,11 +728,11 @@ fn save(tx: &Transaction, kind: Kind, rows: &[Row], matches: &[Match], reference
         groups.entry(&m.identity).or_default().push(i);
     }
     let mut put_title = tx.prepare(
-        "INSERT INTO title (id, kind, name, key, year, market, event, adult, guide, added, position, details, votes, versions)
-         VALUES (?1, ?2, '', '', NULL, ?3, ?4, 0, ?5, ?6, ?7, '', 0, ?8)",
+        "INSERT INTO title (id, kind, name, key, year, market, event, adult, guide, added, position, details, shared, children, votes, versions)
+         VALUES (?1, ?2, '', '', NULL, ?3, ?4, 0, ?5, ?6, ?7, '', ?8, 0, 0, ?9)",
     )?;
-    let mut put_search = tx.prepare("INSERT INTO title_search (rowid, names) VALUES (?1, ?2)")?;
-    let mut put_version = tx.prepare("INSERT INTO version (entry_id, title_id, data, rank) VALUES (?1, ?2, ?3, ?4)")?;
+    let mut put_version =
+        tx.prepare("INSERT INTO version (entry_id, title_id, owner, data, rank) VALUES (?1, ?2, ?3, ?4, ?5)")?;
 
     for (identity, members) in groups {
         let known = match identity {
@@ -685,6 +758,7 @@ fn save(tx: &Transaction, kind: Kind, rows: &[Row], matches: &[Match], reference
             year: most(&|r| Some(r.facts.year?.to_string())).and_then(|y| y.parse().ok()),
             image: most(&|r| r.entry.image.clone()),
             adult: members.iter().any(|&i| rows[i].facts.adult),
+            for_children: false,
             votes: 0,
             details,
             genres: naming.iter().flat_map(|r| &r.facts.genres).cloned().collect(),
@@ -701,13 +775,13 @@ fn save(tx: &Transaction, kind: Kind, rows: &[Row], matches: &[Match], reference
             guide,
             members.iter().filter_map(|&i| rows[i].entry.added).min().unwrap_or(0),
             members.iter().map(|&i| rows[i].entry_id).min(),
+            members.iter().any(|&i| rows[i].owner.is_none()),
             members.len(),
         ])?;
         let rowid = tx.last_insert_rowid();
-        shown.save(tx, rowid)?;
         let mut names: BTreeSet<String> = members.iter().map(|&i| rows[i].facts.key.clone()).collect();
         names.extend(known.iter().flat_map(|k| &k.titles).map(|t| text::key(t)));
-        put_search.execute(params![rowid, names.into_iter().collect::<Vec<_>>().join(" | ")])?;
+        shown.save(tx, rowid, names)?;
 
         let minutes = known.and_then(|k| k.about.details.minutes);
         let doubt = |i: usize| {
@@ -716,8 +790,10 @@ fn save(tx: &Transaction, kind: Kind, rows: &[Row], matches: &[Match], reference
         };
         let mut versions: Vec<Version> = members.iter().map(|&i| version(&rows[i], doubt(i))).collect();
         versions.sort_by(|a, b| better_first(a, b).then(a.id.cmp(&b.id)));
+        let owner: HashMap<i64, i64> =
+            members.iter().filter_map(|&i| Some((rows[i].entry_id, rows[i].owner?))).collect();
         for (rank, v) in versions.iter().enumerate() {
-            put_version.execute(params![v.id, id, serde_json::to_string(v)?, rank])?;
+            put_version.execute(params![v.id, id, owner.get(&v.id), serde_json::to_string(v)?, rank])?;
         }
     }
     Ok(())
@@ -730,6 +806,7 @@ fn version(row: &Row, doubt: Option<Doubt>) -> Version {
     Version {
         id: row.entry_id,
         source: row.source.clone(),
+        personal: row.owner.is_some(),
         name: row.entry.name.clone(),
         category: row.entry.category.clone(),
         market: row.facts.market.clone(),

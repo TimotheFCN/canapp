@@ -30,9 +30,13 @@ export function Settings() {
     void client.invalidateQueries({ queryKey: ['devices'] })
   }
 
+  const change = () => {
+    void go('/')
+    leave()
+  }
   const removeProfile = async () => {
     await need(api.DELETE('/api/profiles/{id}', { params: { path: { id: profile.id } } }))
-    leave()
+    change()
     await client.invalidateQueries({ queryKey: ['profiles'] })
   }
   const signOut = async (device: Device) => {
@@ -48,7 +52,7 @@ export function Settings() {
     <div className="page settings">
       <div className="page-top">
         <h1>{t.settings}</h1>
-        {account.kind === 'shared' && <button className="button" onClick={leave}><UsersRound />{t.switchProfile}</button>}
+        {account.kind === 'shared' && <button className="button" onClick={change}><UsersRound />{t.switchProfile}</button>}
       </div>
       {account.kind === 'admin' && (
         <Link to="/admin" viewTransition className="way-in">
@@ -61,6 +65,7 @@ export function Settings() {
         <h2>{t.editProfile}</h2>
         <ProfileForm
           key={profile.id}
+          account={account}
           profile={profile}
           done={() => setSaved(true)}
           button={

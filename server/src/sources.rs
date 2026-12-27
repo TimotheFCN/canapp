@@ -1,12 +1,13 @@
 //! The subscriptions and files the catalogue comes from.
 
 use crate::entry::{Details, Episode, Kind, Programme};
-use crate::store::{Store, json, kind_of, now};
+use crate::store::{DAY, Store, json, kind_of, now, rebuild};
+use crate::text;
 use crate::xtream::Login;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 
 #[derive(Clone, Deserialize, ToSchema)]
@@ -19,12 +20,17 @@ pub struct NewSource {
     pub market: Option<String>,
     /// Streams the subscription allows at the same time.
     pub streams: u8,
+    /// The only account that may use it; everyone if there is none.
+    #[serde(default)]
+    pub account: Option<i64>,
 }
 
 /// Never contains the login.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct Source {
     pub name: String,
+    /// The only account that may use it; everyone if there is none.
+    pub account: Option<i64>,
     pub market: Option<String>,
     pub streams: u8,
     /// Imported from a file, it can be browsed but not played.
@@ -51,6 +57,17 @@ fn place(source: &str) -> String {
     format!("source {source}")
 }
 
+fn put_programme(tx: &Transaction, source: i64, p: &Programme) -> Result<()> {
+    let mut put = tx.prepare_cached(
+        "INSERT OR IGNORE INTO programme (source_id, guide, start, stop, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    if put.execute(params![source, p.guide, p.start, p.stop, serde_json::to_string(p)?])? > 0 {
+        tx.prepare_cached("INSERT INTO programme_search (rowid, name) VALUES (?1, ?2)")?
+            .execute(params![tx.last_insert_rowid(), text::key(&p.title)])?;
+    }
+    Ok(())
+}
+
 impl Store {
     fn read_login(&self, source: &str, sealed: Option<Vec<u8>>) -> Result<Option<Login>> {
         sealed.map(|s| json(&self.safe.read(&place(source), &s)?)).transpose()
@@ -61,6 +78,7 @@ impl Store {
         let sources = stmt.query_map([], |r| {
             Ok(Source {
                 name: r.get("name")?,
+                account: r.get("account_id")?,
                 market: r.get("market")?,
                 streams: r.get("streams")?,
                 playable: r.get::<_, Option<Vec<u8>>>("login")?.is_some(),
@@ -72,7 +90,7 @@ impl Store {
         Ok(sources.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn save_source(&self, s: &NewSource) -> Result<()> {
+    pub fn save_source(&mut self, s: &NewSource) -> Result<()> {
         let name = s.name.trim();
         let login = Login {
             url: s.url.trim().to_owned(),
@@ -80,11 +98,19 @@ impl Store {
             password: s.password.clone(),
         };
         let login = self.safe.seal(&place(name), &serde_json::to_string(&login)?)?;
-        self.db.execute(
-            "INSERT INTO source (name, market, login, streams) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (name) DO UPDATE SET market = ?2, login = ?3, streams = ?4",
-            params![name, s.market, login, s.streams.max(1)],
+        let tx = self.db.transaction()?;
+        let owner = "SELECT account_id FROM source WHERE name = ?1";
+        let before: Option<Option<i64>> = tx.query_row(owner, [name], |r| r.get(0)).optional()?;
+        tx.execute(
+            "INSERT INTO source (name, market, login, streams, account_id) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (name) DO UPDATE SET market = ?2, login = ?3, streams = ?4, account_id = ?5",
+            params![name, s.market, login, s.streams.max(1), s.account],
         )?;
+        // What it already brought changes hands at once.
+        if before.is_some_and(|b| b != s.account) {
+            rebuild(&tx, &self.rules)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -165,17 +191,47 @@ impl Store {
         Ok(stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Replaces the past of one guide with what a source remembers of it.
+    pub fn set_past(&mut self, guide: &str, programmes: &[Programme]) -> Result<()> {
+        let past = || programmes.iter().filter(|p| p.stop <= now());
+        let Some(first) = past().map(|p| p.start).min() else { return Ok(()) };
+        let tx = self.db.transaction()?;
+        // The one source whose programmes are shown for this guide.
+        let source: Option<i64> =
+            tx.query_row("SELECT min(source_id) FROM programme WHERE guide = ?1", [guide], |r| r.get(0))?;
+        let Some(source) = source else { return Ok(()) };
+        tx.execute(
+            "DELETE FROM programme WHERE guide = ?1 AND source_id = ?2 AND start >= ?3 AND stop <= ?4",
+            params![guide, source, first, now()],
+        )?;
+        for p in past() {
+            put_programme(&tx, source, p)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces what a source announces. What it no longer says of the past
+    /// stays, for as long as the channel can be watched again.
     pub fn set_guide(&mut self, source: &str, programmes: &[Programme]) -> Result<()> {
+        let mut first: HashMap<&str, i64> = HashMap::new();
+        for p in programmes {
+            first.entry(&p.guide).and_modify(|f| *f = p.start.min(*f)).or_insert(p.start);
+        }
         let tx = self.db.transaction()?;
         let id: i64 = tx.query_row("SELECT id FROM source WHERE name = ?1", [source], |r| r.get(0))?;
-        tx.execute("DELETE FROM programme WHERE source_id = ?1", [id])?;
-        {
-            let mut put = tx.prepare(
-                "INSERT OR IGNORE INTO programme (source_id, guide, start, stop, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for p in programmes {
-                put.execute(params![id, p.guide, p.start, p.stop, serde_json::to_string(p)?])?;
-            }
+        tx.execute(
+            "DELETE FROM programme WHERE source_id = ?1 AND (stop > ?2 OR NOT EXISTS
+                 (SELECT 1 FROM title t JOIN version v ON v.title_id = t.id
+                  WHERE t.guide = programme.guide AND v.data ->> 'catchup_days' * ?3 > ?2 - start))",
+            params![id, now(), DAY],
+        )?;
+        for (guide, first) in first {
+            tx.prepare_cached("DELETE FROM programme WHERE source_id = ?1 AND guide = ?2 AND stop > ?3")?
+                .execute(params![id, guide, first])?;
+        }
+        for p in programmes {
+            put_programme(&tx, id, p)?;
         }
         tx.commit()?;
         Ok(())

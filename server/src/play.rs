@@ -1,27 +1,24 @@
 //! Playing: choosing a version, respecting the streams each source allows, and
-//! giving browsers something they understand.
-//!
-//! The picture is never converted, only the sound, so a small computer is
-//! enough.
+//! trying another one when it fails.
 
 use crate::catalogue::Shared;
 use crate::entry::Kind;
 use crate::refresh::Refresher;
-use crate::relay::Relay;
-use crate::rules::{Purpose, Quality, Rules};
+use crate::relay::{Address, Relay, Sent};
+use crate::rules::{Purpose, Quality};
 use crate::sources::Origin;
-use crate::store::Version;
-use crate::text;
+use crate::store::{DAY, Version, Viewer, now};
+use crate::tools::{Cut, END, Media, PLAYLIST, Start, Track, beginning, look_at, part_number, parts, repackage};
+use crate::xtream::{Client, Login};
 use anyhow::{Context, Result, bail};
+use jiff::tz::TimeZone;
 use rand::distr::{Alphanumeric, SampleString};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
@@ -32,13 +29,20 @@ pub struct Request {
     /// For an episode.
     pub season: Option<u16>,
     pub number: Option<u16>,
-    /// Seconds from the beginning.
-    #[serde(default)]
-    pub at: u32,
+    /// Where to start. For a film or an episode: seconds from the beginning,
+    /// which is the default. For a channel: a past moment in Unix seconds, or
+    /// what is on now.
+    pub at: Option<i64>,
     /// Chosen by the person; otherwise the best one is.
     pub version: Option<i64>,
+    /// One of `Playing::qualities`, chosen by the person. Also used for what is
+    /// like `version`, if both are given.
+    pub quality: Option<Quality>,
     /// An audio track of `Playing::audio`.
     pub audio: Option<usize>,
+    /// A language of the sound chosen by the person, for a version whose tracks
+    /// are not known yet.
+    pub sound: Option<String>,
     /// What the device can show: "h264", "hevc", "av1"...
     pub codecs: Vec<String>,
     /// The highest useful quality for the screen.
@@ -52,30 +56,21 @@ pub struct Request {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
-pub struct Track {
-    /// Its number in the file.
-    pub index: usize,
-    /// Two letters if known, such as "fr".
-    pub language: Option<String>,
-    /// The market it is made for, if the file says: Canadian French is "ca".
-    pub market: Option<String>,
-    pub purpose: Purpose,
-    /// As written in the file, often technical.
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct Playing {
     /// To stop it.
     pub id: String,
     pub version: i64,
     /// Where the player finds the HLS playlist.
     pub address: String,
-    /// Exactly where the playlist starts, in seconds from the beginning: a
-    /// little before what was asked, where the picture can start.
-    pub at: f64,
+    /// Exactly where the playlist starts, counted like `Request::at`: a little
+    /// before what was asked, where the picture can start. Nothing for a channel
+    /// that is watched live.
+    pub at: Option<f64>,
     /// Unknown for a channel.
     pub duration: Option<u32>,
+    pub quality: Quality,
+    /// What the person can choose, best first. "sd" also stands for unknown.
+    pub qualities: Vec<Quality>,
     pub audio: Vec<Track>,
     pub audio_playing: Option<usize>,
     /// Each at `subtitles-<index>.vtt`, next to the playlist. Their times count
@@ -96,23 +91,16 @@ pub enum Refusal {
     Unsupported,
     /// The title comes from a file, not from a subscription.
     NotPlayable,
+    /// No source kept that moment of the channel.
+    NoReplay,
     /// The same player asked for something else meanwhile.
     Replaced,
-}
-
-#[derive(Debug, Clone)]
-struct Media {
-    video: usize,
-    codec: String,
-    audio: Vec<Track>,
-    subtitles: Vec<Track>,
-    duration: Option<u32>,
 }
 
 struct Stream {
     source: String,
     version: i64,
-    live: bool,
+    start: Start,
     folder: PathBuf,
     stop: CancellationToken,
     /// The connection to the source is closed.
@@ -120,13 +108,14 @@ struct Stream {
     media: tokio::sync::OnceCell<Option<Media>>,
     /// The source refuses to go on.
     lost: Arc<AtomicBool>,
-    /// Where a film starts, in seconds from the beginning, once there is a picture.
+    /// `Playing::at`, once there is a picture.
     at: tokio::sync::OnceCell<f64>,
     /// The number of the last part a viewer asked for.
     watched: AtomicU32,
 }
 
-struct Viewer {
+/// Someone in front of a stream.
+struct Spectator {
     stream: Arc<Stream>,
     name: String,
     player: String,
@@ -144,13 +133,15 @@ enum Reserved {
 
 #[derive(Default)]
 struct State {
-    viewers: HashMap<String, Viewer>,
+    viewers: HashMap<String, Spectator>,
     /// Every stream that may still have a connection to its source.
     streams: Vec<Arc<Stream>>,
     /// The latest request of each player. The numbers never go back.
     requests: HashMap<String, u64>,
     asked: u64,
     media: HashMap<(i64, String), Media>,
+    /// The clocks of the sources, by address.
+    zones: HashMap<String, TimeZone>,
     /// When versions failed.
     failures: HashMap<i64, Instant>,
 }
@@ -168,7 +159,8 @@ const GONE_AFTER: Duration = Duration::from_secs(100);
 const START_WITHIN: Duration = Duration::from_secs(25);
 /// The same while there are other versions to try.
 const START_SOON: Duration = Duration::from_secs(12);
-/// The same for a version that failed lately.
+/// The same for a version that failed lately, and for the past of a channel: it
+/// comes at once or was not kept.
 const START_AGAIN: Duration = Duration::from_secs(8);
 /// Trying more versions for longer would only make the person wait.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
@@ -178,13 +170,7 @@ const FAILURE_COUNTS: Duration = Duration::from_secs(10 * 60);
 /// A channel has failed when nothing comes for so long, or for three times the
 /// length of its parts. By then, the picture stands still.
 const SILENT_AFTER: Duration = Duration::from_secs(6);
-/// The tools otherwise study a channel for five seconds before starting.
-const LOOK_BRIEFLY: [&str; 4] = ["-analyzeduration", "700000", "-probesize", "2000000"];
-const SEGMENT_SECONDS: u32 = 2;
 const AHEAD_SECONDS: f64 = 120.0;
-/// How far back a channel can be rewound.
-const REWIND_SECONDS: u32 = 30 * 60;
-
 fn new_id() -> String {
     Alphanumeric.sample_string(&mut rand::rng(), 24)
 }
@@ -199,9 +185,13 @@ fn suits(v: &Version, market: &str, original: bool) -> impl Ord + use<> {
     )
 }
 
+fn quality(v: &Version) -> Quality {
+    v.quality.unwrap_or(Quality::Sd)
+}
+
 /// The best picture for this screen comes first.
 fn picture(v: &Version, screen: Quality) -> impl Ord + use<> {
-    let quality = v.quality.unwrap_or(Quality::Sd);
+    let quality = quality(v);
     (
         // Too large only costs bandwidth, too small is ugly.
         quality > screen,
@@ -212,24 +202,11 @@ fn picture(v: &Version, screen: Quality) -> impl Ord + use<> {
     )
 }
 
-const PLAYLIST: &str = "index.m3u8";
-/// Written by FFmpeg: when they are in the film.
-const FIRST_PICTURE: &str = "first-picture.txt";
-const FIRST_SOUND: &str = "first-sound.txt";
-const END: &str = "#EXT-X-ENDLIST";
-
-/// The parts in a playlist: their number, and the length the film gives them.
-fn parts(list: &str) -> impl Iterator<Item = (u32, f64)> {
-    let mut length = 0.0;
-    list.lines().filter_map(move |line| {
-        if let Some(seconds) = line.strip_prefix("#EXTINF:") {
-            length = seconds.trim_end_matches(',').parse().unwrap_or(0.0);
-        }
-        part_number(line).map(|number| (number, length))
-    })
-}
-
 impl Stream {
+    fn past(&self) -> bool {
+        matches!(self.start, Start::Past(_))
+    }
+
     /// Received but not watched yet.
     fn seconds_ahead(&self) -> f64 {
         let watched = self.watched.load(Ordering::Relaxed);
@@ -243,13 +220,17 @@ impl Stream {
         let path = self.folder.join(PLAYLIST);
         let list = std::fs::read_to_string(&path).ok()?;
         let over = self.closed.is_cancelled() || self.lost.load(Ordering::Relaxed);
-        if self.live {
+        if let Start::Live = self.start {
             let usual = parts(&list).map(|(_, length)| length).fold(0.0, f64::max);
             let patience = SILENT_AFTER.max(Duration::from_secs_f64(usual * 3.0));
             let silent = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().is_ok_and(|t| t > patience);
             return (!over && !silent).then_some(list);
         }
         let ended = list.contains(END);
+        // The player asks for what follows.
+        if self.past() && ended && !self.lost.load(Ordering::Relaxed) {
+            return Some(list);
+        }
         let received = self.at.get().unwrap_or(&0.0) + parts(&list).map(|(_, length)| length).sum::<f64>();
         let whole = match self.media.get().and_then(|m| m.as_ref()?.duration) {
             // The end of the picture is not exactly that of the file.
@@ -264,10 +245,6 @@ impl Stream {
         let last = parts(&list).last().map_or(0, |(number, _)| number);
         (self.watched.load(Ordering::Relaxed) < last).then(|| list.replace(END, ""))
     }
-}
-
-fn part_number(name: &str) -> Option<u32> {
-    name.strip_prefix("part-")?.strip_suffix(".m4s")?.parse().ok()
 }
 
 impl Players {
@@ -303,7 +280,13 @@ impl Players {
         }
     }
 
-    pub async fn play(&self, request: Request, refresher: &Refresher) -> Result<Result<Playing, Refusal>> {
+    /// Plays with the sources that this person may use, their own first.
+    pub async fn play(
+        &self,
+        viewer: Viewer,
+        request: Request,
+        refresher: &Refresher,
+    ) -> Result<Result<Playing, Refusal>> {
         let (number, previous) = {
             let mut state = self.state.lock().unwrap();
             state.asked += 1;
@@ -319,22 +302,51 @@ impl Players {
             || self.state.lock().unwrap().requests.get(&request.player).is_some_and(|latest| *latest > number);
         // The page of the series may never have been opened: a bookmark, or a
         // catalogue made again.
-        let asked = if request.season.is_some() { refresher.ask_about(&request.title).await } else { Ok(()) };
-        let (profile, versions, episodes) = {
-            let store = self.store.read();
+        let asked = if request.season.is_some() { refresher.ask_about(viewer, &request.title).await } else { Ok(()) };
+        let (profile, channel, versions, episodes) = {
+            let store = self.store.seen_by(viewer);
             let profile = store.profile(request.profile)?.context("no such profile")?;
-            (profile, store.versions(&request.title)?, store.source_episodes(&request.title)?)
+            let channel = store.title(&request.title)?.is_some_and(|t| t.kind == Kind::Live);
+            (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?)
         };
         if let (Err(e), true) = (asked, episodes.is_empty()) {
             eprintln!("asking about the episodes of {}: {e:#}", request.title);
             return Ok(Err(Refusal::Unreachable));
         }
         let person = &profile.profile;
+        let start = match request.at {
+            None if channel => Start::Live,
+            Some(moment) if channel => Start::Past(Cut::at(moment)),
+            at => Start::Film(at.unwrap_or(0).max(0)),
+        };
+        let past = matches!(start, Start::Past(_));
+        // What this device could play, if the source delivers.
+        let playable = |v: &Version| {
+            let kept = |from: i64| (now() - i64::from(v.catchup_days) * DAY..now()).contains(&from);
+            let has_episode = match (request.season, request.number) {
+                (Some(season), Some(number)) => {
+                    episodes.iter().any(|(id, e)| *id == v.id && (e.season, e.number) == (season, number))
+                }
+                _ => true,
+            };
+            has_episode && (!past || request.at.is_some_and(kept))
+        };
         let mut versions = versions;
+        versions.retain(playable);
+        if past && versions.is_empty() {
+            return Ok(Err(Refusal::NoReplay));
+        }
+        let every = versions.clone();
+        let supported = |v: &Version| v.video_codec.as_ref().is_none_or(|c| request.codecs.contains(c));
+        let kin = |a: &Version, b: &Version| match request.version {
+            Some(_) => (&a.market, a.subtitled, a.multi_audio) == (&b.market, b.subtitled, b.multi_audio),
+            None => suits(a, &person.market, person.original) == suits(b, &person.market, person.original),
+        };
         let screen = request.screen.unwrap_or(Quality::Uhd);
         // The person's choice counts as long as it works.
         if let Some(chosen) = request.version.filter(|v| !request.avoid.contains(v)) {
-            versions.retain(|v| v.id == chosen);
+            let like = every.iter().find(|v| v.id == chosen).filter(|_| request.quality.is_some());
+            versions.retain(|v| v.id == chosen || like.is_some_and(|l| kin(v, l)));
         }
         let failed: HashSet<i64> = {
             let mut state = self.state.lock().unwrap();
@@ -353,14 +365,15 @@ impl Players {
         loop {
             let order = |v: &Version| {
                 let trouble = (request.avoid.contains(&v.id), failed.contains(&v.id), troubled.contains(&v.source));
-                (suits(v, &person.market, person.original), trouble, picture(v, screen))
+                let other = request.quality.is_some_and(|q| q != quality(v));
+                (suits(v, &person.market, person.original), trouble, other, !v.personal, picture(v, screen))
             };
             let Some(best) = (0..versions.len()).min_by_key(|i| order(&versions[*i])) else { break };
             let version = versions.remove(best);
             sure -= usize::from(version.doubt.is_none());
             let Some(origin) = self.store.read().origin(version.id)? else { continue };
             let Some(login) = &origin.login else { continue };
-            if version.video_codec.as_ref().is_some_and(|c| !request.codecs.contains(c)) {
+            if !supported(&version) {
                 unsupported = true;
                 continue;
             }
@@ -373,12 +386,30 @@ impl Players {
                 }
                 _ => (origin.remote_id.clone(), origin.extension.clone()),
             };
-            let url = login.stream(origin.kind, &remote_id, extension.as_deref())?;
+            let address: Address = match start {
+                Start::Live | Start::Film(_) => {
+                    let url = login.stream(origin.kind, &remote_id, extension.as_deref())?;
+                    Arc::new(move || url.clone())
+                }
+                Start::Past(cut) => match self.zone(login).await {
+                    Ok(zone) => {
+                        let (login, id) = (login.clone(), remote_id.clone());
+                        let address = move || login.replay(&id, cut.file, cut.minutes(), &zone);
+                        address()?;
+                        Arc::new(move || address().expect("worked before"))
+                    }
+                    Err(e) => {
+                        eprintln!("could not play from {}: {e:#}", origin.source);
+                        unreachable += 1;
+                        continue;
+                    }
+                },
+            };
             if replaced() {
                 return Ok(Err(Refusal::Replaced));
             }
             let (stream, first) = loop {
-                match self.reserve(&origin, version.id) {
+                match self.reserve(&origin, version.id, start) {
                     Reserved::New(stream) => break (Some(stream), true),
                     Reserved::Shared(stream) => break (Some(stream), false),
                     Reserved::Soon(ending) => ending.cancelled().await,
@@ -392,12 +423,12 @@ impl Players {
             let chosen = Chosen {
                 version: version.id,
                 remote_id,
-                url,
+                address,
                 request: &request,
                 language: &person.language,
                 market: &person.market,
                 original: person.original,
-                patience: if failed.contains(&version.id) || request.avoid.contains(&version.id) {
+                patience: if past || failed.contains(&version.id) || request.avoid.contains(&version.id) {
                     START_AGAIN
                 } else if versions.is_empty() {
                     START_WITHIN
@@ -410,7 +441,10 @@ impl Players {
                     self.stop(&playing.id).await;
                     return Ok(Err(Refusal::Replaced));
                 }
-                Ok(Some(playing)) => {
+                Ok(Some(mut playing)) => {
+                    let like = every.iter().filter(|v| supported(v) && kin(v, &version));
+                    playing.quality = quality(&version);
+                    playing.qualities = like.map(quality).collect::<BTreeSet<_>>().into_iter().rev().collect();
                     let film = playing.duration.filter(|_| origin.kind == Kind::Movie);
                     let id = version.id;
                     let other = match film {
@@ -429,7 +463,10 @@ impl Players {
                 Err(e) => {
                     eprintln!("could not play from {}: {e:#}", origin.source);
                     unreachable += 1;
-                    self.state.lock().unwrap().failures.insert(version.id, Instant::now());
+                    // A channel can work without being kept.
+                    if !past {
+                        self.state.lock().unwrap().failures.insert(version.id, Instant::now());
+                    }
                     troubled.insert(origin.source.clone());
                 }
             }
@@ -442,11 +479,13 @@ impl Players {
         }
         // Better than nothing: the length can also be a mistake of the metadata.
         if let Some(version) = other_film {
-            return Box::pin(self.play(Request { version: Some(version), ..request }, refresher)).await;
+            return Box::pin(self.play(viewer, Request { version: Some(version), ..request }, refresher)).await;
         }
         watching.sort();
         watching.dedup();
-        Ok(Err(if unreachable > 0 {
+        Ok(Err(if unreachable > 0 && past {
+            Refusal::NoReplay
+        } else if unreachable > 0 {
             Refusal::Unreachable
         } else if !watching.is_empty() {
             Refusal::Busy { watching }
@@ -457,13 +496,25 @@ impl Players {
         }))
     }
 
+    async fn zone(&self, login: &Login) -> Result<TimeZone> {
+        let known = self.state.lock().unwrap().zones.get(&login.url).cloned();
+        if let Some(zone) = known {
+            return Ok(zone);
+        }
+        let zone = Client::new(login.clone())?.zone().await?;
+        self.state.lock().unwrap().zones.insert(login.url.clone(), zone.clone());
+        Ok(zone)
+    }
+
     /// Takes one of the source's streams, or joins people already watching the
     /// channel.
-    fn reserve(&self, origin: &Origin, version: i64) -> Reserved {
+    fn reserve(&self, origin: &Origin, version: i64, start: Start) -> Reserved {
         let mut state = self.state.lock().unwrap();
         state.streams.retain(|s| !s.closed.is_cancelled());
-        let live = origin.kind == Kind::Live;
-        let shared = state.streams.iter().find(|s| live && s.version == version && !s.stop.is_cancelled());
+        let joins = |s: &&Arc<Stream>| {
+            s.version == version && matches!((s.start, start), (Start::Live, Start::Live)) && !s.stop.is_cancelled()
+        };
+        let shared = state.streams.iter().find(joins);
         if let Some(stream) = shared {
             return Reserved::Shared(stream.clone());
         }
@@ -478,7 +529,7 @@ impl Players {
         let stream = Arc::new(Stream {
             source: origin.source.clone(),
             version,
-            live,
+            start,
             folder: self.folder.path().join(new_id()),
             stop: CancellationToken::new(),
             closed: CancellationToken::new(),
@@ -503,7 +554,7 @@ impl Players {
         let viewer = new_id();
         self.state.lock().unwrap().viewers.insert(
             viewer.clone(),
-            Viewer {
+            Spectator {
                 stream: stream.clone(),
                 name: name.to_owned(),
                 player: chosen.request.player.clone(),
@@ -530,9 +581,17 @@ impl Players {
                 return anyhow::Ok(None);
             }
             wait_for_picture(stream, chosen.patience).await?;
-            let at = match stream.live {
-                true => 0.0,
-                false => *stream.at.get_or_try_init(|| beginning(&stream.folder)).await?,
+            let from = match stream.start {
+                Start::Live => None,
+                Start::Past(cut) => Some(cut.file + cut.skip),
+                Start::Film(_) => Some(0),
+            };
+            let at = match from {
+                Some(from) => {
+                    let first = async || beginning(&stream.folder).await.map(|t| from as f64 + t);
+                    Some(*stream.at.get_or_try_init(first).await?)
+                }
+                None => None,
             };
             Ok(media.map(|m| (m, at)))
         };
@@ -545,6 +604,8 @@ impl Players {
                     version: chosen.version,
                     at,
                     duration: media.duration,
+                    quality: Quality::Sd,
+                    qualities: Vec::new(),
                     subtitles_suggested: chosen.subtitles(&media, audio_playing),
                     audio: media.audio,
                     audio_playing,
@@ -568,26 +629,32 @@ impl Players {
         let enough = move || {
             // Asked for every few kilobytes.
             let mut checked = checked.lock().unwrap();
-            if !ahead.live && checked.0.elapsed() > Duration::from_millis(250) {
+            if !matches!(ahead.start, Start::Live) && checked.0.elapsed() > Duration::from_millis(250) {
                 *checked = (Instant::now(), ahead.seconds_ahead() >= AHEAD_SECONDS);
             }
             checked.1
         };
-        let address = self.relay.open(&line, chosen.url.clone(), stream.live, Box::new(enough), stream.lost.clone());
-        let key = (chosen.version, chosen.remote_id.clone());
+        let sent = match stream.start {
+            Start::Live => Sent::Channel,
+            Start::Past(cut) => Sent::Recording { until: cut.end() },
+            Start::Film(_) => Sent::Film,
+        };
+        let address = self.relay.open(&line, chosen.address.clone(), sent, Box::new(enough), stream.lost.clone());
+        // Any past moment is like the others of the channel.
+        let key = (chosen.version, format!("{}{}", chosen.remote_id, if stream.past() { " again" } else { "" }));
         let known = self.state.lock().unwrap().media.get(&key).cloned();
         let rules = self.store.read().rules.clone();
         let media = match known {
             Some(media) => Ok(media),
             None => tokio::select! {
-                media = look_at(&address, stream.live, chosen.patience, &rules) => media,
+                media = look_at(&address, stream.start, chosen.patience, &rules) => media,
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             },
         };
         let command = match &media {
             Ok(media) if chosen.request.codecs.contains(&media.codec) => {
                 self.state.lock().unwrap().media.insert(key, media.clone());
-                Some(repackage(&address, stream, media, chosen))
+                Some(repackage(&address, stream.start, media, chosen.audio(media), &stream.folder))
             }
             _ => None,
         };
@@ -629,7 +696,9 @@ impl Players {
             let list = stream.playlist();
             if list.is_none() && !stream.stop.is_cancelled() {
                 eprintln!("a stream of {} failed", stream.source);
-                self.state.lock().unwrap().failures.insert(stream.version, Instant::now());
+                if !stream.past() {
+                    self.state.lock().unwrap().failures.insert(stream.version, Instant::now());
+                }
                 // Free for the next one.
                 stream.stop.cancel();
             }
@@ -664,7 +733,7 @@ impl Players {
 struct Chosen<'a> {
     version: i64,
     remote_id: String,
-    url: String,
+    address: Address,
     request: &'a Request,
     language: &'a str,
     market: &'a str,
@@ -690,7 +759,9 @@ impl Chosen<'_> {
         const USUAL: &[Purpose] = &[Purpose::Everything, Purpose::Described];
         let mine = |t: &&Track| (t.language.as_deref() == Some(self.language)) != self.original;
         let asked = media.audio.iter().find(|t| Some(t.index) == self.request.audio).map(|t| t.index);
+        let language = |t: &&Track| t.language.is_some() && t.language == self.request.sound;
         asked
+            .or_else(|| self.best(media.audio.iter().filter(language), USUAL))
             .or_else(|| self.best(media.audio.iter().filter(mine), USUAL))
             .or_else(|| self.best(media.audio.iter(), USUAL))
             .or(media.audio.first().map(|t| t.index))
@@ -707,218 +778,6 @@ impl Chosen<'_> {
             _ => &[Purpose::Everything, Purpose::Hearing, Purpose::Forced],
         };
         self.best(media.subtitles.iter().filter(|t| t.language.as_deref() == Some(self.language)), purposes)
-    }
-}
-
-/// Files name languages with three letters, in two standards.
-fn language(code: &str) -> Option<String> {
-    const CODES: &[(&str, &[&str])] = &[
-        ("ar", &["ara"]),
-        ("bg", &["bul"]),
-        ("cs", &["cze", "ces"]),
-        ("da", &["dan"]),
-        ("de", &["ger", "deu"]),
-        ("el", &["gre", "ell"]),
-        ("en", &["eng"]),
-        ("es", &["spa"]),
-        ("et", &["est"]),
-        ("fi", &["fin"]),
-        ("fr", &["fre", "fra"]),
-        ("he", &["heb"]),
-        ("hi", &["hin"]),
-        ("hr", &["hrv"]),
-        ("hu", &["hun"]),
-        ("id", &["ind"]),
-        ("it", &["ita"]),
-        ("ja", &["jpn"]),
-        ("ko", &["kor"]),
-        ("lt", &["lit"]),
-        ("lv", &["lav"]),
-        ("nl", &["dut", "nld"]),
-        ("no", &["nor", "nob"]),
-        ("pl", &["pol"]),
-        ("pt", &["por"]),
-        ("ro", &["rum", "ron"]),
-        ("ru", &["rus"]),
-        ("sk", &["slo", "slk"]),
-        ("sl", &["slv"]),
-        ("sq", &["alb", "sqi"]),
-        ("sr", &["srp"]),
-        ("sv", &["swe"]),
-        ("th", &["tha"]),
-        ("tr", &["tur"]),
-        ("uk", &["ukr"]),
-        ("vi", &["vie"]),
-        ("zh", &["chi", "zho"]),
-    ];
-    let code = code.to_lowercase();
-    CODES.iter().find(|(two, three)| *two == code || three.contains(&code.as_str())).map(|(two, _)| (*two).to_owned())
-}
-
-/// Asks ffprobe what a file contains.
-async fn look_at(address: &str, live: bool, patience: Duration, rules: &Rules) -> Result<Media> {
-    #[derive(Deserialize)]
-    struct Report {
-        streams: Vec<Found>,
-        format: Option<Format>,
-    }
-    #[derive(Deserialize)]
-    struct Format {
-        duration: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct Found {
-        index: usize,
-        codec_type: String,
-        codec_name: Option<String>,
-        #[serde(default)]
-        tags: HashMap<String, String>,
-        #[serde(default)]
-        disposition: HashMap<String, u8>,
-    }
-    let mut command = Command::new("ffprobe");
-    command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]);
-    if live {
-        command.args(LOOK_BRIEFLY);
-    }
-    command.arg(address).stdin(Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(patience, command.output())
-        .await
-        .context("the source is too slow")?
-        .context("starting ffprobe")?;
-    let report: Report = serde_json::from_slice(&output.stdout).context("nothing to play there")?;
-    let tracks = |kind: &str, codecs: &[&str]| -> Vec<Track> {
-        let wanted = |f: &&Found| {
-            f.codec_type == kind && (codecs.is_empty() || f.codec_name.as_deref().is_some_and(|c| codecs.contains(&c)))
-        };
-        let track = |f: &Found| {
-            let name = f.tags.get("title").cloned();
-            // "fr" or "fre", sometimes "fr-CA".
-            let code = f.tags.get("language").map_or("", String::as_str);
-            let (code, region) = code.split_once('-').unwrap_or((code, ""));
-            let language = language(code);
-            let words = text::key(&format!("{region} {}", name.as_deref().unwrap_or_default()));
-            let words: Vec<_> = words.split_whitespace().collect();
-            let flagged = |flag: &str| f.disposition.get(flag) == Some(&1);
-            let declared = [
-                ("comment", Purpose::Commentary),
-                ("visual_impaired", Purpose::Described),
-                ("forced", Purpose::Forced),
-                ("hearing_impaired", Purpose::Hearing),
-            ];
-            let declared = declared.into_iter().find(|(flag, _)| flagged(flag)).map(|(_, purpose)| purpose);
-            Track {
-                index: f.index,
-                market: language.as_deref().and_then(|l| rules.accent(l, &words)).map(str::to_owned),
-                purpose: declared
-                    .or_else(|| rules.purpose(&words))
-                    .filter(|p| kind == "subtitle" || !matches!(p, Purpose::Forced | Purpose::Hearing))
-                    .unwrap_or_default(),
-                language,
-                name,
-            }
-        };
-        report.streams.iter().filter(wanted).map(track).collect()
-    };
-    let picture = report.streams.iter().find_map(|f| match f.codec_name.as_deref() {
-        // Cover pictures.
-        Some("mjpeg" | "png" | "bmp" | "gif") => None,
-        Some(codec) if f.codec_type == "video" => Some((f.index, codec.to_owned())),
-        _ => None,
-    });
-    let Some((video, codec)) = picture else { bail!("no picture in there") };
-    Ok(Media {
-        video,
-        codec,
-        audio: tracks("audio", &[]),
-        // The others are images, which only a conversion of the picture shows.
-        subtitles: tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]),
-        duration: report.format.and_then(|f| f.duration?.parse::<f64>().ok()).filter(|_| !live).map(|d| d as u32),
-    })
-}
-
-fn repackage(address: &str, stream: &Stream, media: &Media, chosen: &Chosen) -> Command {
-    let mut c = Command::new("ffmpeg");
-    // Joining a channel in the middle of a picture always gives errors.
-    let tell = if stream.live { "fatal" } else { "error" };
-    c.args(["-nostdin", "-v", tell, "-fflags", "+genpts"]);
-    // Sources hang up on films that are paused for long.
-    c.args([
-        "-reconnect",
-        "1",
-        "-reconnect_streamed",
-        "1",
-        "-reconnect_on_network_error",
-        "1",
-        "-reconnect_delay_max",
-        "4",
-    ]);
-    if stream.live {
-        c.args(["-reconnect_at_eof", "1"]).args(LOOK_BRIEFLY);
-    } else {
-        // A picture starts at a key frame, often seconds before what is asked.
-        // Each output would be moved to zero by its own first time, and the
-        // subtitles would not match: they keep the times of the film instead.
-        c.args(["-copyts", "-start_at_zero"]);
-        c.args(["-noaccurate_seek", "-ss", &chosen.request.at.to_string()]);
-    }
-    c.args(["-i", address, "-map", &format!("0:{}", media.video)]);
-    if let Some(audio) = chosen.audio(media) {
-        c.args(["-map", &format!("0:{audio}"), "-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
-    }
-    c.args(["-c:v", "copy"]);
-    if media.codec == "hevc" {
-        c.args(["-tag:v", "hvc1"]);
-    }
-    c.args(["-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", &SEGMENT_SECONDS.to_string()]);
-    c.arg("-hls_segment_filename").arg(stream.folder.join("part-%d.m4s"));
-    if stream.live {
-        c.args(["-hls_list_size", &(REWIND_SECONDS / SEGMENT_SECONDS).to_string()]);
-        c.args(["-hls_flags", "delete_segments+independent_segments+temp_file+program_date_time"]);
-    } else {
-        c.args(["-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
-        // Browsers disagree about a picture that does not start at zero.
-        c.args(["-avoid_negative_ts", "make_zero"]);
-    }
-    c.arg(stream.folder.join(PLAYLIST));
-    if !stream.live {
-        for (track, file) in [(Some(media.video), FIRST_PICTURE), (chosen.audio(media), FIRST_SOUND)] {
-            let Some(track) = track else { continue };
-            c.args(["-map", &format!("0:{track}"), "-c", "copy", "-frames", "1", "-flush_packets", "1"]);
-            c.args(["-f", "framecrc"]).arg(stream.folder.join(file));
-        }
-        for track in &media.subtitles {
-            c.args(["-map", &format!("0:{}", track.index), "-c:s", "webvtt", "-flush_packets", "1"]);
-            c.arg(stream.folder.join(format!("subtitles-{}.vtt", track.index)));
-        }
-    }
-    c.stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
-    c
-}
-
-/// The time in the film of the first packet of a track, as written by FFmpeg.
-fn first_time(packets: &str) -> Option<f64> {
-    // "#tb 0: 1/1000", then "0, decoded at, shown at, ...".
-    let time = packets.lines().find(|l| !l.starts_with('#'))?.split(',').nth(1)?.trim();
-    let (over, under) = packets.lines().find_map(|l| l.strip_prefix("#tb 0: "))?.split_once('/')?;
-    Some(time.parse::<f64>().ok()? * over.parse::<f64>().ok()? / under.parse::<f64>().ok()?)
-}
-
-/// The time in the film of the start of the playlist: its picture or its sound,
-/// whichever comes first.
-async fn beginning(folder: &Path) -> Result<f64> {
-    let first = |file: &str| first_time(&std::fs::read_to_string(folder.join(file)).unwrap_or_default());
-    // Written before the first part, but by other threads of FFmpeg.
-    let mut tries = 0;
-    loop {
-        match (first(FIRST_PICTURE), first(FIRST_SOUND)) {
-            (Some(picture), Some(sound)) => return Ok(picture.min(sound).max(0.0)),
-            // There may be no sound.
-            (Some(picture), None) if tries > 5 => return Ok(picture.max(0.0)),
-            _ if tries > 40 => bail!("the first picture has no time"),
-            _ => tokio::time::sleep(Duration::from_millis(50)).await,
-        }
-        tries += 1;
     }
 }
 

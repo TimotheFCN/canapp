@@ -13,6 +13,12 @@ fn is_unspaced(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
 }
 
+/// A full-text search of a key: every word must be there, and each may be the
+/// start of a longer one.
+pub fn query(key: &str) -> String {
+    key.split_whitespace().map(|w| format!("\"{w}\"*")).collect::<Vec<_>>().join(" ")
+}
+
 /// Lowercase words separated by one space, without accents or punctuation.
 /// "+" is kept as a word because it distinguishes names ("Ciné+").
 pub fn key(name: &str) -> String {

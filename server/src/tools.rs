@@ -1,0 +1,345 @@
+//! FFmpeg and ffprobe: what is in a stream, and turning it into parts that
+//! browsers understand. The picture is never converted, only the sound, so a
+//! small computer is enough.
+
+use crate::rules::{Purpose, Rules};
+use crate::store::now;
+use crate::text;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+use utoipa::ToSchema;
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Track {
+    /// Its number in the file.
+    pub index: usize,
+    /// Two letters if known, such as "fr".
+    pub language: Option<String>,
+    /// The market it is made for, if the file says: Canadian French is "ca".
+    pub market: Option<String>,
+    pub purpose: Purpose,
+    /// As written in the file, often technical.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Media {
+    pub video: usize,
+    pub codec: String,
+    pub audio: Vec<Track>,
+    pub subtitles: Vec<Track>,
+    pub duration: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Start {
+    Live,
+    /// A channel at a past moment.
+    Past(Cut),
+    /// Seconds from the beginning.
+    Film(i64),
+}
+
+impl Start {
+    /// How much of the stream to study, if not as much as usual.
+    fn look(self) -> Option<[&'static str; 4]> {
+        match self {
+            Start::Live => Some(LOOK_BRIEFLY),
+            Start::Past(_) => Some(LOOK_FOR_A_PICTURE),
+            Start::Film(_) => None,
+        }
+    }
+}
+
+/// Where to start in what a source kept of a channel. Sources only count in
+/// minutes.
+#[derive(Clone, Copy)]
+pub struct Cut {
+    /// When the file starts, in Unix seconds.
+    pub file: i64,
+    /// What to leave out at its start, in seconds.
+    pub skip: i64,
+}
+
+impl Cut {
+    /// Sources send the first third of a file at once, and the rest little
+    /// faster than it is watched. What is to be left out must be in the first
+    /// third: near the present, this starts a little early instead.
+    pub fn at(moment: i64) -> Cut {
+        let file = moment - moment.rem_euclid(60);
+        Cut { file, skip: (moment - file).min((now() - file) / 4) }
+    }
+
+    /// How much there is of it. A source asked for minutes to come sends nearly
+    /// nothing.
+    pub fn minutes(self) -> i64 {
+        ((now() - self.file) / 60 + 1).min(REPLAY_MINUTES)
+    }
+
+    /// When the file ends. It grows until then.
+    pub fn end(self) -> i64 {
+        self.file + REPLAY_MINUTES * 60
+    }
+}
+
+/// The player asks for more after that. Longer would fill the disk of someone
+/// who fell asleep.
+const REPLAY_MINUTES: i64 = 3 * 60;
+
+pub const PLAYLIST: &str = "index.m3u8";
+/// Written by FFmpeg: when they are in the film.
+const FIRST_PICTURE: &str = "first-picture.txt";
+const FIRST_SOUND: &str = "first-sound.txt";
+pub const END: &str = "#EXT-X-ENDLIST";
+
+/// The parts in a playlist: their number, and the length the film gives them.
+pub fn parts(list: &str) -> impl Iterator<Item = (u32, f64)> {
+    let mut length = 0.0;
+    list.lines().filter_map(move |line| {
+        if let Some(seconds) = line.strip_prefix("#EXTINF:") {
+            length = seconds.trim_end_matches(',').parse().unwrap_or(0.0);
+        }
+        part_number(line).map(|number| (number, length))
+    })
+}
+
+pub fn part_number(name: &str) -> Option<u32> {
+    name.strip_prefix("part-")?.strip_suffix(".m4s")?.parse().ok()
+}
+
+/// The tools otherwise study a channel for five seconds before starting.
+const LOOK_BRIEFLY: [&str; 4] = ["-analyzeduration", "700000", "-probesize", "2000000"];
+/// A recording is cut anywhere, and nothing is known before its first whole
+/// picture, seconds later. Unlike a channel, it comes faster than it is watched.
+const LOOK_FOR_A_PICTURE: [&str; 4] = ["-analyzeduration", "5000000", "-probesize", "15000000"];
+const SEGMENT_SECONDS: u32 = 2;
+/// How far back a channel can be rewound.
+const REWIND_SECONDS: u32 = 30 * 60;
+
+/// Files name languages with three letters, in two standards.
+fn language(code: &str) -> Option<String> {
+    const CODES: &[(&str, &[&str])] = &[
+        ("ar", &["ara"]),
+        ("bg", &["bul"]),
+        ("cs", &["cze", "ces"]),
+        ("da", &["dan"]),
+        ("de", &["ger", "deu"]),
+        ("el", &["gre", "ell"]),
+        ("en", &["eng"]),
+        ("es", &["spa"]),
+        ("et", &["est"]),
+        ("fi", &["fin"]),
+        ("fr", &["fre", "fra"]),
+        ("he", &["heb"]),
+        ("hi", &["hin"]),
+        ("hr", &["hrv"]),
+        ("hu", &["hun"]),
+        ("id", &["ind"]),
+        ("it", &["ita"]),
+        ("ja", &["jpn"]),
+        ("ko", &["kor"]),
+        ("lt", &["lit"]),
+        ("lv", &["lav"]),
+        ("nl", &["dut", "nld"]),
+        ("no", &["nor", "nob"]),
+        ("pl", &["pol"]),
+        ("pt", &["por"]),
+        ("ro", &["rum", "ron"]),
+        ("ru", &["rus"]),
+        ("sk", &["slo", "slk"]),
+        ("sl", &["slv"]),
+        ("sq", &["alb", "sqi"]),
+        ("sr", &["srp"]),
+        ("sv", &["swe"]),
+        ("th", &["tha"]),
+        ("tr", &["tur"]),
+        ("uk", &["ukr"]),
+        ("vi", &["vie"]),
+        ("zh", &["chi", "zho"]),
+    ];
+    let code = code.to_lowercase();
+    CODES.iter().find(|(two, three)| *two == code || three.contains(&code.as_str())).map(|(two, _)| (*two).to_owned())
+}
+
+/// Asks ffprobe what a file contains.
+pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Rules) -> Result<Media> {
+    #[derive(Deserialize)]
+    struct Report {
+        streams: Vec<Found>,
+        format: Option<Format>,
+    }
+    #[derive(Deserialize)]
+    struct Format {
+        duration: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Found {
+        index: usize,
+        codec_type: String,
+        codec_name: Option<String>,
+        #[serde(default)]
+        tags: HashMap<String, String>,
+        #[serde(default)]
+        disposition: HashMap<String, u8>,
+    }
+    let mut command = Command::new("ffprobe");
+    command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]);
+    if let Some(look) = start.look() {
+        command.args(look).args(["-seekable", "0"]);
+    }
+    command.arg(address).stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(patience, command.output())
+        .await
+        .context("the source is too slow")?
+        .context("starting ffprobe")?;
+    let report: Report = serde_json::from_slice(&output.stdout).context("nothing to play there")?;
+    let tracks = |kind: &str, codecs: &[&str]| -> Vec<Track> {
+        let wanted = |f: &&Found| {
+            f.codec_type == kind && (codecs.is_empty() || f.codec_name.as_deref().is_some_and(|c| codecs.contains(&c)))
+        };
+        let track = |f: &Found| {
+            let name = f.tags.get("title").cloned();
+            // "fr" or "fre", sometimes "fr-CA".
+            let code = f.tags.get("language").map_or("", String::as_str);
+            let (code, region) = code.split_once('-').unwrap_or((code, ""));
+            let language = language(code);
+            let words = text::key(&format!("{region} {}", name.as_deref().unwrap_or_default()));
+            let words: Vec<_> = words.split_whitespace().collect();
+            let flagged = |flag: &str| f.disposition.get(flag) == Some(&1);
+            let declared = [
+                ("comment", Purpose::Commentary),
+                ("visual_impaired", Purpose::Described),
+                ("forced", Purpose::Forced),
+                ("hearing_impaired", Purpose::Hearing),
+            ];
+            let declared = declared.into_iter().find(|(flag, _)| flagged(flag)).map(|(_, purpose)| purpose);
+            Track {
+                index: f.index,
+                market: language.as_deref().and_then(|l| rules.accent(l, &words)).map(str::to_owned),
+                purpose: declared
+                    .or_else(|| rules.purpose(&words))
+                    .filter(|p| kind == "subtitle" || !matches!(p, Purpose::Forced | Purpose::Hearing))
+                    .unwrap_or_default(),
+                language,
+                name,
+            }
+        };
+        report.streams.iter().filter(wanted).map(track).collect()
+    };
+    let picture = report.streams.iter().find_map(|f| match f.codec_name.as_deref() {
+        // Cover pictures.
+        Some("mjpeg" | "png" | "bmp" | "gif") => None,
+        Some(codec) if f.codec_type == "video" => Some((f.index, codec.to_owned())),
+        _ => None,
+    });
+    let Some((video, codec)) = picture else { bail!("no picture in there") };
+    Ok(Media {
+        video,
+        codec,
+        audio: tracks("audio", &[]),
+        // The others are images, which only a conversion of the picture shows.
+        subtitles: tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]),
+        duration: report
+            .format
+            .and_then(|f| f.duration?.parse::<f64>().ok())
+            .filter(|_| matches!(start, Start::Film(_)))
+            .map(|d| d as u32),
+    })
+}
+
+pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize>, folder: &Path) -> Command {
+    let mut c = Command::new("ffmpeg");
+    // Joining a channel in the middle of a picture always gives errors.
+    let tell = if let Start::Film(_) = start { "error" } else { "fatal" };
+    c.args(["-nostdin", "-v", tell, "-fflags", "+genpts"]);
+    // Sources hang up on films that are paused for long.
+    c.args([
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_on_network_error",
+        "1",
+        "-reconnect_delay_max",
+        "4",
+    ]);
+    // A picture starts at a key frame, often seconds before what is asked. Each
+    // output would be moved to zero by its own first time, and the subtitles would
+    // not match: they keep the times of the film instead.
+    let film_times = ["-copyts", "-start_at_zero"];
+    // What each output leaves out. A recording is slow to jump in, but quick to
+    // read for a minute.
+    let mut skip = Vec::new();
+    match start {
+        Start::Live => c.args(["-reconnect_at_eof", "1"]).args(LOOK_BRIEFLY),
+        Start::Past(cut) => {
+            skip = vec!["-ss".to_owned(), cut.skip.to_string()];
+            c.args(film_times).args(LOOK_FOR_A_PICTURE).args(["-seekable", "0"])
+        }
+        Start::Film(at) => c.args(film_times).args(["-noaccurate_seek", "-ss", &at.to_string()]),
+    };
+    let live = matches!(start, Start::Live);
+    c.args(["-i", address, "-map", &format!("0:{}", media.video)]);
+    if let Some(audio) = audio {
+        c.args(["-map", &format!("0:{audio}"), "-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
+    }
+    c.args(["-c:v", "copy"]);
+    if media.codec == "hevc" {
+        c.args(["-tag:v", "hvc1"]);
+    }
+    c.args(["-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", &SEGMENT_SECONDS.to_string()]);
+    c.arg("-hls_segment_filename").arg(folder.join("part-%d.m4s"));
+    if live {
+        c.args(["-hls_list_size", &(REWIND_SECONDS / SEGMENT_SECONDS).to_string()]);
+        c.args(["-hls_flags", "delete_segments+independent_segments+temp_file+program_date_time"]);
+    } else {
+        c.args(["-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"]);
+        // Browsers disagree about a picture that does not start at zero.
+        c.args(["-avoid_negative_ts", "make_zero"]);
+    }
+    c.args(&skip).arg(folder.join(PLAYLIST));
+    if !live {
+        for (track, file) in [(Some(media.video), FIRST_PICTURE), (audio, FIRST_SOUND)] {
+            let Some(track) = track else { continue };
+            c.args(["-map", &format!("0:{track}"), "-c", "copy", "-frames", "1", "-flush_packets", "1"]);
+            c.args(&skip).args(["-f", "framecrc"]).arg(folder.join(file));
+        }
+        for track in &media.subtitles {
+            c.args(["-map", &format!("0:{}", track.index), "-c:s", "webvtt", "-flush_packets", "1"]);
+            c.arg(folder.join(format!("subtitles-{}.vtt", track.index)));
+        }
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
+    c
+}
+
+/// The time in the film of the first packet of a track, as written by FFmpeg.
+fn first_time(packets: &str) -> Option<f64> {
+    // "#tb 0: 1/1000", then "0, decoded at, shown at, ...".
+    let time = packets.lines().find(|l| !l.starts_with('#'))?.split(',').nth(1)?.trim();
+    let (over, under) = packets.lines().find_map(|l| l.strip_prefix("#tb 0: "))?.split_once('/')?;
+    Some(time.parse::<f64>().ok()? * over.parse::<f64>().ok()? / under.parse::<f64>().ok()?)
+}
+
+/// The time in the film of the start of the playlist: its picture or its sound,
+/// whichever comes first.
+pub async fn beginning(folder: &Path) -> Result<f64> {
+    let first = |file: &str| first_time(&std::fs::read_to_string(folder.join(file)).unwrap_or_default());
+    // Written before the first part, but by other threads of FFmpeg.
+    let mut tries = 0;
+    loop {
+        match (first(FIRST_PICTURE), first(FIRST_SOUND)) {
+            (Some(picture), Some(sound)) => return Ok(picture.min(sound).max(0.0)),
+            // There may be no sound.
+            (Some(picture), None) if tries > 5 => return Ok(picture.max(0.0)),
+            _ if tries > 40 => bail!("the first picture has no time"),
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+        tries += 1;
+    }
+}

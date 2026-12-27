@@ -2,7 +2,7 @@
 //! person; a shared one has a profile for each. A single account, the first,
 //! administers the server.
 
-use crate::store::Store;
+use crate::store::{Store, rebuild};
 use crate::text::key;
 use anyhow::{Result, anyhow};
 use argon2::Argon2;
@@ -136,8 +136,16 @@ impl Store {
         Ok(self.db.execute(sql, [account])? > 0)
     }
 
-    /// Also removes its profiles and devices. The administrator stays.
-    pub fn remove_account(&self, account: i64) -> Result<bool> {
-        Ok(self.db.execute("DELETE FROM account WHERE id = ?1 AND kind <> 'admin'", [account])? > 0)
+    /// Also removes its profiles, devices and sources. The administrator stays.
+    pub fn remove_account(&mut self, account: i64) -> Result<bool> {
+        let tx = self.db.transaction()?;
+        let had_sources = tx.query_row("SELECT count(*) FROM source WHERE account_id = ?1", [account], |r| r.get(0));
+        let had_sources = had_sources.map(|n: i64| n > 0)?;
+        let removed = tx.execute("DELETE FROM account WHERE id = ?1 AND kind <> 'admin'", [account])? > 0;
+        if removed && had_sources {
+            rebuild(&tx, &self.rules)?;
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 }

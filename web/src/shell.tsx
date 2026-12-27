@@ -59,7 +59,7 @@ function Inside({ account }: { account: Account }) {
       ) : !profiles.data ? null : profiles.data.length === 0 ? (
         <Welcome account={account} done={choose} />
       ) : !profile ? (
-        <Who profiles={profiles.data} choose={choose} />
+        <Who account={account} profiles={profiles.data} choose={choose} />
       ) : (
         <MeContext value={{ account, profile, leave: () => choose(null) }}>
           <Outlet />
@@ -80,6 +80,8 @@ const PLACES = [
 export function Shell() {
   const t = useSpeech()
   const { profile } = useMe()
+  // Nothing says which channels are for children.
+  const places = PLACES.filter((p) => !profile.child || p.to !== '/live')
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const look = () => setScrolled(window.scrollY > 12)
@@ -96,7 +98,7 @@ export function Shell() {
           <span>Canapp</span>
         </NavLink>
         <nav className="places" aria-label="Canapp">
-          {PLACES.map(({ to, text }) => (
+          {places.map(({ to, text }) => (
             <NavLink key={to} to={to} end viewTransition>
               {({ isActive }) => (
                 <>
@@ -119,7 +121,7 @@ export function Shell() {
         <Outlet />
       </main>
       <nav className="tabs" aria-label="Canapp">
-        {[...PLACES, { to: '/search', text: 'search', Icon: Search } as const].map(({ to, text, Icon }) => (
+        {[...places, { to: '/search', text: 'search', Icon: Search } as const].map(({ to, text, Icon }) => (
           <NavLink key={to} to={to} end viewTransition>
             <Icon aria-hidden="true" />
             <span>{t[text]}</span>

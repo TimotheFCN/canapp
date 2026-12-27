@@ -1,10 +1,11 @@
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { Search as Glass, SearchX, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { queries } from '../api'
+import { queries, type Showing } from '../api'
 import { useMe, useSpeech } from '../me'
 import { Card, Failed, Logo, Message, playPath, PosterRowSkeleton, Row } from '../parts'
+import { dayOf, OnAir, ProgrammeSheet, seconds, stateOf } from '../programme'
 
 const RECENT = 'canapp.searches'
 
@@ -32,11 +33,17 @@ export function Search() {
   }, [q, setQuery])
   useEffect(() => { if (!text) input.current?.focus() }, []) // eslint-disable-line
 
+  const asked = { enabled: q.length > 1, placeholderData: <T,>(old: T) => old }
   const kinds = ['live', 'movie', 'series'] as const
-  const [live, films, series] = useQueries({
-    queries: kinds.map((kind) => ({ ...queries.search(q, kind, profile.market), enabled: q.length > 1, placeholderData: <T,>(old: T) => old })),
+  const titles = useQueries({
+    queries: kinds.map((kind) => ({ ...queries.search(profile.id, q, kind, profile.market), ...asked })),
   })
-  const all = [live!, films!, series!]
+  const onTv = useQuery({ ...queries.programmes(profile.id, q), ...asked })
+  const [open, setOpen] = useState<Showing>()
+  const all = [...titles, onTv]
+  // Each answers in its own time.
+  const [live = [], films = [], series = []] = titles.map((r) => r.data ?? [])
+  const programmes = onTv.data ?? []
   const remember = () => localStorage.setItem(RECENT, JSON.stringify([q, ...recent().filter((s) => s !== q)].slice(0, 6)))
   const waiting = q.length > 1 && all.some((r) => r.isPending)
   const found = all.some((r) => (r.data?.length ?? 0) > 0)
@@ -67,9 +74,9 @@ export function Search() {
         <Message icon={<SearchX />} title={t.nothing(q)}><p className="quiet">{t.nothingHint}</p></Message>
       ) : (
         <div onClickCapture={remember} className="results">
-          {live!.data!.length > 0 && (
+          {live.length > 0 && (
             <Row title={t.channels} className="logos">
-              {live!.data!.map((c) => (
+              {live.map((c) => (
                 <li key={c.id}>
                   <Link to={playPath(c.id)} className="card">
                     <Logo id={c.id} name={c.name} profile={profile.id} image={c.image} />
@@ -80,10 +87,32 @@ export function Search() {
               ))}
             </Row>
           )}
-          {films!.data!.length > 0 && <Row title={t.films}>{films!.data!.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
-          {series!.data!.length > 0 && <Row title={t.series}>{series!.data!.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
+          {films.length > 0 && <Row title={t.films}>{films.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
+          {series.length > 0 && <Row title={t.series}>{series.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>}
+          {programmes.length > 0 && (
+            <Row title={t.onTv} className="logos">
+              {programmes.map((s) => <li key={`${s.channel.id} ${s.programme.start}`}><OnTv showing={s} open={() => setOpen(s)} /></li>)}
+            </Row>
+          )}
+          {open && <ProgrammeSheet channel={open.channel} replayDays={open.replay_days} programme={open.programme} close={() => setOpen(undefined)} />}
         </div>
       )}
     </div>
+  )
+}
+
+function OnTv({ showing: { channel, replay_days, programme: p }, open }: { showing: Showing; open: () => void }) {
+  const t = useSpeech()
+  const { profile } = useMe()
+  const on = stateOf(p, replay_days, seconds()).when === 'on'
+  return (
+    <button className="tile tile-link" onClick={open}>
+      <span className="tile-picture channel">
+        <Logo id={channel.id} name={channel.name} profile={profile.id} image={channel.image} />
+        {on && <OnAir now={p} />}
+      </span>
+      <span className="card-name">{p.title}</span>
+      <span className="card-more">{on ? t.now : `${t.day(dayOf(p.start))}, ${t.time(p.start)}`}</span>
+    </button>
   )
 }

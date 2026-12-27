@@ -336,6 +336,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "axum",
+ "base64",
  "chacha20poly1305",
  "clap",
  "fake-provider",
@@ -616,7 +617,9 @@ name = "fake-provider"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "futures-util",
+ "jiff",
  "serde",
  "serde_json",
  "tokio",
@@ -1060,6 +1063,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",

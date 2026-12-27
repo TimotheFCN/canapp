@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { Star, Tv } from 'lucide-react'
-import { useMemo } from 'react'
+import { CalendarDays, Star, Tv } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { queries, setFavourite, type Channel } from '../api'
+import { queries, setFavourite, type Channel, type Programme } from '../api'
 import { useMe, useSpeech } from '../me'
-import { Choices, Failed, Logo, Message, playPath } from '../parts'
-import { OnAir } from './home'
+import { channelPath, Choices, Failed, Logo, Message, playPath } from '../parts'
+import { eveningOf, OnAir, ProgrammeSheet, seconds } from '../programme'
 
-const TOPICS = ['general', 'news', 'sport', 'movies', 'kids', 'documentary', 'entertainment', 'music', 'nonstop', 'other']
+const TOPICS = ['general', 'news', 'sport', 'movies', 'kids', 'animation', 'documentary', 'entertainment', 'music', 'nonstop', 'other']
 
 export function Live() {
   const t = useSpeech()
@@ -17,29 +17,35 @@ export function Live() {
   const market = query.get('country') ?? profile.market
   const markets = useQuery(queries.markets())
   const places = markets.data?.filter((m) => m.titles > 0 || m.id === market) ?? []
-  const events = query.get('topic') === 'events'
+  const tonight = query.get('when') === 'tonight'
+  const events = !tonight && query.get('topic') === 'events'
   const normal = useQuery(queries.channels(profile.id, market, false))
   const special = useQuery({ ...queries.channels(profile.id, market, true), enabled: normal.isSuccess })
 
+  const [open, setOpen] = useState<{ channel: Channel; programme: Programme }>()
+  const evening = useQuery({ ...queries.evening(profile.id, market, eveningOf(seconds())), enabled: tonight })
+
   const byTopic = useMemo(() => {
-    const groups = Map.groupBy(normal.data ?? [], (c) => c.topic ?? 'other')
-    const favourites = normal.data?.filter((c) => c.favourite) ?? []
+    const all = (normal.data ?? []).filter((c) => !tonight || evening.data?.[c.title.id])
+    const groups = Map.groupBy(all, (c) => c.topic ?? 'other')
+    const favourites = all.filter((c) => c.favourite)
     if (favourites.length > 0) groups.set('favourites', favourites)
     return groups
-  }, [normal.data])
+  }, [normal.data, tonight, evening.data])
 
   const topics = ['favourites', ...TOPICS].filter((x) => byTopic.has(x))
   const wanted = query.get('topic')
   const topic = events ? 'events' : wanted && topics.includes(wanted) ? wanted : (topics[0] ?? 'general')
   const choices = topics.map((id) => ({ id, text: id === 'favourites' ? t.favourites : t.Genre(id) }))
-  if (special.data?.length) choices.push({ id: 'events', text: t.events })
-  const channels = events ? special : normal
+  if (!tonight && special.data?.length) choices.push({ id: 'events', text: t.events })
+  const channels = events ? special : tonight && !evening.data ? evening : normal
   const shown = events ? (special.data ?? []) : (byTopic.get(topic) ?? [])
 
   return (
     <div className="page">
       <div className="page-top">
         <h1>{t.live}</h1>
+        <Choices className="switch" of={[{ id: 'now', text: t.now }, { id: 'tonight', text: t.tonight }]} value={tonight ? 'tonight' : 'now'} choose={(id) => change('when', id)} label={t.programmes} />
         {places.length > 1 && (
           <label className="inline-field">
             <span>{t.country}</span>
@@ -55,11 +61,16 @@ export function Live() {
         <Failed retry={() => void channels.refetch()} />
       ) : !channels.data ? (
         <ul className="channels" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <li key={i} className="skeleton channel-row" />)}</ul>
+      ) : shown.length === 0 && tonight ? (
+        <Message icon={<Tv />} title={t.nothingTonight} />
       ) : shown.length === 0 ? (
         <Message icon={<Tv />} title={t.noChannels}><p className="quiet">{t.noChannelsHint}</p></Message>
       ) : (
-        <ul className="channels" key={topic}>{shown.map((c) => <ChannelRow key={c.title.id} channel={c} />)}</ul>
+        <ul className="channels" key={`${topic} ${tonight}`}>
+          {shown.map((c) => tonight ? <EveningRow key={c.title.id} channel={c} programmes={evening.data![c.title.id]!} open={(programme) => setOpen({ channel: c, programme })} /> : <ChannelRow key={c.title.id} channel={c} />)}
+        </ul>
       )}
+      {open && <ProgrammeSheet channel={open.channel.title} replayDays={open.channel.replay_days} programme={open.programme} close={() => setOpen(undefined)} />}
     </div>
   )
 }
@@ -84,9 +95,30 @@ function ChannelRow({ channel: { title, now, next, favourite } }: { channel: Cha
           {next && <span className="channel-next"><span className="numbers">{t.time(next.start)}</span> {next.title}</span>}
         </span>
       </Link>
+      {title.guide && <Link to={channelPath(title.id)} viewTransition className="button plain round star" aria-label={`${t.programmes}: ${title.name}`} title={t.programmes}><CalendarDays /></Link>}
       <button className="button plain round star" aria-pressed={favourite} onClick={() => void setFavourite(profile.id, title.id, !favourite)} aria-label={`${favourite ? t.removeFavourite : t.addFavourite}: ${title.name}`} title={favourite ? t.removeFavourite : t.addFavourite}>
         <Star fill={favourite ? 'currentColor' : 'none'} />
       </button>
+    </li>
+  )
+}
+
+/** The one or two long programmes of a channel's evening. */
+function EveningRow({ channel: { title }, programmes, open }: { channel: Channel; programmes: Programme[]; open: (p: Programme) => void }) {
+  const t = useSpeech()
+  const { profile } = useMe()
+  return (
+    <li className="evening-row">
+      <Link to={channelPath(title.id)} viewTransition aria-label={`${t.programmes}: ${title.name}`}><Logo id={title.id} name={title.name} profile={profile.id} image={title.image} /></Link>
+      <div>
+        <p className="channel-name">{title.name}</p>
+        {programmes.map((p) => (
+          <button key={p.start} className="evening-programme" onClick={() => open(p)}>
+            <span className="numbers">{t.time(p.start)}</span>
+            <span>{p.title}</span>
+          </button>
+        ))}
+      </div>
     </li>
   )
 }

@@ -1,7 +1,7 @@
 //! What someone browsing the catalogue should see, from sources to search.
 
 use canapp::catalogue::Catalogue;
-use canapp::entry::{Entry, Kind};
+use canapp::entry::{Entry, Kind, Programme};
 use canapp::identify::{Doubt, Known};
 use canapp::rules::{Hdr, Quality, Rules};
 use canapp::sources::NewSource;
@@ -161,7 +161,7 @@ async fn removing_a_source_removes_only_its_versions() {
 fn logins_are_unreadable_without_their_key() {
     let folder = tempfile::tempdir().unwrap();
     let (db, key) = (folder.path().join("a.db"), folder.path().join("a.key"));
-    let store = Store::open(&db, &key, Rules::default()).unwrap();
+    let mut store = Store::open(&db, &key, Rules::default()).unwrap();
     let source = NewSource {
         name: "Home".into(),
         url: "http://secret-place.example".into(),
@@ -169,6 +169,7 @@ fn logins_are_unreadable_without_their_key() {
         password: "secret-word".into(),
         market: None,
         streams: 1,
+        account: None,
     };
     store.save_source(&source).unwrap();
     store.set_setting("metadata-token", Some("secret-token")).unwrap();
@@ -182,7 +183,7 @@ fn logins_are_unreadable_without_their_key() {
     let store = Store::open(&db, &key, Rules::default()).unwrap();
     assert_eq!(store.login("Home").unwrap().unwrap().0.password, "secret-word");
     assert_eq!(store.setting("metadata-token").unwrap().as_deref(), Some("secret-token"));
-    let other = Store::open(&db, &folder.path().join("b.key"), Rules::default()).unwrap();
+    let mut other = Store::open(&db, &folder.path().join("b.key"), Rules::default()).unwrap();
     assert!(other.login("Home").is_err() && other.setting("metadata-token").is_err());
     // The catalogue is still there, and the login can be given again.
     assert!(other.sources().unwrap()[0].playable);
@@ -215,4 +216,87 @@ async fn reading_continues_while_the_catalogue_changes() {
     finish.send(()).unwrap();
     changing.await.unwrap().unwrap();
     assert!(shared.read().match_again().is_err(), "the reader changes nothing");
+}
+
+#[tokio::test]
+async fn an_evening_is_its_long_programmes() {
+    let mut store = both().await;
+    let channel = find(&store, "chaine une", Kind::Live).into_iter().find(|t| t.guide.is_some()).unwrap();
+    let evening = 1_800_000_000;
+    let programme = |after: i64, minutes: i64, title: &str| Programme {
+        guide: channel.guide.clone().unwrap(),
+        start: evening + after * 60,
+        stop: evening + (after + minutes) * 60,
+        title: title.into(),
+        subtitle: None,
+        description: None,
+    };
+    let programmes = [
+        programme(-45, 50, "News"),
+        programme(5, 10, "Weather"),
+        programme(20, 110, "Film"),
+        programme(130, 5, "Games"),
+        programme(135, 60, "Talk"),
+        programme(195, 60, "Late film"),
+    ];
+    store.set_guide("first", &programmes).unwrap();
+    let evenings = store.evening(channel.market.as_deref().unwrap(), evening).unwrap();
+    let titles: Vec<_> = evenings[&channel.id].iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Film", "Talk"]);
+}
+
+#[tokio::test]
+async fn a_new_guide_keeps_the_past_that_can_be_watched() {
+    let mut store = both().await;
+    let now = canapp::store::now();
+    let channels = store.search(Search { kind: Some(Kind::Live), limit: 100, ..Default::default() }).unwrap();
+    let days = |t: &Title| store.versions(&t.id).unwrap().iter().map(|v| v.catchup_days).max().unwrap_or(0);
+    let with_guide = || channels.iter().filter(|t| t.guide.is_some());
+    let kept = with_guide().find(|t| days(t) > 0).unwrap().clone();
+    let not_kept = with_guide().find(|t| days(t) == 0).unwrap().clone();
+    let programme = |channel: &Title, hours: i64, title: &str| Programme {
+        guide: channel.guide.clone().unwrap(),
+        start: now + hours * 3600,
+        stop: now + (hours + 1) * 3600,
+        title: title.into(),
+        subtitle: None,
+        description: None,
+    };
+    let guide = |hours: i64, title: &str| [programme(&kept, hours, title), programme(&not_kept, hours, title)];
+    let [a, b] = [guide(-24 * 60, "too old"), guide(-20, "yesterday")];
+    store.set_guide("first", &[a, b, guide(5, "cancelled")].concat()).unwrap();
+    store.set_guide("first", &guide(6, "tonight")).unwrap();
+    let titles =
+        |t: &Title| -> Vec<String> { store.schedule(&t.id).unwrap().programmes.into_iter().map(|p| p.title).collect() };
+    assert_eq!(titles(&kept), ["yesterday", "tonight"]);
+    assert_eq!(titles(&not_kept), ["tonight"]);
+}
+
+#[tokio::test]
+async fn a_search_finds_what_people_made() {
+    let mut store = both().await;
+    let mut moon = known(Kind::Movie, 775, &["Le Voyage dans la Lune"], 1902);
+    moon.about.details.director = Some("Georges Méliès".into());
+    moon.about.details.cast = vec!["Une Actrice".into(), "Monsieur Metropolis".into()];
+    // At once, and still after everything is computed again.
+    store.save_known(Kind::Movie, 775, "fr", Some(&moon)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(names(&find(&store, "george melies", Kind::Movie)), ["Le Voyage dans la Lune"]);
+        assert_eq!(names(&find(&store, "voyage actrice", Kind::Movie)), ["Le Voyage dans la Lune"]);
+        assert_eq!(names(&find(&store, "metropolis", Kind::Movie)), ["Metropolis", "Le Voyage dans la Lune"]);
+        store.learn(&[]).unwrap();
+    }
+
+    // The same person comes before the same genre.
+    let mut general = known(Kind::Movie, 961, &["Le Mécano de la Générale"], 1926);
+    for film in [&mut moon, &mut general] {
+        film.about.image = Some("poster".into());
+        film.about.details.genres = vec!["comedy".into()];
+    }
+    let mut metropolis = known(Kind::Movie, 19, &["Metropolis"], 1927);
+    metropolis.about = general.about.clone();
+    general.about.details.cast = vec!["Une actrice".into()];
+    store.learn(&[moon, general, metropolis]).unwrap();
+    let page = store.page(0, &find(&store, "voyage", Kind::Movie)[0].id).unwrap().unwrap();
+    assert_eq!(names(&page.similar)[..2], ["Le Mécano de la Générale", "Metropolis"]);
 }

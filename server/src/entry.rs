@@ -62,11 +62,17 @@ pub struct Details {
     pub cast: Vec<String>,
     pub director: Option<String>,
     pub minutes: Option<u16>,
+    /// From what age, in the country of the server's language.
+    pub age: Option<u8>,
     /// A wide picture.
     pub backdrop: Option<String>,
 }
 
 impl Details {
+    pub fn people(&self) -> impl Iterator<Item = &str> {
+        self.director.iter().chain(&self.cast).map(String::as_str)
+    }
+
     /// Fills what is missing with what `other` knows.
     pub fn complete_with(&mut self, other: &Details) {
         fn fill<T: Clone>(mine: &mut Option<T>, theirs: &Option<T>) {
@@ -77,6 +83,7 @@ impl Details {
         fill(&mut self.plot, &other.plot);
         fill(&mut self.director, &other.director);
         fill(&mut self.minutes, &other.minutes);
+        fill(&mut self.age, &other.age);
         fill(&mut self.backdrop, &other.backdrop);
         if self.genres.is_empty() {
             self.genres.clone_from(&other.genres);

@@ -1,7 +1,7 @@
 //! The HTTP API used by the apps, and the web app itself.
 
 use crate::accounts::{Account, AccountCard, AccountKind, Hashed};
-use crate::browse::{Channel, EpisodeCard, Group, Home, Page};
+use crate::browse::{Channel, EpisodeCard, Group, Home, Page, Schedule, Showing};
 use crate::catalogue::Shared;
 use crate::door::{Code, Device, Door, DoorView, Entrance, Password, Refused, SignIn, TypedCode, Visitor};
 use crate::entry::{Kind, Programme};
@@ -10,13 +10,14 @@ use crate::people::{NewProfile, Profile, Watch};
 use crate::play::{self, Players, Playing, Refusal};
 use crate::refresh::Refresher;
 use crate::sources::{NewSource, Source};
-use crate::store::{Search, Sort, Store, Title};
+use crate::store::{Search, Sort, Store, Title, Viewer};
 use axum::Json;
 use axum::extract::{Extension, FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 use tower_http::compression::CompressionLayer;
@@ -57,9 +58,17 @@ impl App {
     pub fn metadata(&self) -> Metadata {
         self.metadata.clone()
     }
+}
 
-    fn store(&self) -> MutexGuard<'_, Store> {
-        self.store.read()
+/// The catalogue as the person who asks may see it.
+struct View {
+    store: Shared,
+    viewer: Viewer,
+}
+
+impl View {
+    fn read(&self) -> MutexGuard<'_, Store> {
+        self.store.seen_by(self.viewer)
     }
 }
 
@@ -80,9 +89,9 @@ impl IntoResponse for Failure {
 
 type Answer<T> = Result<Json<T>, Failure>;
 
-/// What a request says, once it is certain that the profile it names belongs to
-/// the account that sent it.
-struct Mine<T>(T);
+/// What a request says and what its person may see, once it is certain that the
+/// profile it names belongs to the account that sent it.
+struct Mine<T>(View, T);
 
 trait Personal {
     fn profile(&self) -> i64;
@@ -92,7 +101,17 @@ macro_rules! personal {
     ($($request:ty),*) => { $(impl Personal for $request { fn profile(&self) -> i64 { self.0.profile } })* };
 }
 
-personal!(Query<ProfileQuery>, Query<TitleQuery>, Query<ChannelsQuery>, Json<Progress>, Json<play::Request>);
+personal!(
+    Query<ProfileQuery>,
+    Query<TitleQuery>,
+    Query<SearchQuery>,
+    Query<ProgrammesQuery>,
+    Query<GenresQuery>,
+    Query<ChannelsQuery>,
+    Query<EveningQuery>,
+    Json<Progress>,
+    Json<play::Request>
+);
 
 impl<M, T: FromRequest<App, M> + Personal> FromRequest<App, M> for Mine<T> {
     type Rejection = Response;
@@ -101,10 +120,10 @@ impl<M, T: FromRequest<App, M> + Personal> FromRequest<App, M> for Mine<T> {
         let visitor = request.extensions().get::<Visitor>().cloned();
         let visitor = visitor.ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
         let asked = T::from_request(request, app).await.map_err(IntoResponse::into_response)?;
-        let owned = app.store().has_profile(visitor.account.id, asked.profile());
-        match owned.map_err(|e| Failure(e).into_response())? {
-            true => Ok(Mine(asked)),
-            false => Err(StatusCode::NOT_FOUND.into_response()),
+        let viewer = app.store.read().viewer(visitor.account.id, asked.profile());
+        match viewer.map_err(|e| Failure(e).into_response())? {
+            Some(viewer) => Ok(Mine(View { store: app.store.clone(), viewer }, asked)),
+            None => Err(StatusCode::NOT_FOUND.into_response()),
         }
     }
 }
@@ -125,13 +144,14 @@ struct TitleQuery {
 
 /// Everything on the first screen.
 #[utoipa::path(get, path = "/api/home", params(ProfileQuery), responses((status = 200, body = Home)))]
-async fn home(State(app): State<App>, Mine(Query(q)): Mine<Query<ProfileQuery>>) -> Answer<Home> {
-    Ok(Json(app.store().home(q.profile)?))
+async fn home(Mine(view, Query(q)): Mine<Query<ProfileQuery>>) -> Answer<Home> {
+    Ok(Json(view.read().home(q.profile)?))
 }
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct SearchQuery {
+    profile: i64,
     /// Words of the name; everything if empty.
     #[serde(default)]
     q: String,
@@ -151,8 +171,8 @@ const MAX_PAGE: usize = 200;
 
 /// Films, series and channels, by name or genre.
 #[utoipa::path(get, path = "/api/search", params(SearchQuery), responses((status = 200, body = [Title])))]
-async fn search(State(app): State<App>, Query(q): Query<SearchQuery>) -> Answer<Vec<Title>> {
-    Ok(Json(app.store().search(Search {
+async fn search(Mine(view, Query(q)): Mine<Query<SearchQuery>>) -> Answer<Vec<Title>> {
+    Ok(Json(view.read().search(Search {
         text: &q.q,
         kind: q.kind,
         genre: q.genre.as_deref(),
@@ -166,44 +186,60 @@ async fn search(State(app): State<App>, Query(q): Query<SearchQuery>) -> Answer<
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-struct KindQuery {
+struct ProgrammesQuery {
+    profile: i64,
+    /// Words of the name.
+    q: String,
+}
+
+/// Programmes of the channels, by name.
+#[utoipa::path(get, path = "/api/search/programmes", params(ProgrammesQuery), responses((status = 200, body = [Showing])))]
+async fn search_programmes(Mine(view, Query(q)): Mine<Query<ProgrammesQuery>>) -> Answer<Vec<Showing>> {
+    Ok(Json(view.read().search_programmes(q.profile, &q.q)?))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct GenresQuery {
+    profile: i64,
     kind: Kind,
 }
 
 /// The genres of films or series, largest first.
-#[utoipa::path(get, path = "/api/genres", params(KindQuery), responses((status = 200, body = [Group])))]
-async fn genres(State(app): State<App>, Query(q): Query<KindQuery>) -> Answer<Vec<Group>> {
-    Ok(Json(app.store().genres(q.kind)?))
+#[utoipa::path(get, path = "/api/genres", params(GenresQuery), responses((status = 200, body = [Group])))]
+async fn genres(Mine(view, Query(q)): Mine<Query<GenresQuery>>) -> Answer<Vec<Group>> {
+    Ok(Json(view.read().genres(q.kind)?))
 }
 
 /// Every known country, those with the most channels first.
 #[utoipa::path(get, path = "/api/markets", responses((status = 200, body = [Group])))]
-async fn markets(State(app): State<App>) -> Answer<Vec<Group>> {
-    Ok(Json(app.store().markets()?))
+async fn markets(State(app): State<App>, Extension(visitor): Extension<Visitor>) -> Answer<Vec<Group>> {
+    // Asked before there is a profile, which has a country.
+    Ok(Json(app.store.seen_by(Viewer { account: visitor.account.id, child: false }).markets()?))
 }
 
 /// The page of a film, series or channel.
 #[utoipa::path(get, path = "/api/title", params(TitleQuery), responses((status = 200, body = Page), (status = 404)))]
-async fn title(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Result<Response, Failure> {
+async fn title(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Result<Response, Failure> {
     app.metadata.ask_about(&q.id).await;
-    let page = app.store().page(q.profile, &q.id)?;
+    let page = view.read().page(q.profile, &q.id)?;
     let Some(page) = page else { return Ok(StatusCode::NOT_FOUND.into_response()) };
     if page.title.kind == Kind::Movie && page.details.plot.is_none() {
         // Without an answer, the page is less rich but still useful.
-        if let Err(e) = app.refresher.ask_about(&q.id).await {
+        if let Err(e) = app.refresher.ask_about(view.viewer, &q.id).await {
             eprintln!("asking about {}: {e:#}", q.id);
         }
-        return Ok(Json(app.store().page(q.profile, &q.id)?).into_response());
+        return Ok(Json(view.read().page(q.profile, &q.id)?).into_response());
     }
     Ok(Json(page).into_response())
 }
 
 /// The episodes of a series.
 #[utoipa::path(get, path = "/api/episodes", params(TitleQuery), responses((status = 200, body = [EpisodeCard])))]
-async fn episodes(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Answer<Vec<EpisodeCard>> {
-    let asked = app.refresher.ask_about(&q.id).await;
+async fn episodes(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Answer<Vec<EpisodeCard>> {
+    let asked = app.refresher.ask_about(view.viewer, &q.id).await;
     app.metadata.ask_about_episodes(&q.id).await;
-    let known = app.store().episodes(&q.id)?;
+    let known = view.read().episodes(&q.id)?;
     match asked {
         Err(e) if known.is_empty() => Err(Failure(e)),
         _ => Ok(Json(known)),
@@ -213,8 +249,8 @@ async fn episodes(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>
 /// The picture of a title, fetched for the app. Logos often come from
 /// addresses a secure page cannot load.
 #[utoipa::path(get, path = "/api/picture", params(TitleQuery), responses((status = 200), (status = 404)))]
-async fn picture(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Result<Response, Failure> {
-    let url = app.store().title(&q.id)?.and_then(|t| t.image).filter(|u| u.starts_with("http"));
+async fn picture(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Result<Response, Failure> {
+    let url = view.read().title(&q.id)?.and_then(|t| t.image).filter(|u| u.starts_with("http"));
     let Some(url) = url else { return Ok(StatusCode::NOT_FOUND.into_response()) };
     let answer = app.pictures.get(url).send().await.and_then(|r| r.error_for_status());
     let Ok(answer) = answer else { return Ok(StatusCode::NOT_FOUND.into_response()) };
@@ -243,14 +279,33 @@ struct ChannelsQuery {
 
 /// The channels of a country, with what is on.
 #[utoipa::path(get, path = "/api/channels", params(ChannelsQuery), responses((status = 200, body = [Channel])))]
-async fn channels(State(app): State<App>, Mine(Query(q)): Mine<Query<ChannelsQuery>>) -> Answer<Vec<Channel>> {
-    Ok(Json(app.store().channels(q.profile, &q.market, q.event)?))
+async fn channels(Mine(view, Query(q)): Mine<Query<ChannelsQuery>>) -> Answer<Vec<Channel>> {
+    Ok(Json(view.read().channels(q.profile, &q.market, q.event)?))
 }
 
-/// The programmes of a channel, from a few hours ago.
-#[utoipa::path(get, path = "/api/schedule", params(TitleQuery), responses((status = 200, body = [Programme])))]
-async fn schedule(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Answer<Vec<Programme>> {
-    Ok(Json(app.store().schedule(&q.id)?))
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct EveningQuery {
+    profile: i64,
+    market: String,
+    /// When the evening starts for this person, in Unix seconds.
+    from: i64,
+}
+
+/// The evening programmes of the channels of a country, by title.
+#[utoipa::path(get, path = "/api/evening", params(EveningQuery), responses((status = 200, body = BTreeMap<String, Vec<Programme>>)))]
+async fn evening(Mine(view, Query(q)): Mine<Query<EveningQuery>>) -> Answer<BTreeMap<String, Vec<Programme>>> {
+    Ok(Json(view.read().evening(&q.market, q.from)?))
+}
+
+/// The programmes of a channel, from the first that can be watched again.
+#[utoipa::path(get, path = "/api/schedule", params(TitleQuery), responses((status = 200, body = Schedule)))]
+async fn schedule(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Answer<Schedule> {
+    // What is known is better than nothing.
+    if let Err(e) = app.refresher.ask_past(view.viewer, &q.id).await {
+        eprintln!("asking for the past programmes of {}: {e:#}", q.id);
+    }
+    Ok(Json(view.read().schedule(&q.id)?))
 }
 
 /// 204, or 404 if there was nothing to change.
@@ -261,7 +316,7 @@ fn done(found: bool) -> StatusCode {
 /// The people of this account.
 #[utoipa::path(get, path = "/api/profiles", responses((status = 200, body = [Profile])))]
 async fn profiles(State(app): State<App>, Extension(visitor): Extension<Visitor>) -> Answer<Vec<Profile>> {
-    Ok(Json(app.store().profiles(visitor.account.id)?))
+    Ok(Json(app.store.read().profiles(visitor.account.id)?))
 }
 
 #[utoipa::path(post, path = "/api/profiles", request_body = NewProfile, responses(
@@ -299,13 +354,13 @@ async fn remove_profile(
 
 /// Keeps a title for later, or a channel at the front.
 #[utoipa::path(put, path = "/api/favourite", params(TitleQuery), responses((status = 204)))]
-async fn keep(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
+async fn keep(State(app): State<App>, Mine(_, Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
     app.store.write(move |store| store.set_favourite(q.profile, &q.id, true)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(delete, path = "/api/favourite", params(TitleQuery), responses((status = 204)))]
-async fn unkeep(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
+async fn unkeep(State(app): State<App>, Mine(_, Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
     app.store.write(move |store| store.set_favourite(q.profile, &q.id, false)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -321,21 +376,21 @@ struct Progress {
 
 /// Remembers how far someone got.
 #[utoipa::path(put, path = "/api/progress", request_body = Progress, responses((status = 204)))]
-async fn progress(State(app): State<App>, Mine(Json(p)): Mine<Json<Progress>>) -> Result<StatusCode, Failure> {
+async fn progress(State(app): State<App>, Mine(_, Json(p)): Mine<Json<Progress>>) -> Result<StatusCode, Failure> {
     app.store.write(move |store| store.save_watch(p.profile, &p.title, p.version, p.watch)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Removes a title from what to continue.
 #[utoipa::path(delete, path = "/api/progress", params(TitleQuery), responses((status = 204)))]
-async fn forget(State(app): State<App>, Mine(Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
+async fn forget(State(app): State<App>, Mine(_, Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
     app.store.write(move |store| store.forget_watch(q.profile, &q.id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(get, path = "/api/sources", responses((status = 200, body = [Source])))]
 async fn sources(State(app): State<App>) -> Answer<Vec<Source>> {
-    let mut sources = app.store().sources()?;
+    let mut sources = app.store.read().sources()?;
     for s in &mut sources {
         s.refreshing = app.refresher.is_running(&s.name);
     }
@@ -387,10 +442,13 @@ async fn disconnect_metadata(State(app): State<App>) -> Result<StatusCode, Failu
 /// Starts playing. The answer comes when there is a picture.
 #[utoipa::path(post, path = "/api/play", request_body = play::Request,
     responses((status = 200, body = Playing), (status = 409, body = Refusal)))]
-async fn play(State(app): State<App>, Mine(Json(request)): Mine<Json<play::Request>>) -> Result<Response, Failure> {
+async fn play(
+    State(app): State<App>,
+    Mine(view, Json(request)): Mine<Json<play::Request>>,
+) -> Result<Response, Failure> {
     // In its own task, so that a person who leaves early does not leave a
     // stream half started.
-    let playing = tokio::spawn(async move { app.players.play(request, &app.refresher).await }).await??;
+    let playing = tokio::spawn(async move { app.players.play(view.viewer, request, &app.refresher).await }).await??;
     Ok(match playing {
         Ok(playing) => Json(playing).into_response(),
         Err(refusal) => (StatusCode::CONFLICT, Json(refusal)).into_response(),
@@ -620,12 +678,14 @@ fn inside() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(home))
         .routes(routes!(search))
+        .routes(routes!(search_programmes))
         .routes(routes!(genres))
         .routes(routes!(markets))
         .routes(routes!(title))
         .routes(routes!(episodes))
         .routes(routes!(picture))
         .routes(routes!(channels))
+        .routes(routes!(evening))
         .routes(routes!(schedule))
         .routes(routes!(profiles, add_profile))
         .routes(routes!(change_profile, remove_profile))

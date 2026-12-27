@@ -3,30 +3,34 @@
 use crate::catalogue::Shared;
 use crate::entry::Kind;
 use crate::metadata::Metadata;
-use crate::store::now;
+use crate::store::{Viewer, now};
 use crate::xmltv;
 use crate::xtream::Client;
 use anyhow::{Context, Result};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Seek};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HOUR: i64 = 3600;
 /// Catalogues change about once a day.
 const EVERY: i64 = 12 * HOUR;
 const ASK_AGAIN: i64 = 24 * HOUR;
+/// Sources that do not know the past are not asked every time.
+const ASK_PAST_AGAIN: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 pub struct Refresher {
     store: Shared,
     metadata: Metadata,
     running: Arc<Mutex<HashSet<String>>>,
+    /// When the past of a channel was asked for.
+    past: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl Refresher {
     pub fn new(store: Shared, metadata: Metadata) -> Refresher {
-        Refresher { store, metadata, running: Arc::default() }
+        Refresher { store, metadata, running: Arc::default(), past: Arc::default() }
     }
 
     pub fn is_running(&self, source: &str) -> bool {
@@ -45,6 +49,8 @@ impl Refresher {
             let _ = self.store.write(move |store| store.source_failed(&name, &error)).await;
         }
         self.running.lock().unwrap().remove(source);
+        // A new guide only knows yesterday.
+        self.past.lock().unwrap().clear();
         self.metadata.wake();
     }
 
@@ -58,9 +64,10 @@ impl Refresher {
         }
     }
 
-    /// Asks the sources about one film or series, if they were not lately.
-    pub async fn ask_about(&self, title_id: &str) -> Result<()> {
-        let unasked = self.store.read().unasked(title_id, now() - ASK_AGAIN)?;
+    /// Asks the sources of a person about one film or series, if they were not
+    /// lately.
+    pub async fn ask_about(&self, viewer: Viewer, title_id: &str) -> Result<()> {
+        let unasked = self.store.seen_by(viewer).unasked(title_id, now() - ASK_AGAIN)?;
         for version in unasked {
             let origin = self.store.read().origin(version)?;
             let Some((login, kind, remote_id)) = origin.and_then(|o| Some((o.login?, o.kind, o.remote_id))) else {
@@ -75,6 +82,24 @@ impl Refresher {
             }
         }
         Ok(())
+    }
+
+    /// Completes the past programmes of a channel that can be watched again.
+    pub async fn ask_past(&self, viewer: Viewer, title_id: &str) -> Result<()> {
+        let Some(guide) = self.store.seen_by(viewer).unknown_past(title_id)? else { return Ok(()) };
+        {
+            let mut past = self.past.lock().unwrap();
+            past.retain(|_, asked| asked.elapsed() < ASK_PAST_AGAIN);
+            if past.insert(guide.clone(), Instant::now()).is_some() {
+                return Ok(());
+            }
+        }
+        let versions = self.store.seen_by(viewer).versions(title_id)?;
+        let Some(version) = versions.iter().max_by_key(|v| v.catchup_days) else { return Ok(()) };
+        let Some(origin) = self.store.read().origin(version.id)? else { return Ok(()) };
+        let Some(login) = origin.login else { return Ok(()) };
+        let programmes = Client::new(login)?.programmes(&origin.remote_id, &guide).await?;
+        self.store.write(move |store| store.set_past(&guide, &programmes)).await
     }
 }
 

@@ -30,6 +30,24 @@ struct Title {
     year: u16,
     minutes: u16,
     adult: bool,
+    /// In the service's numbers.
+    genre: u32,
+    /// In France and in the United States.
+    ratings: [&'static str; 2],
+}
+
+impl Title {
+    fn rated(&self) -> Vec<Value> {
+        let rated = ["FR", "US"].into_iter().zip(self.ratings);
+        rated
+            .map(|(country, rating)| match self.kind {
+                "movie" => {
+                    json!({"iso_3166_1": country, "release_dates": [{"certification": ""}, {"certification": rating}]})
+                }
+                _ => json!({"iso_3166_1": country, "rating": rating}),
+            })
+            .collect()
+    }
 }
 
 static TITLES: [Title; 7] = [
@@ -42,6 +60,8 @@ static TITLES: [Title; 7] = [
         year: 1902,
         minutes: 15,
         adult: false,
+        genre: 878,
+        ratings: ["TP", "G"],
     },
     Title {
         kind: "movie",
@@ -52,6 +72,8 @@ static TITLES: [Title; 7] = [
         year: 1927,
         minutes: 2,
         adult: false,
+        genre: 10751,
+        ratings: ["TP", "PG"],
     },
     Title {
         kind: "movie",
@@ -62,6 +84,8 @@ static TITLES: [Title; 7] = [
         year: 1922,
         minutes: 95,
         adult: false,
+        genre: 27,
+        ratings: ["12", ""],
     },
     Title {
         kind: "movie",
@@ -72,6 +96,8 @@ static TITLES: [Title; 7] = [
         year: 1926,
         minutes: 79,
         adult: false,
+        genre: 10751,
+        ratings: ["TP", "R"],
     },
     // Only found by searching: no source gives this ID.
     Title {
@@ -83,6 +109,8 @@ static TITLES: [Title; 7] = [
         year: 1920,
         minutes: 77,
         adult: false,
+        genre: 27,
+        ratings: ["", ""],
     },
     Title {
         kind: "movie",
@@ -93,6 +121,8 @@ static TITLES: [Title; 7] = [
         year: 1921,
         minutes: 8,
         adult: true,
+        genre: 16,
+        ratings: ["TP", "G"],
     },
     Title {
         kind: "tv",
@@ -103,6 +133,8 @@ static TITLES: [Title; 7] = [
         year: 1915,
         minutes: 40,
         adult: false,
+        genre: 80,
+        ratings: ["10", "TV-14"],
     },
 ];
 
@@ -117,10 +149,11 @@ fn describe(t: &Title, language: &str) -> Value {
         "movie" => ("title", "original_title", "release_date"),
         _ => ("name", "original_name", "first_air_date"),
     };
+    let ratings = if t.kind == "movie" { "release_dates" } else { "content_ratings" };
     json!({
         "id": t.id, field: name, original: t.original, date: format!("{}-01-06", t.year), "original_language": "xx",
         "overview": if french { format!("L'histoire de « {} ».", t.name) } else { String::new() },
-        "runtime": t.minutes, "genres": [{"id": 878, "name": "?"}], "adult": t.adult, "vote_count": 100,
+        "runtime": t.minutes, "genres": [{"id": t.genre, "name": "?"}], "adult": t.adult, "vote_count": 100,
         "poster_path": format!("/poster-{}.jpg", t.id), "backdrop_path": null,
         "credits": {"cast": [{"name": "Une Actrice"}], "crew": [{"name": "Une Réalisatrice", "job": "Director"}]},
         "alternative_titles": {"titles": []},
@@ -128,6 +161,7 @@ fn describe(t: &Title, language: &str) -> Value {
             {"iso_639_1": "en", "data": {field: t.english, "overview": "What happens."}},
             {"iso_639_1": "fr", "data": {field: t.name, "overview": "?"}},
         ]},
+        ratings: {"results": t.rated()},
     })
 }
 
