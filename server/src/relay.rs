@@ -8,6 +8,7 @@
 //! tools read its first bytes and the index at its end several times, so the
 //! relay remembers them.
 
+use crate::clock::Clock;
 use crate::store::now;
 use anyhow::{Context, Result};
 use axum::Router;
@@ -48,6 +49,10 @@ struct Line {
     enough: Enough,
     /// Whether the source refuses to go on.
     lost: Arc<AtomicBool>,
+    /// The clock of a channel, read while it passes.
+    clock: Arc<Mutex<Clock>>,
+    /// A connection that was only looked at, for the first who asks.
+    opened: Mutex<Option<Opened>>,
     /// Only for films: the others are read once, from start to end.
     memory: Option<Arc<Memory>>,
     /// One permit: the connection to the source.
@@ -55,7 +60,24 @@ struct Line {
     current: Mutex<CancellationToken>,
 }
 
+struct Opened {
+    answer: reqwest::Response,
+    permit: OwnedSemaphorePermit,
+    /// What was read of it.
+    parts: Vec<Bytes>,
+}
+
+/// Something that a source kept.
+pub struct Kept {
+    /// The first time of its clock.
+    pub first: Option<f64>,
+}
+
 impl Line {
+    fn is_recording(&self) -> bool {
+        matches!(self.sent, Sent::Recording { .. })
+    }
+
     /// Asks the present connection to close and returns the next one's token.
     fn take_over(&self) -> CancellationToken {
         let next = CancellationToken::new();
@@ -133,7 +155,7 @@ type Lines = Arc<Mutex<HashMap<String, Arc<Line>>>>;
 
 pub struct Relay {
     address: String,
-    lines: Lines,
+    shared: Shared,
     films: Films,
 }
 
@@ -182,6 +204,10 @@ async fn connect(
             Ok(r) if r.status().is_success() => {
                 line.lost.store(false, Ordering::Relaxed);
                 return Ok((r, permit));
+            }
+            // Said twice, it is true.
+            Ok(r) if r.status() == StatusCode::NOT_FOUND && refusals > 0 && line.is_recording() => {
+                return Err(StatusCode::NOT_FOUND);
             }
             Ok(r) => eprintln!("the source answered {}", r.status()),
             Err(e) => eprintln!("the source did not answer: {}", e.without_url()),
@@ -257,6 +283,8 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
 
     let known = memory.as_ref().and_then(|m| m.from(at)).filter(|_| range.is_some());
     let (mut head, mut known, mut connection) = (HeaderMap::new(), known, None);
+    let opened = line.opened.lock().unwrap().take().filter(|_| at == 0);
+    let mut early = Vec::new();
     let status = if let Some((_, size, kind)) = &known {
         head.extend(kind.clone().map(|kind| (header::CONTENT_TYPE, kind)));
         head.insert(header::CONTENT_LENGTH, (size - at).into());
@@ -265,16 +293,25 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
         head.insert(header::CONTENT_RANGE, span.parse().expect("only digits"));
         StatusCode::PARTIAL_CONTENT
     } else {
-        let (answer, permit) = match connect(&shared, &line, range, &cancelled).await {
-            Ok(connected) => connected,
-            Err(status) => return status.into_response(),
+        let (answer, permit) = match opened {
+            Some(Opened { answer, permit, parts }) => {
+                early = parts;
+                (answer, permit)
+            }
+            None => match connect(&shared, &line, range, &cancelled).await {
+                Ok(connected) => {
+                    line.clock.lock().unwrap().rewind();
+                    connected
+                }
+                Err(status) => return status.into_response(),
+            },
         };
         if let Some(memory) = &memory {
             memory.learn(&answer);
         }
         let told = [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES];
         // The length of a recording is only the present one.
-        let told = &told[..if matches!(line.sent, Sent::Recording { .. }) { 1 } else { 4 }];
+        let told = &told[..if line.is_recording() { 1 } else { 4 }];
         for name in told {
             head.extend(answer.headers().get(name).cloned().map(|value| (name.clone(), value)));
         }
@@ -316,7 +353,21 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
         }
         let Some((mut answer, mut permit)) = connection else { return };
         let mut received = 0;
+        let mut early = early.into_iter();
+        // Its clock was read already.
+        let mut leaps = false;
         loop {
+            if let Some(part) = early.next() {
+                at += part.len() as u64;
+                if send.send(Ok(part)).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            // Started again: the tools could not join it to what came before.
+            if leaps {
+                break;
+            }
             while (line.enough)() && !cancelled.is_cancelled() && !send.is_closed() {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
@@ -340,7 +391,16 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
                 continue;
             }
             let part = match part {
-                Ok(Some(part)) => Ok(part),
+                Ok(Some(mut part)) => {
+                    if line.sent != Sent::Film
+                        && let Some(leap) = line.clock.lock().unwrap().read(&part)
+                        && line.sent != Sent::Channel
+                    {
+                        part.truncate(leap);
+                        leaps = true;
+                    }
+                    Ok(part)
+                }
                 Ok(None) => break,
                 Err(e) => Err(std::io::Error::other(e.without_url())),
             };
@@ -379,17 +439,25 @@ impl Relay {
             .pool_max_idle_per_host(0)
             .no_gzip()
             .build()?;
-        let lines = Lines::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.context("starting the relay")?;
         let address = format!("http://{}", listener.local_addr()?);
-        let router = Router::new().route("/{id}", get(stream)).with_state(Shared { lines: lines.clone(), http });
+        let shared = Shared { lines: Lines::default(), http };
+        let router = Router::new().route("/{id}", get(stream)).with_state(shared.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Ok(Relay { address, lines, films: Films::default() })
+        Ok(Relay { address, shared, films: Films::default() })
     }
 
     /// The local address that stands for `url` until it is closed. `lost` says
     /// whether the source refuses to go on.
-    pub fn open(&self, id: &str, address: Address, sent: Sent, enough: Enough, lost: Arc<AtomicBool>) -> String {
+    pub fn open(
+        &self,
+        id: &str,
+        address: Address,
+        sent: Sent,
+        enough: Enough,
+        lost: Arc<AtomicBool>,
+        clock: Arc<Mutex<Clock>>,
+    ) -> String {
         let memory = (sent == Sent::Film).then(|| {
             let mut films = self.films.lock().unwrap();
             let url = address();
@@ -404,19 +472,59 @@ impl Relay {
             sent,
             enough,
             lost,
+            clock,
+            opened: Mutex::default(),
             memory,
             connection: Arc::new(Semaphore::new(1)),
             current: Mutex::default(),
         };
-        self.lines.lock().unwrap().insert(id.to_owned(), Arc::new(line));
+        self.shared.lines.lock().unwrap().insert(id.to_owned(), Arc::new(line));
         format!("{}/{id}", self.address)
+    }
+
+    /// Connects to a recording, and reads until its clock is known, if it has
+    /// one. The tools then go on with the same connection. `None` if the source
+    /// kept nothing there.
+    pub async fn look(&self, id: &str) -> Result<Option<Kept>> {
+        let line = self.shared.lines.lock().unwrap().get(id).cloned().context("closed already")?;
+        let cancelled = line.take_over();
+        let connected = connect(&self.shared, &line, None, &cancelled).await;
+        let (mut answer, permit) = match connected {
+            Ok(connected) => connected,
+            Err(StatusCode::NOT_FOUND) => return Ok(None),
+            Err(_) => anyhow::bail!("the source does not answer"),
+        };
+        let mut parts = Vec::new();
+        while !line.clock.lock().unwrap().is_known() {
+            let part = tokio::select! {
+                part = answer.chunk() => part.map_err(|e| e.without_url())?,
+                () = cancelled.cancelled() => None,
+            };
+            let Some(part) = part else {
+                drop(answer);
+                tokio::time::sleep(SETTLE).await;
+                drop(permit);
+                return Ok(None);
+            };
+            line.clock.lock().unwrap().read(&part);
+            parts.push(part);
+        }
+        *line.opened.lock().unwrap() = Some(Opened { answer, permit, parts });
+        let first = line.clock.lock().unwrap().first;
+        Ok(Some(Kept { first }))
     }
 
     /// Returns once the connection to the source is closed.
     pub async fn close(&self, id: &str) {
-        let line = self.lines.lock().unwrap().remove(id);
+        let line = self.shared.lines.lock().unwrap().remove(id);
         if let Some(line) = line {
             line.take_over();
+            let opened = line.opened.lock().unwrap().take();
+            if let Some(Opened { answer, permit, .. }) = opened {
+                drop(answer);
+                tokio::time::sleep(SETTLE).await;
+                drop(permit);
+            }
             drop(line.connection.acquire().await);
         }
     }

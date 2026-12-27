@@ -1,6 +1,7 @@
 //! Reading the catalogue of an Xtream-compatible source.
 
-use crate::entry::{Details, Entry, Episode, Kind, Programme};
+use crate::entry::{Details, Entry, Episode, Kind, Programme, Technical};
+use crate::rules::Hdr;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -17,6 +18,13 @@ pub struct Login {
     pub url: String,
     pub username: String,
     pub password: String,
+}
+
+/// What a source says about one film or series when asked.
+pub struct About {
+    pub details: Details,
+    pub episodes: Vec<Episode>,
+    pub technical: Option<Technical>,
 }
 
 pub struct Client {
@@ -99,16 +107,32 @@ fn details(v: &Value) -> Details {
     }
 }
 
-fn episodes(v: &Value) -> Vec<Episode> {
+/// What a source found in a file, if it looked.
+fn technical(info: &Value) -> Option<Technical> {
+    let (video, audio) = (info.get("video")?, info.get("audio").unwrap_or(&Value::Null));
+    Some(Technical {
+        video_codec: Some(text(video, "codec_name")?),
+        width: number(video, "width"),
+        hdr: text(video, "color_transfer").and_then(|t| Hdr::stored_as(&t)),
+        audio_codec: text(audio, "codec_name"),
+        audio_channels: number(audio, "channels"),
+        kbps: number(info, "bitrate"),
+        languages: Vec::new(),
+    })
+}
+
+fn each_episode(v: &Value) -> impl Iterator<Item = (Option<u16>, &Value)> {
     // Seasons are the keys of an object, or a list of lists.
     let seasons: Vec<(Option<u16>, &Value)> = match v.get("episodes") {
         Some(Value::Object(seasons)) => seasons.iter().map(|(n, list)| (n.parse().ok(), list)).collect(),
         Some(Value::Array(seasons)) => seasons.iter().map(|list| (None, list)).collect(),
         _ => Vec::new(),
     };
-    let mut episodes: Vec<Episode> = seasons
-        .into_iter()
-        .flat_map(|(season, list)| list.as_array().into_iter().flatten().map(move |e| (season, e)))
+    seasons.into_iter().flat_map(|(season, list)| list.as_array().into_iter().flatten().map(move |e| (season, e)))
+}
+
+fn episodes(v: &Value) -> Vec<Episode> {
+    let mut episodes: Vec<Episode> = each_episode(v)
         .filter_map(|(season, e)| {
             let info = e.get("info").unwrap_or(&Value::Null);
             let about = details(info);
@@ -219,7 +243,7 @@ impl Client {
     }
 
     /// Everything the source knows about one film or series.
-    pub async fn about(&self, kind: Kind, remote_id: &str) -> Result<(Details, Vec<Episode>)> {
+    pub async fn about(&self, kind: Kind, remote_id: &str) -> Result<About> {
         let (action, field) = match kind {
             Kind::Movie => ("get_vod_info", "vod_id"),
             Kind::Series => ("get_series_info", "series_id"),
@@ -228,7 +252,13 @@ impl Client {
         let answer = self.ask("player_api.php", &[("action", action), (field, remote_id)], action).await?;
         let answer: Value =
             answer.json().await.map_err(reqwest::Error::without_url).with_context(|| format!("reading {action}"))?;
-        Ok((details(answer.get("info").unwrap_or(&Value::Null)), episodes(&answer)))
+        let info = answer.get("info").unwrap_or(&Value::Null);
+        Ok(About {
+            details: details(info),
+            episodes: episodes(&answer),
+            // The files of a series are nearly always alike.
+            technical: technical(info).or_else(|| each_episode(&answer).find_map(|(_, e)| technical(e.get("info")?))),
+        })
     }
 
     /// The programmes of one channel, also those of the past days.

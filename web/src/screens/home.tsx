@@ -5,11 +5,14 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { api, need, personalChanged, queries, type Channel, type Resume } from '../api'
 import { useMe, useSpeech } from '../me'
+import type { Speech } from '../i18n'
 import { Card, Failed, Logo, Message, Picture, playPath, PosterRowSkeleton, Row, sized, titlePath } from '../parts'
 import type { components } from '../api-types'
+import { Platforms } from '../platforms'
 import { OnAir } from '../programme'
 
 type Featured = components['schemas']['Featured']
+type HomeRow = components['schemas']['Row']
 
 export function Home() {
   const t = useSpeech()
@@ -27,6 +30,8 @@ export function Home() {
   }
   const { featured, resume, live, favourites, rows } = home.data
   const shown = rows.filter((r) => r.titles.length > 0)
+  // The platforms come after what is popular.
+  const before = shown.findLastIndex((r) => r.theme.id === 'popular') + 1
   if (shown.length === 0 && live.length === 0) {
     return (
       <div className="page">
@@ -56,14 +61,31 @@ export function Home() {
         </Row>
       )}
       {favourites.length > 0 && <Row title={t.myList}>{favourites.map((f) => <li key={f.id}><Card title={f} /></li>)}</Row>}
-      {shown.map((r) => {
-        const films = r.kind === 'movie'
-        const title = r.genre ? (films ? t.filmsOf : t.seriesOf)(t.genre(r.genre)) : films ? t.newFilms : t.newSeries
-        const to = `${films ? '/films' : '/series'}${r.genre ? `?genre=${r.genre}` : ''}`
-        return <Row key={`${r.kind} ${r.genre}`} title={title} to={to}>{r.titles.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>
-      })}
+      {shown.slice(0, before).map((r) => <Suggestions key={keyOf(r)} row={r} />)}
+      <Platforms />
+      {shown.slice(before).map((r) => <Suggestions key={keyOf(r)} row={r} />)}
     </>
   )
+}
+
+const keyOf = (r: HomeRow) => `${r.kind} ${Object.values(r.theme).join(' ')}`
+
+function Suggestions({ row: { theme, kind, titles } }: { row: HomeRow }) {
+  const t = useSpeech()
+  const { name, query } = described(theme, kind === 'series', t)
+  const to = query && `${kind === 'series' ? '/series' : '/films'}?${new URLSearchParams(query)}`
+  return <Row title={name} to={to}>{titles.map((x) => <li key={x.id}><Card title={x} /></li>)}</Row>
+}
+
+/** The name of a row, and where the rest of it is. */
+function described(theme: HomeRow['theme'], series: boolean, t: Speech): { name: string; query?: Record<string, string> } {
+  switch (theme.id) {
+    case 'for-you': return { name: t.forYou }
+    case 'because': return { name: t.because(theme.name) }
+    case 'popular': return { name: series ? t.popularSeries : t.popularFilms, query: { sort: 'popular' } }
+    case 'new': return { name: series ? t.newSeries : t.newFilms, query: { sort: 'recent' } }
+    case 'genre': return { name: (series ? t.seriesOf : t.filmsOf)(t.genre(theme.genre)), query: { genre: theme.genre } }
+  }
 }
 
 function Hero({ featured }: { featured: Featured[] }) {
@@ -111,14 +133,11 @@ export function Facts({ of }: { of: (string | number | null | undefined)[] }) {
   return <p className="facts">{of.filter(Boolean).map((f) => <span key={f}>{f}</span>)}</p>
 }
 
-function ResumeCard({ resume: { title, watch, programme } }: { resume: Resume }) {
+function ResumeCard({ resume: { title, watch } }: { resume: Resume }) {
   const t = useSpeech()
   const { profile } = useMe()
-  const duration = programme ? programme.stop - programme.start : watch.duration
-  const position = watch.position - (programme?.start ?? 0)
-  const name = programme?.title ?? title.name
-  const left = Math.ceil((duration - position) / 60)
-  const more = [programme && title.name, watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, duration > 0 && t.left(t.minutes(left))].filter(Boolean).join(', ')
+  const left = Math.ceil((watch.duration - watch.position) / 60)
+  const more = [watch.number > 0 && `${t.season(watch.season)}, ${t.episode(watch.number).toLocaleLowerCase()}`, t.left(t.minutes(left))].filter(Boolean).join(', ')
   const forget = async () => {
     await need(api.DELETE('/api/progress', { params: { query: { profile: profile.id, id: title.id } } }))
     personalChanged()
@@ -126,15 +145,15 @@ function ResumeCard({ resume: { title, watch, programme } }: { resume: Resume })
   return (
     <div className="tile">
       <Link to={playPath(title.id, watch, { at: watch.position })} className="tile-link">
-        <span className={`tile-picture ${programme ? 'channel' : ''}`}>
-          {programme ? <Logo id={title.id} name={title.name} profile={profile.id} image={title.image} /> : <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />}
-          {!programme && <span className="tile-play"><Play fill="currentColor" aria-hidden="true" /></span>}
-          {duration > 0 && <span className="bar"><span style={{ width: `${(position / duration) * 100}%` }} /></span>}
+        <span className="tile-picture">
+          <Picture src={sized(title.wide ?? title.image, 'w500')} name={title.name} />
+          <span className="tile-play"><Play fill="currentColor" aria-hidden="true" /></span>
+          <span className="bar"><span style={{ width: `${(watch.position / watch.duration) * 100}%` }} /></span>
         </span>
-        <span className="card-name">{name}</span>
+        <span className="card-name">{title.name}</span>
         <span className="card-more">{more}</span>
       </Link>
-      <button className="tile-remove" onClick={() => void forget()} aria-label={`${t.remove} ${name}`} title={t.remove}><X /></button>
+      <button className="tile-remove" onClick={() => void forget()} aria-label={`${t.remove} ${title.name}`} title={t.remove}><X /></button>
     </div>
   )
 }

@@ -1,16 +1,17 @@
 //! The catalogue on disk. Source entries are kept as received; titles and
 //! versions are computed from them and can be rebuilt at any time.
 
-use crate::entry::{Details, Entry, Kind};
+use crate::entry::{Details, Entry, Kind, Technical};
 use crate::identify::{self, Doubt, Identity, Known, Match, Reference};
 use crate::read::{self, Evidence, Facts, Reading};
 use crate::rules::{Hdr, Quality, Rules};
 use crate::secret::Safe;
+use crate::suggest;
 use crate::text;
 use crate::tmdb;
 use anyhow::{Context, Result, bail};
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -20,7 +21,11 @@ use std::time::Duration;
 use tempfile::TempDir;
 use utoipa::ToSchema;
 
-const SCHEMA: &str = "
+/// What makes a catalogue, step by step. A step that was published never
+/// changes: new ones bring older catalogues up to date.
+const STEPS: [&str; 2] = [FIRST, SECOND];
+
+const FIRST: &str = "
 CREATE TABLE source (
     id        INTEGER PRIMARY KEY,
     name      TEXT NOT NULL UNIQUE,
@@ -183,7 +188,48 @@ CREATE TABLE favourite (
     added      INTEGER NOT NULL,
     PRIMARY KEY (profile_id, title_id)
 ) WITHOUT ROWID;
-PRAGMA user_version = 1;
+";
+
+const SECOND: &str = "
+-- What is in the file of a film, or in those of a series.
+CREATE TABLE file (
+    entry_id INTEGER PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE,
+    played   INTEGER NOT NULL,       -- seen by us, and not only declared
+    data     TEXT NOT NULL           -- entry::Technical
+);
+-- Sources are asked again, now that this is kept.
+UPDATE answer SET fetched = 0;
+-- A channel is not something to finish.
+DELETE FROM watch WHERE title_id LIKE 'live:%';
+
+-- Lists of the metadata service: what is popular now, what is like a title.
+CREATE TABLE list (
+    name    TEXT PRIMARY KEY,
+    fetched INTEGER NOT NULL,
+    data    TEXT NOT NULL            -- [title.id], best first
+) WITHOUT ROWID;
+-- The streaming platforms of a country, and what they offer.
+CREATE TABLE platform (
+    region   TEXT NOT NULL,
+    id       INTEGER NOT NULL,
+    name     TEXT NOT NULL,
+    logo     TEXT,
+    members  TEXT NOT NULL,          -- its numbers in the metadata service: [id]
+    position INTEGER NOT NULL,
+    fetched  INTEGER,                -- NULL: not yet
+    PRIMARY KEY (region, id)
+) WITHOUT ROWID;
+CREATE TABLE offer (
+    region   TEXT NOT NULL,
+    platform INTEGER NOT NULL,
+    title_id TEXT NOT NULL,
+    rank     INTEGER NOT NULL,       -- the most popular first
+    PRIMARY KEY (region, platform, title_id)
+) WITHOUT ROWID;
+-- The platforms in the order this person likes: [platform.id].
+ALTER TABLE profile ADD COLUMN platforms TEXT NOT NULL DEFAULT '[]';
+CREATE INDEX offer_title ON offer (title_id, region);
+CREATE INDEX title_votes ON title (kind, event, votes DESC);
 ";
 
 /// On the connection that reads, these names stand for what the viewer may see,
@@ -222,6 +268,10 @@ pub struct Store {
 
 pub(crate) const DAY: i64 = 24 * 3600;
 
+pub(crate) fn now_exactly() -> f64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0.0, |d| d.as_secs_f64())
+}
+
 pub fn now() -> i64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64)
 }
@@ -246,6 +296,9 @@ pub struct Version {
     pub audio_codec: Option<String>,
     pub audio_channels: Option<u8>,
     pub kbps: Option<u32>,
+    /// Those of the sound, once it was played.
+    #[serde(default)]
+    pub languages: Vec<String>,
     pub catchup_days: u16,
     pub doubt: Option<Doubt>,
 }
@@ -272,6 +325,7 @@ pub enum Sort {
     #[default]
     Name,
     Recent,
+    Popular,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -281,6 +335,9 @@ pub struct Search<'a> {
     pub genre: Option<&'a str>,
     /// Only without a text, which sorts by relevance.
     pub sort: Sort,
+    /// Of `region`: only what it offers.
+    pub platform: Option<u32>,
+    pub region: Option<&'a str>,
     /// Event channels are listed apart from the others.
     pub event: Option<bool>,
     /// The market shown first.
@@ -437,10 +494,12 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "foreign_keys", true)?;
-        match db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
-            0 => db.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;"))?,
-            1 => {}
-            v => bail!("this catalogue was made by a newer version ({v})"),
+        let made: usize = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if made > STEPS.len() {
+            bail!("this catalogue was made by a newer version ({made})");
+        }
+        for (step, sql) in STEPS.iter().enumerate().skip(made) {
+            db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", step + 1))?;
         }
         Ok(Store { db, rules, safe, viewer: Arc::default(), folder })
     }
@@ -542,6 +601,22 @@ impl Store {
         Ok(other)
     }
 
+    /// Remembers what is in the file of a version. What was `played` counts more
+    /// than what a source declares.
+    pub fn save_file(&mut self, version: i64, file: &Technical, played: bool) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let changed = tx.execute(
+            "INSERT INTO file (entry_id, played, data) VALUES (?1, ?2, ?3)
+             ON CONFLICT (entry_id) DO UPDATE SET played = ?2, data = ?3 WHERE played <= ?2 AND data <> ?3",
+            params![version, played, serde_json::to_string(file)?],
+        )?;
+        if changed > 0 {
+            read_again(&tx, version, &self.rules)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn remove_source(&mut self, source: &str) -> Result<()> {
         let tx = self.db.transaction()?;
         if tx.execute("DELETE FROM source WHERE name = ?1", [source])? == 0 {
@@ -557,8 +632,23 @@ impl Store {
         let query = text::query(&key);
         let kind = search.kind.map(Kind::as_str);
         let filter = "NOT t.adult AND (?1 IS NULL OR t.kind = ?1) AND (?2 IS NULL OR t.event = ?2)
-             AND (?8 IS NULL OR EXISTS (SELECT 1 FROM title_genre g WHERE g.title = t.rowid AND g.genre = ?8))";
-        let values = params![kind, search.event, search.home, search.limit, search.offset, query, key, search.genre];
+             AND (?8 IS NULL OR EXISTS (SELECT 1 FROM title_genre g WHERE g.title = t.rowid AND g.genre = ?8))
+             AND (?9 IS NULL OR EXISTS
+                 (SELECT 1 FROM offer WHERE region = ?10 AND platform = ?9 AND title_id = t.id))";
+        let popular = suggest::popular(search.kind.unwrap_or(Kind::Movie));
+        let values = params![
+            kind,
+            search.event,
+            search.home,
+            search.limit,
+            search.offset,
+            query,
+            key,
+            search.genre,
+            search.platform,
+            search.region,
+            popular
+        ];
         let home = "(?3 IS NOT NULL AND t.market IS NOT NULL AND t.market <> ?3)";
         let sql = if query.is_empty() {
             let order = match search.sort {
@@ -567,14 +657,28 @@ impl Store {
                 Sort::Recent => {
                     "t.image IS NULL, coalesce(t.year, 0) > strftime('%Y', 'now') + 1, t.year DESC, t.added DESC, t.key"
                 }
+                Sort::Popular => "p.rank IS NULL, p.rank, t.votes DESC, t.versions DESC, t.key",
             };
-            format!("FROM title t WHERE {filter} AND ?6 = '' AND ?7 = '' ORDER BY {home}, {order} LIMIT ?4 OFFSET ?5")
+            // The order of the platform, or that of everything.
+            let ranks = match (search.sort, search.platform) {
+                (Sort::Popular, Some(_)) => {
+                    "LEFT JOIN offer p ON p.region = ?10 AND p.platform = ?9 AND p.title_id = t.id"
+                }
+                (Sort::Popular, None) => {
+                    "LEFT JOIN (SELECT j.value AS id, j.key AS rank FROM list l, json_each(l.data) j
+                                WHERE l.name = ?11) p ON p.id = t.id"
+                }
+                _ => "",
+            };
+            format!(
+                "FROM title t {ranks} WHERE {filter} AND ?6 = '' AND ?7 = '' AND ?11 <> '' ORDER BY {home}, {order} LIMIT ?4 OFFSET ?5"
+            )
         } else {
             // The exact name, then names starting with the words, other names,
             // and what people of that name made.
             format!(
                 "FROM title_search s JOIN title t ON t.rowid = s.rowid
-                 WHERE title_search MATCH ?6 AND {filter}
+                 WHERE title_search MATCH ?6 AND {filter} AND ?11 <> ''
                  ORDER BY {home}, t.key <> ?7, substr(t.key, 1, length(?7)) <> ?7,
                      t.rowid NOT IN (SELECT rowid FROM title_search WHERE title_search MATCH 'names : (' || ?6 || ')'),
                      t.votes DESC, t.versions DESC,
@@ -665,7 +769,7 @@ pub(crate) fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
     };
     tx.execute_batch("DELETE FROM version; DELETE FROM title_genre; DELETE FROM title; DELETE FROM title_search;")?;
     for kind in Kind::ALL {
-        let rows = load(tx, kind, rules)?;
+        let rows = load(tx, "e.kind", kind.as_str(), rules)?;
         let matches: Vec<Match> = match kind {
             Kind::Live => rows.iter().map(|r| identify::channel(&r.facts)).collect(),
             _ => {
@@ -693,15 +797,21 @@ pub(crate) fn rebuild(tx: &Transaction, rules: &Rules) -> Result<()> {
     Ok(())
 }
 
-fn load(tx: &Transaction, kind: Kind, rules: &Rules) -> Result<Vec<Row>> {
-    let mut stmt = tx.prepare(
-        "SELECT e.id, s.name, s.market, e.data, a.details, m.seconds, s.account_id FROM entry e JOIN source s ON s.id = e.source_id
-         LEFT JOIN answer a ON a.entry_id = e.id LEFT JOIN measured m ON m.entry_id = e.id WHERE e.kind = ?1 ORDER BY e.id",
-    )?;
-    let mut rows = stmt.query([kind.as_str()])?;
+/// The entries of which this column has this value.
+fn load(db: &Connection, column: &str, value: impl ToSql, rules: &Rules) -> Result<Vec<Row>> {
+    let mut stmt = db.prepare(&format!(
+        "SELECT e.id, s.name, s.market, e.data, a.details, m.seconds, s.account_id, f.data
+         FROM entry e JOIN source s ON s.id = e.source_id LEFT JOIN answer a ON a.entry_id = e.id
+         LEFT JOIN measured m ON m.entry_id = e.id LEFT JOIN file f ON f.entry_id = e.id
+         WHERE {column} = ?1 ORDER BY e.id"
+    ))?;
+    let mut rows = stmt.query([value])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let mut entry: Entry = json(&r.get::<_, String>(3)?).context("stored entry")?;
+        if let Some(file) = r.get::<_, Option<String>>(7)? {
+            entry.technical = Some(json(&file).context("stored file")?);
+        }
         if let Some(answer) = r.get::<_, Option<String>>(4)? {
             let mut details: Details = json(&answer).context("stored details")?;
             details.complete_with(&entry.details.take().unwrap_or_default());
@@ -800,6 +910,25 @@ fn save(tx: &Transaction, kind: Kind, rows: &[Row], matches: &[Match], reference
     Ok(())
 }
 
+/// Describes one version again, without waiting for everything to be matched.
+fn read_again(tx: &Transaction, entry: i64, rules: &Rules) -> Result<()> {
+    let known = "SELECT title_id, data FROM version WHERE entry_id = ?1";
+    let known = tx.query_row(known, [entry], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
+    let (Some((title, before)), Some(row)) = (known, load(tx, "e.id", entry, rules)?.pop()) else { return Ok(()) };
+    let mut versions: Vec<Version> = {
+        let mut others = tx.prepare_cached("SELECT data FROM version WHERE title_id = ?1 AND entry_id <> ?2")?;
+        let others = others.query_map(params![title, entry], |r| r.get::<_, String>(0))?;
+        others.map(|v| json(&v?)).collect::<Result<_>>()?
+    };
+    versions.push(version(&row, json::<Version>(&before)?.doubt));
+    versions.sort_by(|a, b| better_first(a, b).then(a.id.cmp(&b.id)));
+    let mut put = tx.prepare_cached("UPDATE version SET data = ?2, rank = ?3 WHERE entry_id = ?1")?;
+    for (rank, v) in versions.iter().enumerate() {
+        put.execute(params![v.id, serde_json::to_string(v)?, rank])?;
+    }
+    Ok(())
+}
+
 fn version(row: &Row, doubt: Option<Doubt>) -> Version {
     let technical = row.entry.technical.clone().unwrap_or_default();
     // Declared details of a cover picture say nothing about the film.
@@ -820,6 +949,7 @@ fn version(row: &Row, doubt: Option<Doubt>) -> Version {
         audio_codec: technical.audio_codec,
         audio_channels: technical.audio_channels,
         kbps: technical.kbps.filter(|_| real),
+        languages: technical.languages,
         catchup_days: row.entry.catchup_days,
         doubt,
     }

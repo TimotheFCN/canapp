@@ -12,6 +12,8 @@ use crate::text;
 use crate::tmdb::{Client, Episode, Refused};
 use anyhow::Result;
 use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
+use futures_util::stream::FuturesOrdered;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -90,7 +92,11 @@ impl Metadata {
         })))
     }
 
-    fn service(&self) -> Option<Arc<Client>> {
+    pub(crate) fn store(&self) -> &Shared {
+        &self.0.store
+    }
+
+    pub(crate) fn service(&self) -> Option<Arc<Client>> {
         self.0.service.lock().unwrap().clone()
     }
 
@@ -160,8 +166,8 @@ impl Metadata {
         report(title_id, tokio::time::timeout(PATIENCE, asked).await);
     }
 
-    /// Learns about the episodes of a series, of which the source's must
-    /// already be known.
+    /// Learns about the episodes of a series: those of its sources or, before
+    /// they answered, those there should be.
     pub async fn ask_about_episodes(&self, title_id: &str) {
         let Some(service) = self.service() else { return };
         let Some((Kind::Series, id)) = identify::tmdb_of(title_id) else { return };
@@ -200,6 +206,8 @@ impl Metadata {
             self.match_again().await?;
         }
         let Some(service) = self.service() else { return Ok(()) };
+        self.learn_likes(&service).await?;
+        let platforms = self.learn_offers(&service).await;
         let wanted = self.0.store.read().wanted(&service.language)?;
         if self.ask_all(&service, wanted).await? {
             self.match_again().await?;
@@ -225,7 +233,8 @@ impl Metadata {
         if found {
             self.match_again().await?;
         }
-        Ok(())
+        // Without it, everything else still works.
+        platforms
     }
 
     /// True if there were answers since everything was last matched.
@@ -279,6 +288,28 @@ impl Metadata {
     async fn save_known(&self, service: &Client, kind: Kind, id: u32, known: Option<Known>) -> Result<()> {
         let language = service.language.clone();
         self.0.store.write(move |store| store.save_known(kind, id, &language, known.as_ref())).await
+    }
+}
+
+/// Asks many things one after the other, at the pace of the background. The
+/// answers keep their order.
+pub(crate) async fn each<'a, T: Send, R: Send>(
+    things: Vec<T>,
+    ask: impl Fn(T) -> BoxFuture<'a, Result<R>> + Send,
+) -> Result<Vec<R>> {
+    let mut pace = tokio::time::interval(PACE);
+    let (mut things, mut asked) = (things.into_iter(), FuturesOrdered::new());
+    let mut answers = Vec::new();
+    loop {
+        if asked.len() < AT_ONCE
+            && let Some(thing) = things.next()
+        {
+            pace.tick().await;
+            asked.push_back(ask(thing));
+        } else {
+            let Some(answer) = asked.next().await else { return Ok(answers) };
+            answers.push(answer?);
+        }
     }
 }
 
@@ -368,6 +399,11 @@ impl Store {
     fn forget_old_metadata(&self) -> Result<bool> {
         self.db.execute("DELETE FROM season WHERE fetched < ?1", [now() - KEEP])?;
         self.db.execute("DELETE FROM lookup WHERE fetched < ?1", [now() - SEARCH_AGAIN])?;
+        self.db.execute("DELETE FROM list WHERE fetched < ?1", [now() - KEEP])?;
+        self.db.execute(
+            "DELETE FROM offer WHERE (region, platform) IN (SELECT region, id FROM platform WHERE fetched < ?1)",
+            [now() - KEEP],
+        )?;
         Ok(self.db.execute("DELETE FROM known WHERE fetched < ?1", [now() - KEEP])? > 0)
     }
 
@@ -392,6 +428,10 @@ impl Store {
         let mut seasons: Vec<u16> = self.source_episodes(title_id)?.into_iter().map(|(_, e)| e.season).collect();
         seasons.sort_unstable();
         seasons.dedup();
+        if seasons.is_empty() {
+            // As many as one question can hold.
+            seasons = (1..=20).collect();
+        }
         let mut fresh = self.db.prepare_cached(
             "SELECT 1 FROM season WHERE tmdb = ?1 AND number = ?2 AND language = ?3 AND fetched > ?4",
         )?;
@@ -412,6 +452,21 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    /// Every episode of a series that was shown already, by season.
+    pub(crate) fn known_episodes(&self, tmdb: u32) -> Result<Vec<(u16, Episode)>> {
+        let mut stmt = self.db.prepare_cached("SELECT number, data FROM season WHERE tmdb = ?1 AND number > 0")?;
+        let seasons = stmt.query_map([tmdb], |r| Ok((r.get::<_, u16>(0)?, r.get::<_, String>(1)?)))?;
+        let today: String = self.db.query_row("SELECT date('now')", [], |r| r.get(0))?;
+        let mut all = Vec::new();
+        for season in seasons {
+            let (number, episodes) = season?;
+            let shown =
+                json::<Vec<Episode>>(&episodes)?.into_iter().filter(|e| e.aired.as_ref().is_none_or(|d| *d <= today));
+            all.extend(shown.map(|e| (number, e)));
+        }
+        Ok(all)
     }
 
     pub(crate) fn known_season(&self, tmdb: u32, number: u16) -> Result<Vec<Episode>> {

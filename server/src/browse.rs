@@ -3,8 +3,10 @@
 use crate::entry::{Details, Episode, Kind, Programme};
 use crate::identify;
 use crate::people::{Resume, Watch};
+use crate::platforms::Platform;
 use crate::read;
 use crate::store::{DAY, Store, Title, Version, json, now};
+use crate::suggest;
 use crate::text;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -49,10 +51,28 @@ pub struct Showing {
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct Row {
-    pub kind: Kind,
-    /// Without a genre, the row shows the latest titles.
-    pub genre: Option<String>,
+    pub theme: Theme,
+    /// Both if there is none.
+    pub kind: Option<Kind>,
     pub titles: Vec<Title>,
+}
+
+/// What the titles of a row have in common.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "id", rename_all = "kebab-case")]
+pub enum Theme {
+    /// Chosen for this person.
+    ForYou,
+    /// Like something they watched.
+    Because {
+        name: String,
+    },
+    /// What people look at this week.
+    Popular,
+    New,
+    Genre {
+        genre: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -70,10 +90,21 @@ pub struct Page {
     /// Here the genres are ours, not the source's words.
     pub details: Details,
     pub versions: Vec<Version>,
-    pub similar: Vec<Title>,
+    /// Where it can be seen in this person's country, besides here.
+    pub platforms: Vec<Platform>,
     pub favourite: bool,
     /// For a film, at most one.
     pub watched: Vec<Watch>,
+    /// Whether the sources said everything they know. Otherwise, ask again soon.
+    pub complete: bool,
+}
+
+/// The episodes of a series.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Episodes {
+    pub episodes: Vec<EpisodeCard>,
+    /// See `Page::complete`.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -112,22 +143,45 @@ impl Store {
                 params![Kind::as_str(kind), ROW],
             )
         };
-        let mut rows = vec![
-            Row { kind: Kind::Movie, genre: None, titles: recent(Kind::Movie)? },
-            Row { kind: Kind::Series, genre: None, titles: recent(Kind::Series)? },
-        ];
+        let taste = self.taste(profile)?;
+        let for_you = self.for_you(&taste, ROW)?;
+        let because = self.because(profile, &taste, &for_you, 2)?;
+        let popular = [Kind::Movie, Kind::Series].map(|kind| self.listed(&suggest::popular(kind), ROW));
+        let [films, series] = popular;
+        let (films, series) = (films?, series?);
+        let featured = self.featured(day, &[&for_you, &films, &series])?;
+
+        // Fewer would only say that little is known about this person.
+        let mut rows = Vec::new();
+        if for_you.len() >= ROW / 3 {
+            rows.push(Row { theme: Theme::ForYou, kind: None, titles: for_you });
+        }
+        rows.push(Row { theme: Theme::Popular, kind: Some(Kind::Movie), titles: films });
+        rows.push(Row { theme: Theme::Popular, kind: Some(Kind::Series), titles: series });
+        for (name, titles) in because {
+            rows.push(Row { theme: Theme::Because { name }, kind: None, titles });
+        }
+        let mut chosen = Vec::new();
         for kind in [Kind::Movie, Kind::Series] {
             let mut genres = self.genres(kind)?;
             genres.retain(|g| g.titles >= 60);
             shuffle(&mut genres, day, |g| &g.id);
-            for genre in genres.into_iter().take(3) {
-                rows.push(Row { kind, titles: self.selection(kind, &genre.id, day)?, genre: Some(genre.id) });
-            }
+            // Those they like first.
+            genres.sort_by(|a, b| taste.of_genre(&b.id).total_cmp(&taste.of_genre(&a.id)));
+            chosen.extend(genres.into_iter().take(3).enumerate().map(|(place, g)| (place, kind, g.id)));
         }
         // Films and series alternate.
-        rows[2..].sort_by_key(|r| r.genre.clone());
+        chosen.sort_by_key(|(place, ..)| *place);
+        for (_, kind, genre) in chosen {
+            let titles = self.selection(kind, &genre, day)?;
+            rows.push(Row { theme: Theme::Genre { genre }, kind: Some(kind), titles });
+        }
+        for kind in [Kind::Movie, Kind::Series] {
+            rows.push(Row { theme: Theme::New, kind: Some(kind), titles: recent(kind)? });
+        }
+        rows.retain(|r| !r.titles.is_empty());
         Ok(Home {
-            featured: self.featured(day)?,
+            featured,
             resume: self.resume(profile)?,
             live: self.live_now(profile)?,
             favourites: self.favourites(profile)?,
@@ -150,7 +204,28 @@ impl Store {
         Ok(titles)
     }
 
-    fn featured(&self, day: i64) -> Result<Vec<Featured>> {
+    /// Some of what is popular or suggested. Without that, recent titles that
+    /// many people know.
+    fn featured(&self, day: i64, worthy: &[&[Title]]) -> Result<Vec<Featured>> {
+        const SHOWN: usize = 6;
+        let mut featured: Vec<Featured> = Vec::new();
+        for titles in worthy {
+            let mut titles = titles.iter().take(12).collect::<Vec<_>>();
+            shuffle(&mut titles, day, |t| &t.id);
+            let mut left = SHOWN / worthy.len();
+            for title in titles {
+                let details = self.details(&title.id)?;
+                let told = details.plot.as_ref().is_some_and(|p| p.len() > 60);
+                if left > 0 && told && details.backdrop.is_some() && featured.iter().all(|f| f.title.id != title.id) {
+                    featured.push(Featured { title: title.clone(), details });
+                    left -= 1;
+                }
+            }
+        }
+        if featured.len() >= SHOWN / 2 {
+            shuffle(&mut featured, day, |f| &f.title.id);
+            return Ok(featured);
+        }
         let mut titles = self.titles(
             "FROM title t WHERE NOT t.adult AND t.kind <> 'live' AND t.image IS NOT NULL
                AND t.year BETWEEN CAST(strftime('%Y', 'now') AS INTEGER) - 2 AND CAST(strftime('%Y', 'now') AS INTEGER)
@@ -159,7 +234,7 @@ impl Store {
             [],
         )?;
         shuffle(&mut titles, day, |t| &t.id);
-        titles.truncate(6);
+        titles.truncate(SHOWN);
         titles.into_iter().map(|title| Ok(Featured { details: self.details(&title.id)?, title })).collect()
     }
 
@@ -182,24 +257,34 @@ impl Store {
 
     pub fn page(&self, profile: i64, title_id: &str) -> Result<Option<Page>> {
         let Some(title) = self.title(title_id)? else { return Ok(None) };
-        let details = self.details(title_id)?;
         Ok(Some(Page {
-            similar: self.similar(title_id, &details)?,
-            details,
+            details: self.details(title_id)?,
             versions: self.versions(title_id)?,
+            platforms: self.platforms_of(profile, title_id)?,
             favourite: self.is_favourite(profile, title_id)?,
             watched: self.watched(profile, title_id)?,
             title,
+            complete: true,
         }))
     }
 
-    /// Films or series like this one: first the best known with the same people,
-    /// then those of the same genres and years.
-    fn similar(&self, title_id: &str, details: &Details) -> Result<Vec<Title>> {
+    /// Films or series like this one: first what those who liked it also liked,
+    /// then the best known with the same people, then those of the same genres and
+    /// years.
+    pub fn similar(&self, title_id: &str) -> Result<Vec<Title>> {
+        if self.title(title_id)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut similar = self.listed(&suggest::like(title_id), ROW)?;
+        // The rest is slower to find, and less good.
+        if similar.len() >= ROW / 2 {
+            return Ok(similar);
+        }
+        let details = self.details(title_id)?;
         let people = details.people().map(|p| format!("\"{}\"", text::key(p))).collect::<Vec<_>>().join(" OR ");
-        let mut similar = Vec::new();
+        let mut same_people = Vec::new();
         if !people.is_empty() {
-            similar = self.titles(
+            same_people = self.titles(
                 "FROM title t WHERE t.rowid IN
                      (SELECT o.rowid FROM title_search s JOIN title o ON o.rowid = s.rowid JOIN title me ON me.id = ?1
                       WHERE title_search MATCH 'people : (' || ?2 || ')' AND o.kind = me.kind AND o.id <> me.id
@@ -218,7 +303,7 @@ impl Store {
              LIMIT ?2",
             params![title_id, ROW],
         )?;
-        for title in same_genres {
+        for title in same_people.into_iter().chain(same_genres) {
             if similar.iter().all(|s| s.id != title.id) {
                 similar.push(title);
             }
@@ -416,9 +501,26 @@ impl Store {
         Ok(channels)
     }
 
-    /// The episodes known so far, whichever version has them.
-    pub fn episodes(&self, title_id: &str) -> Result<Vec<EpisodeCard>> {
+    /// The episodes known so far, whichever version has them. Before any source
+    /// answered, those there should be can be `expected`.
+    pub fn episodes(&self, title_id: &str, expected: bool) -> Result<Vec<EpisodeCard>> {
         let mut merged: BTreeMap<(u16, u16), EpisodeCard> = BTreeMap::new();
+        if expected
+            && !self.is_answered(title_id)?
+            && let Some((_, tmdb)) = identify::tmdb_of(title_id)
+        {
+            let known = self.known_episodes(tmdb)?.into_iter().map(|(season, e)| EpisodeCard {
+                season,
+                number: e.number,
+                name: e.name,
+                plot: e.plot,
+                minutes: e.minutes,
+                image: e.image,
+            });
+            let mut known: Vec<EpisodeCard> = known.collect();
+            known.sort_by_key(|e| (e.season, e.number));
+            return Ok(known);
+        }
         for (_, episode) in self.source_episodes(title_id)? {
             let card = merged.entry((episode.season, episode.number)).or_insert(EpisodeCard {
                 season: episode.season,

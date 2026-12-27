@@ -1,8 +1,8 @@
 //! Keeping the catalogue and the guide up to date.
 
 use crate::catalogue::Shared;
-use crate::entry::Kind;
 use crate::metadata::Metadata;
+use crate::sources::Unasked;
 use crate::store::{Viewer, now};
 use crate::xmltv;
 use crate::xtream::Client;
@@ -11,13 +11,55 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Seek};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 const HOUR: i64 = 3600;
 /// Catalogues change about once a day.
 const EVERY: i64 = 12 * HOUR;
-const ASK_AGAIN: i64 = 24 * HOUR;
+/// Questions one source gets at the same time. Each takes it more than a second,
+/// and a series can have many versions.
+const AT_ONCE: usize = 4;
+const ASK_PATIENCE: Duration = Duration::from_secs(20);
+/// Long enough not to insist, short enough for someone who tries again.
+const ASK_AFTER_FAILURE: Duration = Duration::from_secs(5);
 /// Sources that do not know the past are not asked every time.
 const ASK_PAST_AGAIN: Duration = Duration::from_secs(600);
+
+/// The versions to ask one source about.
+#[derive(Default)]
+struct Line {
+    /// The next one is the last.
+    waiting: Vec<i64>,
+    askers: usize,
+}
+
+#[derive(Default)]
+struct Desk {
+    /// By source.
+    lines: HashMap<String, Line>,
+    asking: HashSet<i64>,
+    failed: HashMap<i64, Instant>,
+}
+
+impl Desk {
+    /// What to ask a source now. Without anything, whoever asks goes home.
+    fn next(&mut self, source: &str) -> Option<i64> {
+        let line = self.lines.get_mut(source)?;
+        let version = line.waiting.pop();
+        match version {
+            Some(version) => self.asking.insert(version),
+            None => {
+                line.askers -= 1;
+                false
+            }
+        };
+        version
+    }
+
+    fn has(&self, u: &Unasked) -> bool {
+        self.asking.contains(&u.version) || self.lines.get(&u.source).is_some_and(|l| l.waiting.contains(&u.version))
+    }
+}
 
 #[derive(Clone)]
 pub struct Refresher {
@@ -26,11 +68,21 @@ pub struct Refresher {
     running: Arc<Mutex<HashSet<String>>>,
     /// When the past of a channel was asked for.
     past: Arc<Mutex<HashMap<String, Instant>>>,
+    desk: Arc<Mutex<Desk>>,
+    /// Changes with each answer about a title.
+    answers: Arc<watch::Sender<u64>>,
 }
 
 impl Refresher {
     pub fn new(store: Shared, metadata: Metadata) -> Refresher {
-        Refresher { store, metadata, running: Arc::default(), past: Arc::default() }
+        Refresher {
+            store,
+            metadata,
+            running: Arc::default(),
+            past: Arc::default(),
+            desk: Arc::default(),
+            answers: Arc::new(watch::Sender::new(0)),
+        }
     }
 
     pub fn is_running(&self, source: &str) -> bool {
@@ -65,21 +117,85 @@ impl Refresher {
     }
 
     /// Asks the sources of a person about one film or series, if they were not
-    /// lately.
-    pub async fn ask_about(&self, viewer: Viewer, title_id: &str) -> Result<()> {
-        let unasked = self.store.seen_by(viewer).unasked(title_id, now() - ASK_AGAIN)?;
-        for version in unasked {
-            let origin = self.store.read().origin(version)?;
-            let Some((login, kind, remote_id)) = origin.and_then(|o| Some((o.login?, o.kind, o.remote_id))) else {
-                continue;
-            };
-            let (details, episodes) = Client::new(login)?.about(kind, &remote_id).await?;
-            self.store.write(move |store| store.save_answer(version, &details, &episodes)).await?;
-            // One answer is enough for a film; versions of a series can have
-            // different episodes.
-            if kind == Kind::Movie {
-                break;
+    /// lately. The answers come one by one, in the background.
+    pub fn ask_about(&self, viewer: Viewer, title_id: &str) -> Result<()> {
+        let unasked = self.store.seen_by(viewer).unasked(title_id)?;
+        let mut idle = Vec::new();
+        {
+            let mut desk = self.desk.lock().unwrap();
+            desk.failed.retain(|_, since| since.elapsed() < ASK_AFTER_FAILURE);
+            // The last one in is the first one asked: someone waits for it.
+            for u in unasked.into_iter().rev() {
+                if desk.failed.contains_key(&u.version) || desk.asking.contains(&u.version) {
+                    continue;
+                }
+                let line = desk.lines.entry(u.source.clone()).or_default();
+                line.waiting.retain(|v| *v != u.version);
+                line.waiting.push(u.version);
+                if line.askers < AT_ONCE {
+                    line.askers += 1;
+                    idle.push(u.source);
+                }
             }
+        }
+        for source in idle {
+            tokio::spawn(self.clone().ask_the_waiting(source));
+        }
+        Ok(())
+    }
+
+    async fn ask_the_waiting(self, source: String) {
+        loop {
+            // Not in the condition of the loop, which would keep the lock.
+            let next = self.desk.lock().unwrap().next(&source);
+            let Some(version) = next else { return };
+            let answered = tokio::time::timeout(ASK_PATIENCE, self.ask(version)).await;
+            let answered = answered.unwrap_or_else(|_| Err(anyhow::anyhow!("no answer in time")));
+            {
+                let mut desk = self.desk.lock().unwrap();
+                desk.asking.remove(&version);
+                if let Err(e) = answered {
+                    eprintln!("asking {source} about {version}: {e:#}");
+                    desk.failed.insert(version, Instant::now());
+                }
+            }
+            self.answers.send_modify(|count| *count += 1);
+        }
+    }
+
+    async fn ask(&self, version: i64) -> Result<()> {
+        let origin = self.store.read().origin(version)?;
+        let Some((login, kind, remote_id)) = origin.and_then(|o| Some((o.login?, o.kind, o.remote_id))) else {
+            return Ok(());
+        };
+        let about = Client::new(login)?.about(kind, &remote_id).await?;
+        self.store.write(move |store| store.save_answer(version, &about)).await
+    }
+
+    /// Whether more answers about this title are on their way. Those that would
+    /// only bring something newer may not count.
+    pub fn is_asking(&self, viewer: Viewer, title_id: &str, also_newer: bool) -> Result<bool> {
+        let unasked = self.store.seen_by(viewer).unasked(title_id)?;
+        let desk = self.desk.lock().unwrap();
+        Ok(unasked.iter().any(|u| (u.never || also_newer) && desk.has(u)))
+    }
+
+    /// Waits until something is known about a title, or will not be.
+    pub async fn first_answer(&self, viewer: Viewer, title_id: &str) -> Result<()> {
+        self.answers_until(|| Ok(self.store.read().is_answered(title_id)? || !self.is_asking(viewer, title_id, false)?))
+            .await
+    }
+
+    /// Waits until every source said something about a title, but not for long.
+    pub async fn every_answer(&self, viewer: Viewer, title_id: &str, patience: Duration) -> Result<()> {
+        let all = self.answers_until(|| Ok(!self.is_asking(viewer, title_id, false)?));
+        tokio::time::timeout(patience, all).await.unwrap_or(Ok(()))
+    }
+
+    async fn answers_until(&self, enough: impl Fn() -> Result<bool>) -> Result<()> {
+        let mut answers = self.answers.subscribe();
+        while !enough()? {
+            answers.changed().await?;
         }
         Ok(())
     }

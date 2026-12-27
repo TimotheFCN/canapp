@@ -4,20 +4,19 @@
 const en = {
   home: 'Home', live: 'Live TV', films: 'Films', series: 'Series', search: 'Search', settings: 'Settings',
   watch: 'Watch', resume: 'Continue', restart: 'Start over', more: 'More details', previous: 'Previous', next: 'Next', back: 'Back', close: 'Close', cancel: 'Cancel', save: 'Save', remove: 'Remove', retry: 'Try again',
-  keepWatching: 'Continue watching', onNow: 'On TV now', myList: 'My list', addToList: 'Add to my list', inList: 'In my list', newFilms: 'New films', newSeries: 'New series', seeAll: 'See all',
+  keepWatching: 'Continue watching', onNow: 'On TV now', myList: 'My list', addToList: 'Add to my list', inList: 'In my list', newFilms: 'New films', newSeries: 'New series', popularFilms: 'Popular films', popularSeries: 'Popular series', forYou: 'For you', because: (name: string) => `Because you watched ${name}`, platforms: 'Platforms', platform: 'Platform', seeAll: 'See all', reorder: 'Reorder', placeOf: (name: string, place: number, of: number) => `${name}, ${place} of ${of}`,
   filmsOf: (genre: string) => `Films: ${genre}`, seriesOf: (genre: string) => `Series: ${genre}`,
-  all: 'All', recent: 'Newest', alphabetical: 'A to Z', sortBy: 'Sort by',
-  allFilms: 'All films', allSeries: 'All series',
+  all: 'All', popular: 'Popular', recent: 'Newest', alphabetical: 'A to Z', sortBy: 'Sort by', nothingHere: 'Nothing here',
   channels: 'Channels', events: 'Special events', eventsHint: 'These channels only broadcast during an event, such as a match or a concert.', country: 'Country', africa: 'Africa', favourites: 'Favourites', addFavourite: 'Add to favourites', removeFavourite: 'Remove from favourites',
-  onTv: 'On TV', now: 'On now', tonight: 'Tonight', nothingTonight: 'Nothing announced for tonight', programmes: 'Programmes', watchLive: 'Watch live', fromStart: 'From the start', quality: 'Quality', noReplay: 'This moment is not available', noReplayHint: 'Your TV provider did not keep it.',
+  onTv: 'On TV', now: 'On now', tonight: 'Tonight', nothingTonight: 'Nothing announced for tonight', programmes: 'Programmes', watchLive: 'Watch live', fromStart: 'From the start', nextProgramme: 'Next programme', late: (time: string) => `${time} behind live`, quality: 'Quality', noReplay: 'This moment is not available', noReplayHint: 'Your TV provider did not keep it.',
   noGuide: 'No programme information', noChannels: 'No channel here', noChannelsHint: 'Choose another category or another country.',
   until: (time: string) => `until ${time}`,
   age: (a: number) => (a ? `${a}+` : 'All ages'),
   minutes: (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`),
   left: (time: string) => `${time} left`,
   directedBy: 'Directed by', cast: 'With', similar: 'You may also like',
-  chooseVersion: 'Choose a version', chooseVersionHint: 'The best version for this screen is chosen for you. You can pick another one.', automatic: 'Automatic', automaticHint: 'The best one for this screen',
-  original: 'Original sound with subtitles', severalLanguages: 'Several languages', cinemaColours: 'enhanced colours',
+  chooseVersion: 'Choose a version', automatic: 'Automatic', automaticHint: 'The best one for this screen',
+  original: 'Original sound with subtitles', severalLanguages: 'Several languages', stereo: 'Stereo', unknownQuality: 'Unknown quality',
   episodes: 'Episodes', season: (n: number) => (n === 0 ? 'Extras' : `Season ${n}`), episode: (n: number) => `Episode ${n}`, noEpisodes: 'The episodes could not be loaded', nextEpisode: 'Next episode',
   searchHint: 'Film, series, actor, channel…', searchEmpty: 'What would you like to watch?', searchEmptyHint: 'Type a few letters of a name. Accents and spelling do not have to be exact.', nothing: (q: string) => `Nothing found for “${q}”`, nothingHint: 'Try with fewer words, or only the beginning of the name.', clear: 'Clear', recentSearches: 'Recent searches',
   who: 'Who is watching?', newProfile: 'New person', name: 'Name', colour: 'Colour', languageLabel: 'Language', profileCountry: 'Country of your TV channels', soundPreference: 'For foreign films', dubbed: 'Dubbed in my language', childProfile: 'Children’s profile', pin: 'PIN', pinOf: (name: string) => `${name}’s PIN`, newPin: 'New PIN', addPin: 'Add a PIN', changePin: 'Change the PIN', removePin: 'Remove the PIN', wrongPin: 'Wrong PIN.', forgottenPin: 'Forgotten PIN?', editProfile: 'Change my profile', switchProfile: 'Change person', removeProfile: 'Remove this person', removeProfileSure: 'This also removes what they watched and their list.', welcome: 'Welcome to Canapp', hello: (name: string) => `Hello ${name}`, welcomeAlone: 'A few choices, and it is ready. You can change them later.', welcomeShared: 'Several people use this account. Start with the first; the others can be added afterwards.', continueSetup: 'Continue', start: 'Start watching',
@@ -42,20 +41,19 @@ export type Texts = typeof en
 const fr: Texts = {
   home: 'Accueil', live: 'En direct', films: 'Films', series: 'Séries', search: 'Rechercher', settings: 'Réglages',
   watch: 'Regarder', resume: 'Reprendre', restart: 'Revoir du début', more: 'En savoir plus', previous: 'Précédent', next: 'Suivant', back: 'Retour', close: 'Fermer', cancel: 'Annuler', save: 'Enregistrer', remove: 'Supprimer', retry: 'Réessayer',
-  keepWatching: 'Reprendre la lecture', onNow: 'En ce moment à la télé', myList: 'Ma liste', addToList: 'Ajouter à ma liste', inList: 'Dans ma liste', newFilms: 'Nouveaux films', newSeries: 'Nouvelles séries', seeAll: 'Tout voir',
+  keepWatching: 'Reprendre la lecture', onNow: 'En ce moment à la télé', myList: 'Ma liste', addToList: 'Ajouter à ma liste', inList: 'Dans ma liste', newFilms: 'Nouveaux films', newSeries: 'Nouvelles séries', popularFilms: 'Films du moment', popularSeries: 'Séries du moment', forYou: 'Pour vous', because: (name) => `Parce que vous avez regardé ${name}`, platforms: 'Plateformes', platform: 'Plateforme', seeAll: 'Tout voir', reorder: 'Réorganiser', placeOf: (name, place, of) => `${name}, ${place} sur ${of}`,
   filmsOf: (genre) => `Films : ${genre}`, seriesOf: (genre) => `Séries : ${genre}`,
-  all: 'Tout', recent: 'Plus récents', alphabetical: 'De A à Z', sortBy: 'Trier par',
-  allFilms: 'Tous les films', allSeries: 'Toutes les séries',
+  all: 'Tout', popular: 'Populaires', recent: 'Plus récents', alphabetical: 'De A à Z', sortBy: 'Trier par', nothingHere: 'Rien ici',
   channels: 'Chaînes', events: 'Événements', eventsHint: 'Ces chaînes ne diffusent que pendant un événement, comme un match ou un concert.', country: 'Pays', africa: 'Afrique', favourites: 'Favoris', addFavourite: 'Ajouter aux favoris', removeFavourite: 'Retirer des favoris',
-  onTv: 'À la télé', now: 'En ce moment', tonight: 'Ce soir', nothingTonight: 'Pas encore de programme pour ce soir', programmes: 'Programmes', watchLive: 'Regarder en direct', fromStart: 'Depuis le début', quality: 'Qualité', noReplay: 'Ce passage est indisponible', noReplayHint: 'Votre fournisseur ne l’a pas conservé.',
+  onTv: 'À la télé', now: 'En ce moment', tonight: 'Ce soir', nothingTonight: 'Pas encore de programme pour ce soir', programmes: 'Programmes', watchLive: 'Regarder en direct', fromStart: 'Depuis le début', nextProgramme: 'Programme suivant', late: (time) => `${time} de retard sur le direct`, quality: 'Qualité', noReplay: 'Ce passage est indisponible', noReplayHint: 'Votre fournisseur ne l’a pas conservé.',
   noGuide: 'Pas d’information sur le programme', noChannels: 'Aucune chaîne ici', noChannelsHint: 'Choisissez une autre catégorie ou un autre pays.',
   until: (time) => `jusqu’à ${time}`,
   age: (a) => (a ? `-${a}` : 'Tous publics'),
   minutes: (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`),
   left: (time) => `encore ${time}`,
   directedBy: 'De', cast: 'Avec', similar: 'Vous aimerez aussi',
-  chooseVersion: 'Choisir la version', chooseVersionHint: 'La meilleure version pour cet écran est choisie pour vous. Vous pouvez en prendre une autre.', automatic: 'Automatique', automaticHint: 'La meilleure pour cet écran',
-  original: 'Version originale sous-titrée', severalLanguages: 'Plusieurs langues', cinemaColours: 'couleurs améliorées',
+  chooseVersion: 'Choisir la version', automatic: 'Automatique', automaticHint: 'La meilleure pour cet écran',
+  original: 'Version originale sous-titrée', severalLanguages: 'Plusieurs langues', stereo: 'Stéréo', unknownQuality: 'Qualité inconnue',
   episodes: 'Épisodes', season: (n) => (n === 0 ? 'Bonus' : `Saison ${n}`), episode: (n) => `Épisode ${n}`, noEpisodes: 'Impossible de charger les épisodes', nextEpisode: 'Épisode suivant',
   searchHint: 'Film, série, acteur, chaîne…', searchEmpty: 'Que voulez-vous regarder ?', searchEmptyHint: 'Tapez quelques lettres du nom. Les accents et l’orthographe n’ont pas besoin d’être exacts.', nothing: (q) => `Aucun résultat pour « ${q} »`, nothingHint: 'Essayez avec moins de mots, ou seulement le début du nom.', clear: 'Effacer', recentSearches: 'Recherches récentes',
   who: 'Qui regarde ?', newProfile: 'Nouvelle personne', name: 'Prénom', colour: 'Couleur', languageLabel: 'Langue', profileCountry: 'Pays de vos chaînes de télé', soundPreference: 'Pour les films étrangers', dubbed: 'Doublés dans ma langue', childProfile: 'Profil enfant', pin: 'Code PIN', pinOf: (name) => `Code PIN de ${name}`, newPin: 'Nouveau code PIN', addPin: 'Ajouter un code PIN', changePin: 'Changer le code PIN', removePin: 'Supprimer le code PIN', wrongPin: 'Code PIN incorrect.', forgottenPin: 'Code PIN oublié ?', editProfile: 'Modifier mon profil', switchProfile: 'Changer de personne', removeProfile: 'Supprimer cette personne', removeProfileSure: 'Cela supprime aussi ce qu’elle a regardé et sa liste.', welcome: 'Bienvenue dans Canapp', hello: (name) => `Bonjour ${name}`, welcomeAlone: 'Quelques choix, et c’est prêt. Vous pourrez les changer plus tard.', welcomeShared: 'Plusieurs personnes utilisent ce compte. Commencez par la première ; vous ajouterez les autres ensuite.', continueSetup: 'Continuer', start: 'Commencer à regarder',
@@ -90,6 +88,7 @@ const capital = (s: string, language: string) => s.charAt(0).toLocaleUpperCase(l
 /** Texts, names and times in one language. */
 export function speak(language: Language) {
   const time = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit' })
+  const exact = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const regions = new Intl.DisplayNames(language, { type: 'region' })
   const spoken = new Intl.DisplayNames(language, { type: 'language' })
   const ago = new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
@@ -99,20 +98,28 @@ export function speak(language: Language) {
     uk: () => regions.of('GB')!, en: () => capital(spoken.of('en')!, language), ar: () => capital(spoken.of('ar')!, language),
     latam: () => regions.of('419')!, af: () => languages[language].africa, exyu: () => 'Ex-Yu',
   }
+  /** A day, from its midnight: "Yesterday", "Thu 24". */
+  const day = (midnight: number) => {
+    const days = Math.round((midnight * 1000 - new Date().setHours(0, 0, 0, 0)) / 86_400_000)
+    return capital(Math.abs(days) < 2 ? ago.format(days, 'day') : date.format(midnight * 1000), language)
+  }
   return {
     ...languages[language],
     language,
+    day,
     genre: (id: string) => names[language][id as keyof typeof en & keyof (typeof names)['en']] ?? id,
     Genre: (id: string) => capital(names[language][id as keyof (typeof names)['en']] ?? id, language),
     market: (id: string) => area[id]?.() ?? regions.of(id.toUpperCase()) ?? id,
     spoken: (code: string) => capital(spoken.of(code) ?? code, language),
     number: (n: number) => n.toLocaleString(language),
     time: (seconds: number) => time.format(seconds * 1000),
-    /** A day, from its midnight: "Yesterday", "Thu 24". */
-    day: (midnight: number) => {
-      const days = Math.round((midnight * 1000 - new Date().setHours(0, 0, 0, 0)) / 86_400_000)
-      return capital(Math.abs(days) < 2 ? ago.format(days, 'day') : date.format(midnight * 1000), language)
+    /** To the second, and with its day unless it is today: "Yesterday 20:45:12". */
+    moment: (seconds: number) => {
+      const midnight = new Date(seconds * 1000).setHours(0, 0, 0, 0)
+      return [midnight !== new Date().setHours(0, 0, 0, 0) && day(midnight / 1000), exact.format(seconds * 1000)].filter(Boolean).join(' ')
     },
+    /** Of a file: "9.9 Mbit/s". */
+    rate: (kbps: number) => `${(kbps / 1000).toLocaleString(language, { maximumFractionDigits: 1 })} Mbit/s`,
     ago: (seconds: number) => {
       const minutes = Math.round((seconds - Date.now() / 1000) / 60)
       if (minutes > -60) return ago.format(minutes, 'minute')

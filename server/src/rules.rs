@@ -14,12 +14,20 @@ pub enum Quality {
     Uhd,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+/// The most precise word last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Hdr {
     Hdr10,
     Hdr10Plus,
     DolbyVision,
+}
+
+impl Hdr {
+    /// By how a file stores light, in FFmpeg's words.
+    pub fn stored_as(transfer: &str) -> Option<Hdr> {
+        matches!(transfer, "smpte2084" | "arib-std-b67").then_some(Hdr::Hdr10)
+    }
 }
 
 /// What a label says about a version.
@@ -80,6 +88,13 @@ struct Events {
 }
 
 #[derive(Deserialize)]
+struct Platforms {
+    ignored: Vec<String>,
+    variants: Vec<String>,
+    names: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize)]
 struct File {
     markets: BTreeMap<String, Vec<String>>,
     label: Vec<LabelRule>,
@@ -90,6 +105,8 @@ struct File {
     adult: Words,
     genres: BTreeMap<String, Vec<String>>,
     topic: Vec<Topic>,
+    regions: HashMap<String, String>,
+    platforms: Platforms,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +140,12 @@ pub struct Rules {
     adult: Vec<Vec<String>>,
     genres: Vec<(String, Vec<String>)>,
     topics: Vec<TopicPhrase>,
+    /// Market, country code.
+    regions: HashMap<String, String>,
+    no_platforms: Vec<Vec<String>>,
+    platform_variants: Vec<Vec<String>>,
+    /// Words, the name to show.
+    platform_names: Vec<(Vec<String>, String)>,
 }
 
 fn phrase(s: &str) -> Vec<String> {
@@ -195,7 +218,42 @@ impl Rules {
                     })
                 })
                 .collect(),
+            regions: file.regions,
+            no_platforms: file.platforms.ignored.iter().map(|p| phrase(p)).collect(),
+            platform_variants: file.platforms.variants.iter().map(|p| phrase(p)).collect(),
+            platform_names: file
+                .platforms
+                .names
+                .into_iter()
+                .flat_map(|(name, words)| words.into_iter().map(move |w| (phrase(&w), name.clone())))
+                .collect(),
         })
+    }
+
+    /// The country of a market, as others write it: "GB".
+    pub fn region(&self, market: &str) -> String {
+        self.regions.get(market).cloned().unwrap_or_else(|| market.to_uppercase())
+    }
+
+    /// What people call a streaming platform, whichever way they pay for it.
+    /// Nothing if it is not one.
+    pub fn platform(&self, name: &str) -> Option<String> {
+        let key = text::key(name);
+        let mut words: Vec<&str> = key.split(' ').collect();
+        if self.no_platforms.iter().any(|p| contains(&words, p)) {
+            return None;
+        }
+        let mut written: Vec<&str> = name.split_whitespace().collect();
+        loop {
+            if let Some((_, shown)) = self.platform_names.iter().find(|(p, _)| matches(p, &words)) {
+                return Some(shown.clone());
+            }
+            let ends = |p: &&Vec<String>| p.len() < words.len() && matches(p, &words[words.len() - p.len()..]);
+            let Some(more) = self.platform_variants.iter().filter(ends).map(Vec::len).max() else { break };
+            words.truncate(words.len() - more);
+            written.truncate(written.len().saturating_sub(more));
+        }
+        Some(written.join(" ")).filter(|n| !n.is_empty())
     }
 
     pub fn markets(&self) -> BTreeSet<&str> {

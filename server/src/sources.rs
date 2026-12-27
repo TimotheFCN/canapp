@@ -1,9 +1,9 @@
 //! The subscriptions and files the catalogue comes from.
 
-use crate::entry::{Details, Episode, Kind, Programme};
+use crate::entry::{Details, Kind, Programme};
 use crate::store::{DAY, Store, json, kind_of, now, rebuild};
 use crate::text;
-use crate::xtream::Login;
+use crate::xtream::{About, Login};
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,14 @@ pub struct Origin {
     pub kind: Kind,
     pub remote_id: String,
     pub extension: Option<String>,
+}
+
+/// A version whose source has something to say.
+pub struct Unasked {
+    pub version: i64,
+    pub source: String,
+    /// It never said anything yet.
+    pub never: bool,
 }
 
 /// What a login is encrypted for.
@@ -151,19 +159,33 @@ impl Store {
         Ok(Some(origin))
     }
 
-    /// Versions of a title whose source was not asked about it since `before`.
-    pub fn unasked(&self, title_id: &str, before: i64) -> Result<Vec<i64>> {
+    /// Versions of a title whose source was not asked about it lately, the best
+    /// first. Series get new episodes every day, films hardly change.
+    pub fn unasked(&self, title_id: &str) -> Result<Vec<Unasked>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT v.entry_id FROM version v JOIN entry e ON e.id = v.entry_id JOIN source s ON s.id = e.source_id
+            "SELECT v.entry_id, s.name, a.entry_id IS NULL
+             FROM version v JOIN entry e ON e.id = v.entry_id JOIN source s ON s.id = e.source_id
              LEFT JOIN answer a ON a.entry_id = v.entry_id
-             WHERE v.title_id = ?1 AND s.login IS NOT NULL AND coalesce(a.fetched, 0) < ?2 ORDER BY v.rank",
+             WHERE v.title_id = ?1 AND e.kind <> 'live' AND s.login IS NOT NULL
+               AND coalesce(a.fetched, 0) < ?2 - ?3 * CASE e.kind WHEN 'series' THEN 1 ELSE 30 END
+             ORDER BY v.rank",
         )?;
-        Ok(stmt.query_map(params![title_id, before], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        let unasked = stmt.query_map(params![title_id, now(), DAY], |r| {
+            Ok(Unasked { version: r.get(0)?, source: r.get(1)?, never: r.get(2)? })
+        })?;
+        Ok(unasked.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether some source already said something about this title.
+    pub fn is_answered(&self, title_id: &str) -> Result<bool> {
+        let sql = "SELECT 1 FROM version v JOIN answer a ON a.entry_id = v.entry_id WHERE v.title_id = ?1";
+        Ok(self.db.prepare_cached(sql)?.exists([title_id])?)
     }
 
     /// Keeps what a source said about one film or series. The title shows it
     /// at once; its genres follow at the next refresh.
-    pub fn save_answer(&self, version: i64, details: &Details, episodes: &[Episode]) -> Result<()> {
+    pub fn save_answer(&mut self, version: i64, about: &About) -> Result<()> {
+        let About { details, episodes, technical } = about;
         self.db.execute(
             "INSERT OR REPLACE INTO answer (entry_id, fetched, details, episodes) VALUES (?1, ?2, ?3, ?4)",
             params![version, now(), serde_json::to_string(details)?, serde_json::to_string(episodes)?],
@@ -182,7 +204,7 @@ impl Store {
             self.db
                 .execute("UPDATE title SET details = ?2 WHERE id = ?1", params![id, serde_json::to_string(&known)?])?;
         }
-        Ok(())
+        technical.as_ref().map_or(Ok(()), |file| self.save_file(version, file, false))
     }
 
     /// The guide identifiers used by the channels.

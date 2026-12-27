@@ -3,20 +3,16 @@ import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, 
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, personalChanged, queries, type Programme, type Track } from '../api'
+import { personalChanged, queries, type Programme, type Track } from '../api'
 import type { Speech } from '../i18n'
 import { useMe, useSpeech } from '../me'
 import { channelPath, playPath, QUALITY, sized } from '../parts'
+import { Broadcast } from './broadcast'
 import { QualitySheet, SoundSheet } from './choices'
-import { Playback, present, type Trouble, type Wanted } from './playback'
+import { Playback, type Trouble, type Wanted } from './playback'
 import { Subtitles } from './subtitles'
+import { clock, late } from './times'
 import { Timeline } from './timeline'
-
-const clock = (seconds: number) => {
-  const s = Math.max(0, Math.floor(seconds))
-  const two = (n: number) => String(n).padStart(2, '0')
-  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
-}
 
 export function Player() {
   const { id = '' } = useParams()
@@ -32,10 +28,10 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const go = useNavigate()
   const id = wanted.title
   const [playback] = useState(() => new Playback(id.startsWith('live:'), wanted))
-  const { playing, trouble, waiting, paused, muted, ended, time, live } = useSyncExternalStore(playback.subscribe, playback.get)
+  const { playing, trouble, missed, waiting, paused, muted, ended, time, live } = useSyncExternalStore(playback.subscribe, playback.get)
   const page = useQuery(queries.title(wanted.profile, id))
   const title = page.data?.title
-  const channel = useChannel(playback, time, live)
+  const channel = useChannel(playback, time)
   const episodes = useEpisodes(wanted)
   useProgress(playback)
 
@@ -59,7 +55,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
       if (menu || e.ctrlKey || e.metaKey || e.altKey) return
       const actions: Record<string, () => void> = {
         ' ': playback.toggle, k: playback.toggle, f: fullscreen, m: playback.mute, Escape: leave,
-        ArrowLeft: () => playback.seek(playback.position() - 10), ArrowRight: () => playback.seek(playback.position() + 10),
+        ArrowLeft: () => playback.jump(e.shiftKey ? -60 : -10), ArrowRight: () => playback.jump(e.shiftKey ? 60 : 10),
         ArrowUp: () => instead(up), ArrowDown: () => instead(down),
       }
       wake()
@@ -77,9 +73,9 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const subtitles = playing ? alike(playing.subtitles, wish, playing.subtitles_suggested ?? null) : null
 
   const duration = playing?.duration ?? 0
-  const behind = live ? Math.max(0, channel.now - time) : Infinity
+  const isLive = playback.isLive(time)
   const heading = playback.channel
-    ? { name: (!live && channel.programme?.title) || title?.name, more: live ? channel.programme?.title : [channel.programme && title?.name, channel.day].filter(Boolean).join(', ') }
+    ? { name: channel.programme?.title || title?.name, more: channel.programme && title?.name }
     : { name: title?.name, more: episodes.name }
 
   useMediaKeys(playback, heading.name, heading.more, sized(title?.image, 'w500'), () => instead(playback.channel ? up : next), up ? () => instead(down) : undefined)
@@ -104,19 +100,22 @@ function Screen({ wanted }: { wanted: Wanted }) {
       {!trouble && (
         <>
           <div className="player-middle">
-            <button className="button clear round jump" onClick={() => playback.seek(playback.position() - 10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
+            <button className="button clear round jump" onClick={() => playback.jump(-10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
             <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</button>
-            <button className="button clear round jump" onClick={() => playback.seek(playback.position() + 10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={behind < 8}><RotateCw /><span>10</span></button>
+            <button className="button clear round jump" onClick={() => playback.jump(10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={isLive}><RotateCw /><span>10</span></button>
           </div>
           <div className="player-bottom">
-            {playback.channel
-              ? <Timeline time={time} from={channel.from} to={channel.to} limit={channel.now} seek={playback.seek} label={t.position} say={t.time} ends={[t.time(channel.from), t.time(channel.to)]} />
-              : <Timeline time={time} from={0} to={duration} limit={duration} seek={playback.seek} label={t.position} say={clock} ends={[undefined, clock(duration)]} />}
+            {playback.channel ? (
+              <>
+                <p className="player-moment numbers"><strong>{t.moment(time)}</strong>{!isLive && <span aria-label={t.late(clock(channel.now - time))}>{late(channel.now - time)}</span>}{missed && isLive && <span role="status">{t.noReplay}</span>}</p>
+                <Broadcast time={time} now={channel.now} oldest={playback.oldest()} programmes={channel.programmes} live={isLive} seek={playback.seek} toLive={playback.toLive} />
+              </>
+            ) : <Timeline time={time} duration={duration} seek={playback.seek} label={t.position} />}
             <div className="player-buttons">
-              {playback.channel && (behind > 12
-                ? <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>
-                : <span className="is-live">{t.isLive}</span>)}
-              {up && live && (
+              {playback.channel && (isLive
+                ? <span className="is-live">{t.isLive}</span>
+                : <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>)}
+              {up && isLive && (
                 <div className="zapper" role="group" aria-label={t.channel}>
                   <button className="button plain round" onClick={() => instead(down)} aria-label={t.channelDown} title={t.channelDown}><ChevronDown /></button>
                   <span aria-hidden="true">{t.channel}</span>
@@ -124,6 +123,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
                 </div>
               )}
               {channel.restart && <button className="button clear" onClick={channel.restart} aria-label={t.fromStart} title={t.fromStart}><SkipBack /><span className="wide-only">{t.fromStart}</span></button>}
+              {channel.following && <button className="button clear round" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
               {next && <button className={`button ${duration > 0 && duration - time < 40 ? 'main' : 'clear'}`} onClick={() => instead(next)}><SkipForward />{t.nextEpisode}</button>}
               <span className="space" />
               {playback.channel && title?.guide && <Link to={channelPath(id)} className="button clear" aria-label={t.programmes} title={t.programmes}><CalendarDays /><span className="wide-only">{t.programmes}</span></Link>}
@@ -149,17 +149,17 @@ function alike(tracks: Track[], wish: Track | null | undefined, suggested: numbe
   return (same.find((track) => track.market === wish.market) ?? same[0])?.index ?? null
 }
 
-const twoHours = 7200
+/** A picture can only start a few seconds before what was asked. */
+const EARLY = 6
 
 /** What is around a moment of a channel: the programme, its neighbours. */
-function useChannel(playback: Playback, time: number, live: boolean) {
-  const t = useSpeech()
+function useChannel(playback: Playback, time: number) {
   const { profile } = useMe()
   const id = playback.wanted.title
-  const [now, setNow] = useState(present)
+  const [now, setNow] = useState(playback.now)
   useEffect(() => {
     if (!playback.channel) return
-    const every = setInterval(() => setNow(present()), 1000)
+    const every = setInterval(() => setNow(playback.now()), 1000)
     return () => clearInterval(every)
   }, [playback])
 
@@ -167,11 +167,14 @@ function useChannel(playback: Playback, time: number, live: boolean) {
   const channels = useQuery({ ...queries.channels(profile.id, title?.market ?? profile.market, title?.event ?? false), enabled: playback.channel && !!title })
   const channel = channels.data?.find((c) => c.title.id === id)
   playback.kept = channel?.replay_days ?? 0
-  const onAir = [channel?.now, channel?.next].filter((p) => p != null)
-  // The whole guide is only needed to go back.
-  const schedule = useQuery({ ...queries.schedule(profile.id, id), enabled: !!channel?.title.guide && (!live || !onAir.some((p) => p.start <= time)) })
-  const programmes: Programme[] = schedule.data?.programmes ?? onAir
-  const programme = playback.channel ? programmes.find((p) => p.start <= time && time < p.stop) : undefined
+  const schedule = useQuery({ ...queries.schedule(profile.id, id), enabled: playback.channel && !!title?.guide })
+  const programmes = useMemo<Programme[]>(
+    () => schedule.data?.programmes ?? [channel?.now, channel?.next].filter((p) => p != null),
+    [schedule.data, channel?.now, channel?.next],
+  )
+  const index = playback.channel ? programmes.findLastIndex((p) => p.start <= time + EARLY) : -1
+  const programme = [programmes[index]].find((p) => p && time < p.stop)
+  const following = programmes[index + 1]
 
   const beside = useMemo(() => {
     const same = channels.data?.filter((c) => c.topic === channel?.topic) ?? []
@@ -179,58 +182,51 @@ function useChannel(playback: Playback, time: number, live: boolean) {
     return at < 0 || same.length < 2 ? {} : { down: playPath(same.at(at - 1)!.title.id), up: playPath(same[(at + 1) % same.length]!.title.id) }
   }, [channels.data, channel?.topic, id])
 
-  // Without a guide: the last two hours, or what is around that moment.
-  const from = programme?.start ?? (now - time < twoHours ? now - twoHours : time - twoHours / 2)
   return {
-    ...beside, now, programme, from, to: programme?.stop ?? from + twoHours,
-    day: t.day(new Date(time * 1000).setHours(0, 0, 0, 0) / 1000).toLocaleLowerCase(t.language),
+    ...beside, now, programme, programmes,
     /** To the start of the programme, or of the one before for who is there already. */
-    restart: playback.kept > 0 ? () => {
-      const before = programmes.findLast((p) => p.start < from)
-      playback.seek((time - from > 15 ? from : (before?.start ?? from - twoHours / 4)) + 1)
+    restart: playback.kept > 0 && programme ? () => {
+      const before = time - programme.start < 15 ? programmes[index - 1] : undefined
+      playback.seek((before ?? programme).start + 1)
     } : undefined,
+    /** Only what was already on. */
+    following: index >= 0 && following && following.start < now ? () => playback.seek(following.start + 1) : undefined,
   }
 }
 
 function useEpisodes({ profile, title, season, number }: Wanted) {
   const t = useSpeech()
   const { data } = useQuery({ ...queries.episodes(profile, title), enabled: title.startsWith('series:') })
-  const index = data?.findIndex((e) => e.season === season && e.number === number) ?? -1
-  const episode = data?.[index]
-  const following = index >= 0 ? data?.[index + 1] : undefined
+  const index = data?.episodes.findIndex((e) => e.season === season && e.number === number) ?? -1
+  const episode = data?.episodes[index]
+  const following = index >= 0 ? data?.episodes[index + 1] : undefined
   return {
     name: episode && `${t.season(episode.season)}, ${t.episode(episode.number).toLocaleLowerCase()}${episode.name ? ` : ${episode.name}` : ''}`,
     next: following && playPath(title, following),
   }
 }
 
-/** Remembers how far this person got: regularly, and when leaving. Who goes back
-    to live is done with the past. */
+/** Remembers how far this person got in a film or an episode: regularly, and
+    when leaving. */
 function useProgress(playback: Playback) {
-  const { playing, live } = useSyncExternalStore(playback.subscribe, playback.get)
-  const past = useRef(false)
+  const { playing } = useSyncExternalStore(playback.subscribe, playback.get)
   useEffect(() => {
     const { profile, title, season, number } = playback.wanted
-    if (live && past.current) {
-      past.current = false
-      void api.DELETE('/api/progress', { params: { query: { profile, id: title } } }).then(personalChanged, () => {})
-    }
-    const duration = playing?.duration ?? 0
-    if (live || !playing || (!duration && !playback.channel)) return
-    past.current = playback.channel
+    const duration = playing?.duration
+    if (!playing || !duration) return
     let saved = -1
     const save = () => {
       const at = Math.floor(playback.position())
-      if (at === saved || at < 15 || playback.get().live) return
+      if (at === saved || at < 15) return
       saved = at
       void fetch('/api/progress', {
         method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ profile, title, version: playing.version, season: season ?? 0, number: number ?? 0, position: duration ? Math.min(at, duration) : at, duration }),
+        body: JSON.stringify({ profile, title, version: playing.version, season: season ?? 0, number: number ?? 0, position: Math.min(at, duration), duration }),
       }).then(personalChanged, () => {})
     }
     const every = setInterval(save, 10_000)
     return () => { clearInterval(every); save() }
-  }, [playback, playing, live])
+  }, [playback, playing])
 }
 
 /** The keys of a keyboard, headphones or a locked phone, and what they show. */
@@ -245,8 +241,8 @@ function useMediaKeys(playback: Playback, title: string | undefined, artist: str
     session.metadata = new MediaMetadata({ title, artist, artwork: picture ? [{ src: picture }] : [] })
     const keys: [MediaSessionAction, MediaSessionActionHandler | null][] = [
       ['play', playback.toggle], ['pause', playback.toggle],
-      ['seekbackward', (e) => playback.seek(playback.position() - (e.seekOffset ?? 10))],
-      ['seekforward', (e) => playback.seek(playback.position() + (e.seekOffset ?? 10))],
+      ['seekbackward', (e) => playback.jump(-(e.seekOffset ?? 10))],
+      ['seekforward', (e) => playback.jump(e.seekOffset ?? 10)],
       ['nexttrack', () => go.current.next()],
       ['previoustrack', hasPrevious ? () => go.current.previous?.() : null],
     ]

@@ -51,13 +51,20 @@ Canapp has one goal: **you press play, and the right thing plays.**
 The same film from three sources in four qualities is one card. Canapp picks the
 version that suits your screen, your language and your connection. If it fails,
 Canapp tries the next one. You can still choose a version yourself, or change the
-quality while you watch.
+quality while you watch. The picture and sound quality are shown before you start.
+
+### Something to watch tonight
+- Suggestions from what each person watches, computed on your server
+- What is popular now, and what is similar to a title you liked
+- Films and series by the platform they come from (Netflix, Disney+, Canal+...) in
+  your country, with your favourite platforms first
 
 ### Live TV that feels like TV
 - A full guide, with what is on now, next and this evening
 - Programmes found by name, on every channel
-- Pause, or drag back to any moment: to the start of the programme, or days ago
-  when the source keeps it
+- Pause, or drag back to any moment, across programmes: to the start of one, or
+  days ago when the source keeps it. You see when the picture was broadcast, and
+  how far behind live you are
 - Channel changes designed to be quick
 - Recordings
 
@@ -146,7 +153,9 @@ device. Video conversion may come later as an option.
   in a file next to the catalogue (`canapp.db.key`): keep it out of the copies you
   make of the catalogue, and safe, because logins cannot be read without it.
 - Posters and descriptions come from TMDB, using your own free key. TMDB then sees
-  which titles your server asks about, but not who watches what.
+  which titles your server asks about, but not who watches what. Suggestions use
+  titles similar to those watched: the server asks about these without saying why
+  or for whom.
 
 ## What Canapp is not
 
@@ -187,7 +196,8 @@ Canapp is a player and organiser. You are responsible for having the right to
 watch, record or download what you connect to it.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's
-free key is for non-commercial use.
+free key is for non-commercial use. Where titles can be streamed comes from
+JustWatch, through TMDB.
 
 ## Licence
 

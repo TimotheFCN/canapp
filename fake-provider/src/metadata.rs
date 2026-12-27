@@ -202,18 +202,52 @@ async fn ask(
         return Json(json!({"results": found.map(|t| describe(t, field("language"))).collect::<Vec<_>>()}))
             .into_response();
     }
+    // One page, with a title that no source has.
+    let shelf = |ids: Vec<u32>| {
+        let results = ids.into_iter().map(|id| json!({"id": id, "popularity": 10.0})).collect::<Vec<_>>();
+        Json(json!({"page": 1, "total_pages": 1, "results": results})).into_response()
+    };
+    if let Some(kind) = path.strip_prefix("trending/").and_then(|p| p.strip_suffix("/week")) {
+        return shelf(if kind == "movie" { vec![1, 653, 775] } else { vec![29146] });
+    }
+    if let Some(title) = path.strip_suffix("/recommendations") {
+        return shelf(if title == "movie/775" { vec![2, 961, 19] } else { Vec::new() });
+    }
+    if path.starts_with("watch/providers/") {
+        let named =
+            |id: u32, name: &str| json!({"provider_id": id, "provider_name": name, "logo_path": format!("/{id}.jpg")});
+        let all = [
+            named(3, "Grand Écran Store"),
+            named(2, "Muet+ Amazon Channel"),
+            named(1, "Muet+"),
+            named(4, "Vide"),
+            named(5, "Parlant+"),
+        ];
+        return Json(json!({"results": if field("watch_region") == "FR" { &all[..] } else { &[] }})).into_response();
+    }
+    if let Some(kind) = path.strip_prefix("discover/") {
+        // In any order: "1|2".
+        let mut asked: Vec<&str> = field("with_watch_providers").split('|').collect();
+        asked.sort_unstable();
+        return shelf(match (kind, &asked[..]) {
+            ("movie", ["1", "2"]) => vec![19, 3, 653],
+            ("movie", ["5"]) => vec![775],
+            _ => Vec::new(),
+        });
+    }
     let (kind, id) = path.split_once('/').unwrap_or_default();
     let Some(title) = titles(kind).find(|t| t.id.to_string() == id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut answer = describe(title, field("language"));
-    // Three episodes in the first season, one in the second.
-    for (season, episodes) in [(1, 1..=3), (2, 5..=5)] {
+    // Three episodes in the first season, one in the second, and one to come.
+    for (season, episodes) in [(1, 1..=3), (2, 5..=5), (3, 1..=1)] {
         let name = format!("season/{season}");
         if field("append_to_response").split(',').any(|a| a == name) {
             let episodes = episodes.map(|n: u32| {
                 json!({"episode_number": n, "name": format!("Titre {season}.{n}"), "overview": "", "runtime": 40,
-                       "still_path": format!("/still-{season}-{n}.jpg")})
+                       "still_path": format!("/still-{season}-{n}.jpg"),
+                       "air_date": if season < 3 { "1915-11-13" } else { "2999-01-01" }})
             });
             answer[name] = json!({"episodes": episodes.collect::<Vec<_>>()});
         }

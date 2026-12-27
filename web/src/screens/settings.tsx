@@ -120,7 +120,7 @@ export function Settings() {
       {/* Their terms ask for this logo and these words. */}
       <a className="credit" href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
         <img src={logo} alt="TMDB" width="92" height="12" />
-        <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+        <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming platforms by JustWatch.</span>
       </a>
       {doing === 'connect' && <ConnectDevice close={close} />}
       {doing === 'pin' && <NewPin profile={profile} close={close} />}

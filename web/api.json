@@ -341,7 +341,7 @@
     },
     "/api/episodes": {
       "get": {
-        "summary": "The episodes of a series.",
+        "summary": "The episodes of a series: at first those there should be, then those that the\nsources have.",
         "operationId": "episodes",
         "parameters": [
           {
@@ -368,10 +368,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EpisodeCard"
-                  }
+                  "$ref": "#/components/schemas/Episodes"
                 }
               }
             }
@@ -664,6 +661,63 @@
         "responses": {
           "200": {},
           "404": {}
+        }
+      }
+    },
+    "/api/platforms": {
+      "get": {
+        "summary": "The streaming platforms of this person's country, in their order.",
+        "operationId": "platforms",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only those that offer films, or series.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Platform"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Puts the platforms in the order this person likes.",
+        "operationId": "order_platforms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
         }
       }
     },
@@ -1030,6 +1084,17 @@
             }
           },
           {
+            "name": "platform",
+            "in": "query",
+            "description": "`Platform::id`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
@@ -1122,6 +1187,46 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/Showing"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/similar": {
+      "get": {
+        "summary": "Films or series like this one.",
+        "operationId": "similar",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "`Title::id`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Title"
                   }
                 }
               }
@@ -1589,6 +1694,26 @@
           }
         }
       },
+      "Episodes": {
+        "type": "object",
+        "description": "The episodes of a series.",
+        "required": [
+          "episodes",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "See `Page::complete`."
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeCard"
+            }
+          }
+        }
+      },
       "Evidence": {
         "type": "string",
         "description": "Where a fact comes from, weakest first.",
@@ -1631,6 +1756,7 @@
       },
       "Hdr": {
         "type": "string",
+        "description": "The most precise word last.",
         "enum": [
           "hdr10",
           "hdr10-plus",
@@ -1839,11 +1965,16 @@
           "title",
           "details",
           "versions",
-          "similar",
+          "platforms",
           "favourite",
-          "watched"
+          "watched",
+          "complete"
         ],
         "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "Whether the sources said everything they know. Otherwise, ask again soon."
+          },
           "details": {
             "$ref": "#/components/schemas/Details",
             "description": "Here the genres are ours, not the source's words."
@@ -1851,11 +1982,12 @@
           "favourite": {
             "type": "boolean"
           },
-          "similar": {
+          "platforms": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Title"
-            }
+              "$ref": "#/components/schemas/Platform"
+            },
+            "description": "Where it can be seen in this person's country, besides here."
           },
           "title": {
             "$ref": "#/components/schemas/Title"
@@ -1897,6 +2029,52 @@
           }
         }
       },
+      "Platform": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A square picture."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PlatformOrder": {
+        "type": "object",
+        "required": [
+          "profile",
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Numbers of platforms. Those left out come after."
+          },
+          "profile": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Playing": {
         "type": "object",
         "required": [
@@ -1933,6 +2111,14 @@
               "null"
             ],
             "minimum": 0
+          },
+          "delay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How many seconds late a channel is received live, if that is known. What\nwas `now - delay` is on."
           },
           "duration": {
             "type": [
@@ -2228,12 +2414,28 @@
             },
             "description": "Versions that just failed in this player. Similar ones are tried before."
           },
+          "before": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Going back on a channel: the moment that was being watched. The answer is\nbefore it, also when the source kept nothing just before."
+          },
           "codecs": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "What the device can show: \"h264\", \"hevc\", \"av1\"..."
+          },
+          "delay": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "If `at` was counted back from what a channel shows live: the delay that\nwas believed, `Playing::delay` or zero."
           },
           "number": {
             "type": [
@@ -2310,17 +2512,6 @@
           "watch"
         ],
         "properties": {
-          "programme": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Programme",
-                "description": "On a channel, what it showed at that moment."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "title": {
             "$ref": "#/components/schemas/Title"
           },
@@ -2332,19 +2523,23 @@
       "Row": {
         "type": "object",
         "required": [
-          "kind",
+          "theme",
           "titles"
         ],
         "properties": {
-          "genre": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Without a genre, the row shows the latest titles."
-          },
           "kind": {
-            "$ref": "#/components/schemas/Kind"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Kind",
+                "description": "Both if there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
           },
           "titles": {
             "type": "array",
@@ -2415,7 +2610,8 @@
         "type": "string",
         "enum": [
           "name",
-          "recent"
+          "recent",
+          "popular"
         ]
       },
       "Source": {
@@ -2472,6 +2668,92 @@
             "minimum": 0
           }
         }
+      },
+      "Theme": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Chosen for this person.",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "for-you"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Like something they watched.",
+            "required": [
+              "name",
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "because"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What people look at this week.",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "popular"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "new"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "genre",
+              "id"
+            ],
+            "properties": {
+              "genre": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "enum": [
+                  "genre"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the titles of a row have in common."
       },
       "Title": {
         "type": "object",
@@ -2661,6 +2943,13 @@
             "format": "int32",
             "minimum": 0
           },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those of the sound, once it was played."
+          },
           "market": {
             "type": [
               "string",
@@ -2713,7 +3002,7 @@
       },
       "Watch": {
         "type": "object",
-        "description": "How far a profile got. Films and channels are season 0, number 0.",
+        "description": "How far a profile got. Films are season 0, number 0.",
         "required": [
           "season",
           "number",
@@ -2724,7 +3013,6 @@
           "duration": {
             "type": "integer",
             "format": "int32",
-            "description": "Nothing on a channel, which has no end.",
             "minimum": 0
           },
           "number": {
@@ -2735,7 +3023,7 @@
           "position": {
             "type": "integer",
             "format": "int32",
-            "description": "Seconds since the beginning; on a channel, the Unix time of the moment.",
+            "description": "Seconds since the beginning.",
             "minimum": 0
           },
           "season": {

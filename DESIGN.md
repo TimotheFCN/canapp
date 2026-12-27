@@ -16,8 +16,10 @@ This describes the whole plan. What exists today:
 | Personal sources | Built, tried with pretend sources |
 | Children's profile, age ratings | Built |
 | This evening's programmes, similar titles | Built |
+| Suggestions from what each person watches, popular titles, streaming platforms in each person's order | Built |
+| Picture and sound of a film or series, shown before it is played | Built |
 | Switching version or source when a stream fails | Built, tried with a pretend source |
-| Going back on a channel, for days if the source keeps it: one timeline, from live to the past | Built, tried with a real source |
+| Going back on a channel, for days if the source keeps it: one timeline across programmes, with the exact time of the picture | Built, tried with a real source |
 | Quality choice in the player | Built, tried with a real source |
 | Recordings | Missing |
 | Xtream-compatible output, Android, Samsung, Apple, downloads | Missing |
@@ -38,7 +40,14 @@ channels start in 1.6 s, films in 3 to 4 s, a jump inside a film takes 1 to 1.5 
 - A source sends a third of such a file at once, then paces the rest by its size
   over the minutes asked for. Asking for minutes to come makes it crawl.
 - What a source keeps can stop for minutes while the channel itself works. A
-  missing past never counts against the channel.
+  missing past never counts against the channel. Asked for a missing minute, the
+  source sends the next one it has, without saying so.
+- Live comes 0 to 100 s later than the same picture is in the recording, depending
+  on the channel, and starts with about 20 s that were waiting.
+- The times inside a channel's stream are the same live and in the recording, and
+  do not drift by a second in hours, until its encoder is started again.
+- A channel can change its tracks and its format at any time, and send a whole
+  picture only every ten seconds. FFmpeg refuses to start if it saw none.
 - Parts follow the film's own key frames: 2 to 3 s for channels, up to 10 s for
   films. Limits are counted in seconds, never in parts.
 - A browser's hardware decoder can crash. hls.js does not report it, so the player
@@ -216,8 +225,15 @@ them as adult or erotic. A title it does not know stays visible.
   people watch first, then the newest titles, at half of the speed allowed.
 - An answer is shown at once. Matching everything again takes seconds, so it happens
   at the end, and every ten minutes meanwhile.
-- A person's name finds what they made. What is similar comes first from the same
-  people, then from the same genres and years.
+- A person's name finds what they made. What is similar comes from the service, then
+  from the same people, genres and years.
+- Suggestions are computed here. Each title a person watched or kept points to
+  those the service finds alike; they add up, and count more when they are recent,
+  close to several titles, of a genre this person likes, and well known.
+- Streaming platforms come from the service too (JustWatch's data), for the country
+  of the profile. A dozen are shown: those whose titles are the most popular and that
+  are the best known there. Ways to pay for the same one count as one. Each person
+  can put them in their own order.
 - Answers are asked again after four months (two weeks for recent titles) and
   deleted after six, as their terms require.
 - The number of people who rated a title says how well known it is. It orders
@@ -335,9 +351,15 @@ Optional per-profile limit on pool slots, so one person cannot use them all.
 - With a pretend source, the picture stands still for 1.4 s in a film, 3 s when a
   channel breaks and 7 s when it goes silent.
 - Rewind: server disk buffer first, then the source's catch-up.
-- One idea of position: seconds from the start of a film, the time of day on a channel.
-  So a past programme is resumed like a film. The guide keeps the past of the channels
-  that can be replayed.
+- One idea of position: seconds from the start of a film, the time of day on a
+  channel. The guide keeps the past of the channels that can be replayed.
+- The time shown on a channel is that of the picture. The server reads the clock
+  inside the stream: the earliest answer for a clock says when it was zero, so a file
+  that starts late is noticed, and how late live comes is known. "Ten seconds back
+  from live" is counted from what is on the screen.
+- Where the source kept nothing, who goes back gets what is before, and the others
+  what follows. Close to live, the player says so and stays live.
+- Close to live is not live: only "back to live" leads there.
 - Each source can have its own outgoing network route (for example a proxy).
 
 ### How a stream reaches the browser
@@ -454,8 +476,8 @@ Stored on the server, per profile and per title or episode.
 - Store position and duration. Versions can differ in length (other cut, other
   frame rate): scale the position when the lengths are close, otherwise resume a
   little earlier and say so.
-- Catch-up programmes and recordings are resumable too. Live channels are not
-  listed here; they have "recent channels".
+- Recordings are resumable too. Channels are not, live or in the past: the row is
+  for what one means to finish.
 - Conflicts between devices: the most recent viewing wins, not the furthest
   position. Offline viewing is sent with the time it happened.
 - Import of watched history from Jellyfin, matched by metadata ID.

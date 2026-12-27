@@ -22,7 +22,12 @@ struct House {
 }
 
 async fn house() -> House {
-    let mut provider = Provider { ..first() };
+    slow_house(Duration::ZERO).await
+}
+
+/// The same, with a source that takes its time.
+async fn slow_house(slowness: Duration) -> House {
+    let mut provider = Provider { slowness, ..first() };
     provider.movies.extend([
         // No ID, an ID that does not exist, an adult film in an ordinary category.
         ("FR | Le Cabinet du docteur Caligari (1920)", 1, None),
@@ -66,6 +71,18 @@ impl House {
 
     async fn get(&self, path: &str) -> Value {
         self.http.get(format!("{}{path}", self.address)).send().await.unwrap().json().await.unwrap()
+    }
+
+    /// The same, once the sources said everything.
+    async fn whole(&self, path: &str) -> Value {
+        for _ in 0..200 {
+            let answer = self.get(path).await;
+            if answer["complete"] == true {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        panic!("{path} never ends");
     }
 
     fn films(&self) -> Vec<Title> {
@@ -137,8 +154,9 @@ async fn what_someone_opens_is_asked_once() {
 
     let episodes = "/api/episodes?profile=1&id=series:tmdb:29146";
     house.get(episodes).await;
-    let seen = house.get(episodes).await;
-    let seen: Vec<_> = seen.as_array().unwrap().iter().map(|e| (e["name"].as_str(), e["image"].is_string())).collect();
+    let seen = house.whole(episodes).await;
+    let seen: Vec<_> =
+        seen["episodes"].as_array().unwrap().iter().map(|e| (e["name"].as_str(), e["image"].is_string())).collect();
     // The second season is numbered in another way, so it is left alone.
     assert_eq!(seen, [(Some("Titre 1.1"), true), (Some("Titre 1.2"), true), (Some("Partie 1"), false)]);
     let paths = house.asked.paths();
@@ -188,4 +206,136 @@ async fn a_child_only_sees_what_is_for_children() {
 
     is_child(false).await;
     assert_eq!((names(films).await.len(), status("movie:tmdb:653").await), (6, 200));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_does_not_wait_for_the_source() {
+    let house = slow_house(Duration::from_millis(1500)).await;
+    house.connect(TOKEN, "fr").await;
+    let episodes = "/api/episodes?profile=1&id=series:tmdb:29146";
+    let began = std::time::Instant::now();
+    let first = house.get(episodes).await;
+    assert!(began.elapsed() < Duration::from_millis(1400), "{:?}", began.elapsed());
+    // What there should be, without what was not shown yet.
+    let numbers = |answer: &Value| -> Vec<(u64, u64)> {
+        let episodes = answer["episodes"].as_array().unwrap().iter();
+        episodes.map(|e| (e["season"].as_u64().unwrap(), e["number"].as_u64().unwrap())).collect()
+    };
+    assert_eq!((numbers(&first), &first["complete"]), (vec![(1, 1), (1, 2), (1, 3), (2, 5)], &json!(false)));
+    // Then what the source really has.
+    assert_eq!(numbers(&house.whole(episodes).await), [(1, 1), (1, 2), (2, 1)]);
+
+    let film = "/api/title?profile=1&id=movie:tmdb:775";
+    let began = std::time::Instant::now();
+    assert_eq!(house.get(film).await["complete"], false);
+    assert!(began.elapsed() < Duration::from_secs(1));
+    // Both versions are asked about at the same time.
+    let page = house.whole(film).await;
+    assert!(began.elapsed() < Duration::from_millis(2800), "{:?}", began.elapsed());
+    let told: Vec<_> = page["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| json!([v["quality"], v["quality_from"], v["hdr"], v["video_codec"], v["audio_channels"], v["kbps"]]))
+        .collect();
+    assert_eq!(told[0], json!(["hd", "declared", "hdr10", "h264", 6, 4200]));
+    // Its category says it more precisely.
+    assert_eq!(told[1][2], "dolby-vision");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn titles_are_suggested_and_found_by_platform() {
+    let house = house().await;
+    house.connect(TOKEN, "fr").await;
+    house.until("the search is over", |films| films.iter().any(|f| f.id == "movie:tmdb:962")).await;
+    let ids = |titles: &Value| -> Vec<String> {
+        titles.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect()
+    };
+    let row = async |theme: &str| -> Vec<String> {
+        let home = house.get("/api/home?profile=1").await;
+        let row = home["rows"].as_array().unwrap().iter().find(|r| r["theme"]["id"] == theme).cloned();
+        row.map_or(Vec::new(), |r| ids(&r["titles"]))
+    };
+    assert_eq!(row("popular").await, ["movie:tmdb:653", "movie:tmdb:775"]);
+    // What is popular comes first, then the others.
+    let popular = house.get("/api/search?profile=1&kind=movie&sort=popular").await;
+    assert_eq!(ids(&popular)[..2], ["movie:tmdb:653", "movie:tmdb:775"]);
+    assert_eq!(ids(&popular).len(), 6);
+
+    // A shop is not a platform, two ways to pay are one, and nothing is not shown.
+    let platforms = house.get("/api/platforms?profile=1").await;
+    let logo = "https://image.tmdb.org/t/p/w500/1.jpg";
+    assert_eq!(platforms[0], json!({"id": 1, "name": "Muet+", "logo": logo}));
+    let numbers = |platforms: &Value| -> Vec<u64> {
+        platforms.as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(numbers(&platforms), [1, 5]);
+    assert_eq!(house.get("/api/platforms?profile=1&kind=series").await, json!([]));
+    let offered = house.get("/api/search?profile=1&kind=movie&platform=1&sort=popular").await;
+    assert_eq!(ids(&offered), ["movie:tmdb:19", "movie:tmdb:653"]);
+    let page = house.get("/api/title?profile=1&id=movie:tmdb:19").await;
+    assert_eq!(page["platforms"][0]["name"], "Muet+");
+
+    // Each person puts them in their own order.
+    let order = |order: Value| {
+        let body = json!({"profile": 1, "order": order});
+        house.http.put(format!("{}/api/platforms", house.address)).json(&body).send()
+    };
+    for (wanted, seen) in [(json!([5]), [5, 1]), (json!([99, 1, 5]), [1, 5]), (json!([]), [1, 5])] {
+        assert_eq!(order(wanted).await.unwrap().status(), 204);
+        assert_eq!(numbers(&house.get("/api/platforms?profile=1").await), seen);
+        assert_eq!(numbers(&house.get("/api/platforms?profile=1&kind=movie").await), seen);
+    }
+
+    // What is like a film comes in the order of the service.
+    assert_eq!(
+        ids(&house.get("/api/similar?profile=1&id=movie:tmdb:775").await)[..2],
+        ["movie:tmdb:961", "movie:tmdb:19"]
+    );
+}
+
+#[test]
+fn what_someone_watched_decides_what_they_are_shown() {
+    use canapp::entry::Entry;
+    use canapp::people::{NewProfile, Watch};
+    let mut store = Store::temporary(Rules::default()).unwrap();
+    let entries: Vec<Entry> = (1..=30u32)
+        .map(|n| {
+            let film = json!({"kind": "movie", "remote_id": n.to_string(), "name": format!("Film numéro {n} (1920)"), "tmdb": n, "image": "http://x/"});
+            serde_json::from_value(film).unwrap()
+        })
+        .collect();
+    store.import("first", Some("fr"), &entries, false).unwrap();
+    let ids = |numbers: std::ops::RangeInclusive<u32>| numbers.map(|n| format!("movie:tmdb:{n}")).collect::<Vec<_>>();
+    // Films 1 and 2 are both like 20.
+    store.save_list("like movie:tmdb:1", &ids(10..=20)).unwrap();
+    store.save_list("like movie:tmdb:2", &ids(20..=29)).unwrap();
+    let hash = canapp::accounts::Hashed::nobody();
+    let account = store.add_account("Ana", &hash, canapp::accounts::AccountKind::Admin).unwrap().unwrap().id;
+    let ana = NewProfile {
+        name: "Ana".into(),
+        colour: 0,
+        language: "fr".into(),
+        market: "fr".into(),
+        original: false,
+        child: false,
+    };
+    let ana = store.add_profile(account, &ana).unwrap().unwrap().id;
+    let suggested = |store: &Store| {
+        let rows = store.home(ana).unwrap().rows;
+        let find = |theme: &str| {
+            let row = rows.iter().find(|r| json!(r.theme)["id"] == theme);
+            row.map_or(Vec::new(), |r| r.titles.iter().map(|t| t.id.clone()).collect::<Vec<_>>())
+        };
+        (find("for-you"), find("because"))
+    };
+    assert_eq!(suggested(&store), (vec![], vec![]));
+
+    let watch = |position: u32| Watch { season: 0, number: 0, position, duration: 6000 };
+    for (film, position) in [(1, 6000), (2, 6000), (12, 6000)] {
+        store.save_watch(ana, &format!("movie:tmdb:{film}"), film, watch(position)).unwrap();
+    }
+    let (for_you, _) = suggested(&store);
+    assert_eq!(for_you[0], "movie:tmdb:20", "both films lead to it");
+    assert!(!for_you.contains(&"movie:tmdb:12".to_owned()), "already seen");
 }

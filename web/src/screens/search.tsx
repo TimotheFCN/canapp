@@ -3,9 +3,10 @@ import { Search as Glass, SearchX, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { queries, type Showing } from '../api'
+import { present } from '../clock'
 import { useMe, useSpeech } from '../me'
 import { Card, Failed, Logo, Message, playPath, PosterRowSkeleton, Row } from '../parts'
-import { dayOf, OnAir, ProgrammeSheet, seconds, stateOf } from '../programme'
+import { dayOf, OnAir, ProgrammeSheet, stateOf } from '../programme'
 
 const RECENT = 'canapp.searches'
 
@@ -104,7 +105,7 @@ export function Search() {
 function OnTv({ showing: { channel, replay_days, programme: p }, open }: { showing: Showing; open: () => void }) {
   const t = useSpeech()
   const { profile } = useMe()
-  const on = stateOf(p, replay_days, seconds()).when === 'on'
+  const on = stateOf(p, replay_days, present()).when === 'on'
   return (
     <button className="tile tile-link" onClick={open}>
       <span className="tile-picture channel">

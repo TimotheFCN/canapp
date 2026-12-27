@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 
 #[derive(Clone, Default)]
@@ -26,9 +27,24 @@ pub struct Provider {
     pub live: Vec<(&'static str, &'static str, u32)>,
     /// An action that answers with half a document.
     pub broken: Option<&'static str>,
+    /// How long it thinks before it says something about one title.
+    pub slowness: Duration,
     /// What it plays, whatever is asked: see `film`.
     pub film: Option<PathBuf>,
+    /// Without one, each stream counts from zero.
+    pub clock: Option<Broadcast>,
     pub connections: Connections,
+}
+
+/// The clock of the channels, the same live and in what is kept. Times are Unix
+/// seconds.
+#[derive(Clone, Copy)]
+pub struct Broadcast {
+    pub zero: i64,
+    /// Live comes so many seconds later than the same picture is kept.
+    pub delay: i64,
+    /// Nothing was kept from here to there. Who asks gets what follows.
+    pub hole: (i64, i64),
 }
 
 /// The streams being delivered, counted as sources do. More than `allowed`
@@ -45,6 +61,8 @@ pub enum Fault {
     Silent,
     /// Only the first half of the film is there.
     Half,
+    /// It has no sound any more.
+    Mute,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -259,12 +277,15 @@ fn answer(p: &Provider, action: &str) -> Value {
             .collect(),
         "get_vod_info" => json!({"info": {
             "plot": "Un film d'essai qui affiche l'heure.", "genre": "Science-Fiction, Aventure", "cast": "Une Personne, Une Autre",
-            "director": "Quelqu'un", "duration_secs": 120, "duration": "00:02:00", "backdrop_path": []}, "movie_data": {}}),
+            "director": "Quelqu'un", "duration_secs": 120, "duration": "00:02:00", "backdrop_path": [],
+            "video": {"codec_name": "h264", "width": 1280, "height": 536, "color_transfer": "smpte2084"},
+            "audio": {"codec_name": "ac3", "channels": 6}, "bitrate": 4200}, "movie_data": {}}),
         "get_series_info" => {
             let episode = |season: u32, n: u32| {
                 json!({"id": format!("{}", season * 100 + n), "episode_num": n, "season": season,
                        "title": format!("Les Vampires - S{season:02}E{n:02} - Partie {n}"), "container_extension": "mkv",
-                       "info": {"plot": format!("La partie {n}."), "duration_secs": 120}})
+                       "info": {"plot": format!("La partie {n}."), "duration_secs": 120,
+                                "video": {"codec_name": "h264", "width": 1920}, "audio": [], "bitrate": 0}})
             };
             json!({"info": {"plot": "Une série d'essai.", "genre": "Crime"},
                    "episodes": {"1": [episode(1, 1), episode(1, 2)], "2": [episode(2, 1)]}})
@@ -351,6 +372,7 @@ async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) ->
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let (mut left, mut skip, mut kept) = (u64::MAX, 0, None);
+    let mut shown = now() - p.clock.map_or(0, |c| c.delay);
     let pace: &[&str] = if replay { &[] } else { &["-re"] };
     // Recordings are cut anywhere, and not where a whole picture is.
     let begin: &[&str] = if replay { &["-ss", "0.6", "-copyinkf"] } else { &[] };
@@ -363,6 +385,10 @@ async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) ->
         if minutes > (now() - from) / 60 + 1 {
             return StatusCode::BAD_REQUEST.into_response();
         }
+        shown = match p.clock {
+            Some(Broadcast { hole: (start, end), .. }) if (start..end).contains(&from) => end,
+            _ => from,
+        };
         // What a channel sent does not change, and more comes every second.
         let size = (minutes * 60).min(now() - from) as u64 * RECORDED_PER_SECOND;
         kept = Some(size);
@@ -381,8 +407,10 @@ async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) ->
             .args(pace)
             .args(["-stream_loop", "-1", "-i"])
             .arg(film)
-            .args(["-map", "0:v", "-map", "0:a:0", "-c", "copy"])
+            .args(["-map", "0:v", "-c", "copy"])
+            .args(if fault == Some(Fault::Mute) { &[][..] } else { &["-map", "0:a:0"] })
             .args(begin)
+            .args(["-output_ts_offset", &p.clock.map_or(0, |c| shown - c.zero).to_string()])
             .args(["-f", "mpegts", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -443,6 +471,9 @@ async fn player_api(State(p): State<Arc<Provider>>, Query(q): Query<HashMap<Stri
         return Json(json!({"user_info": {"auth": 0}})).into_response();
     }
     let action = field("action");
+    if action.ends_with("_info") {
+        tokio::time::sleep(p.slowness).await;
+    }
     let body = match action {
         "" => json!({"user_info": {"auth": 1}, "server_info": {"timezone": ZONE, "timestamp_now": now()}}),
         "get_simple_data_table" => past(&p, field("stream_id")),

@@ -1,12 +1,11 @@
 import { ChevronRight, Play } from 'lucide-react'
 import { Link } from 'react-router'
 import type { Programme, Title } from './api'
+import { present } from './clock'
 import { useMe, useSpeech } from './me'
 import { channelPath, Logo, playPath, Sheet } from './parts'
 
 const DAY = 86_400
-
-export const seconds = () => Date.now() / 1000
 
 /** Midnight here, in Unix seconds. */
 export const dayOf = (time: number) => new Date(time * 1000).setHours(0, 0, 0, 0) / 1000
@@ -23,7 +22,7 @@ export function stateOf(p: Programme, replayDays: number, now: number) {
 export const fromStart = (channel: string, p: Programme) => playPath(channel, undefined, { at: p.start + 1 })
 
 export function OnAir({ now }: { now: Programme }) {
-  const share = (seconds() - now.start) / (now.stop - now.start)
+  const share = (present() - now.start) / (now.stop - now.start)
   return <span className="bar"><span style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} /></span>
 }
 
@@ -31,7 +30,7 @@ export function OnAir({ now }: { now: Programme }) {
 export function ProgrammeSheet({ channel, replayDays, programme: p, close }: { channel: Title; replayDays: number; programme: Programme; close: () => void }) {
   const t = useSpeech()
   const { profile } = useMe()
-  const { when, kept } = stateOf(p, replayDays, seconds())
+  const { when, kept } = stateOf(p, replayDays, present())
   return (
     <Sheet title={p.title} close={close}>
       <Link to={channelPath(channel.id)} viewTransition className="sheet-channel">

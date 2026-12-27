@@ -3,9 +3,10 @@ import { ArrowLeft, CirclePlay, Play, Star, Tv } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { queries, setFavourite, type Programme } from '../api'
+import { present } from '../clock'
 import { useMe, useSpeech } from '../me'
 import { Choices, Failed, Logo, Message, NotFound, playPath } from '../parts'
-import { dayOf, fromStart, OnAir, ProgrammeSheet, seconds, stateOf } from '../programme'
+import { dayOf, fromStart, OnAir, ProgrammeSheet, stateOf } from '../programme'
 
 export function ChannelPage() {
   const { id = '' } = useParams()
@@ -19,9 +20,9 @@ function OneChannel({ id }: { id: string }) {
   const { profile } = useMe()
   const page = useQuery(queries.title(profile.id, id))
   const schedule = useQuery(queries.schedule(profile.id, id))
-  const [now, setNow] = useState(seconds)
+  const [now, setNow] = useState(present)
   useEffect(() => {
-    const every = setInterval(() => setNow(seconds()), 30_000)
+    const every = setInterval(() => setNow(present()), 30_000)
     return () => clearInterval(every)
   }, [])
   const [chosen, setChosen] = useState<string>()

@@ -197,6 +197,24 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .recent p { width: 100%; }
 .recent .button { margin: 0; }
 
+/* Streaming platforms: people know them by their square. */
+.platform-logo { aspect-ratio: 1; border-radius: 22%; }
+.platforms .row-list { --each: clamp(78px, 6.6vw, 104px); }
+.arranging .row-list { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, var(--each)); overflow: visible; }
+.arranging .see-all { color: var(--text); }
+.arranging .card { display: block; width: 100%; cursor: grab; user-select: none; -webkit-touch-callout: none; }
+.arranging .card:active { cursor: grabbing; }
+.arranging .card img { pointer-events: none; }
+.arranging .card svg { display: block; margin: 0.375rem auto 0; width: 20px; height: 20px; color: var(--quiet); }
+.platform-choices { display: flex; gap: 0.75rem; overflow-x: auto; scrollbar-width: none; margin: 0 calc(var(--edge) * -1) 0.5rem; padding: 6px var(--edge); }
+.platform-choices button { flex: none; width: 56px; border-radius: 22%; transition: scale 150ms var(--out), opacity 150ms; }
+.platform-choices button:active { scale: 0.95; }
+.platform-choices:has([aria-pressed='true']) button[aria-pressed='false'] { opacity: 0.5; }
+.platform-choices button[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--lamp); }
+@media (hover: hover) { .platform-choices button:hover { opacity: 1 !important; } }
+.platform-top { display: flex; align-items: center; gap: 1.25rem; margin-top: 1.5rem; }
+.platform-top .platform-logo { width: 76px; flex: none; }
+
 /* A film or series */
 .title { position: relative; isolation: isolate; }
 .title-back { position: absolute; inset: 0 0 auto; height: min(78dvh, 54vw, 820px); z-index: -1; overflow: hidden; mask-image: linear-gradient(black 45%, transparent); }
@@ -208,6 +226,9 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .title-in > .poster { box-shadow: var(--shadow); border-radius: var(--radius); }
 .title-text { display: grid; gap: 1rem; }
 .title-text h1 { font-size: var(--title); letter-spacing: -0.025em; line-height: 1.04; overflow-wrap: anywhere; }
+.marks { display: flex; flex-wrap: wrap; gap: 0.5rem; min-height: 1.875rem; }
+.marks li { padding: 0 0.5625rem; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); font-size: var(--small); font-weight: 600; line-height: 1.875rem; }
+.marks-waiting { width: 11rem; height: 1.875rem; }
 .title-plot { font-size: 1.125rem; line-height: 1.6; max-width: 44rem; }
 .title-plot-waiting { height: 6.5rem; max-width: 44rem; }
 .title-progress { display: flex; align-items: center; gap: 1rem; }
@@ -217,6 +238,8 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .people dd { margin: 0; display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .person { padding: 0.3125rem 0; border-radius: 4px; text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.25); text-underline-offset: 0.3em; transition: text-decoration-color 150ms; }
 .person:hover { text-decoration-color: var(--lamp); }
+.with-logo { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+.with-logo .platform-logo { width: 28px; flex: none; align-self: center; }
 @media (max-width: 760px) {
   .title-back { height: 62dvh; }
   .title-in { grid-template-columns: 1fr; }
@@ -366,8 +389,8 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .zapper { display: flex; align-items: center; border-radius: 26px; background: rgb(30 32 42 / 0.6); font-weight: 600; }
 .space { flex: 1; }
 .is-live { display: inline-flex; align-items: center; min-height: 52px; padding-right: 0.5rem; font-weight: 650; }
-.timeline { position: relative; flex: 1; min-width: 0; height: 48px; cursor: pointer; touch-action: none; --at: calc(12px + var(--share) * (100% - 24px)); --edge-at: calc(12px + var(--limit) * (100% - 24px)); }
-.timeline::before { content: ''; position: absolute; inset: 20px 0; border-radius: 4px; background: linear-gradient(90deg, var(--lamp) var(--at), rgb(255 255 255 / 0.5) var(--at) var(--edge-at), rgb(255 255 255 / 0.2) var(--edge-at)); transition: inset 150ms var(--out); }
+.timeline { position: relative; flex: 1; min-width: 0; height: 48px; cursor: pointer; touch-action: none; --at: calc(12px + var(--share) * (100% - 24px)); }
+.timeline::before { content: ''; position: absolute; inset: 20px 0; border-radius: 4px; background: linear-gradient(90deg, var(--lamp) var(--at), rgb(255 255 255 / 0.4) var(--at)); transition: inset 150ms var(--out); }
 .timeline::after { content: ''; position: absolute; top: 12px; left: calc(var(--at) - 12px); width: 24px; height: 24px; border-radius: 50%; background: white; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transition: scale 150ms var(--out); }
 .timeline:hover::before, .timeline[data-held='true']::before { inset: 18px 0; }
 .timeline[data-held='true']::after { scale: 1.3; }
@@ -382,10 +405,31 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .player-sorry .actions { justify-content: center; }
 .player-sorry .button { margin-top: 0; }
 .player-subtitles { position: absolute; inset: auto 5% clamp(1.5rem, 6vh, 4rem); text-align: center; font-size: clamp(1.375rem, 2.7vw, 2.75rem); font-weight: 600; line-height: 1.3; white-space: pre-line; text-shadow: 0 0 4px black, 0 2px 6px black, 0 0 14px rgb(0 0 0 / 0.7); transition: translate 250ms var(--out); pointer-events: none; }
-.player-subtitles[data-raised='true'] { translate: 0 -8.5rem; }
+.player-subtitles[data-raised='true'] { translate: 0 -10rem; }
 @media (max-width: 760px) {
   .player-top { gap: 1rem; }
   /* What to watch on one line, how to watch it on the next. */
   .player-buttons > .space:not(:first-child) { flex-basis: 100%; margin-top: -0.75rem; }
   .wide-only { display: none; }
+  .player-buttons { gap: 0.75rem 0.5rem; }
+  .player-buttons .button:not(.round) { padding: 0 1rem; }
 }
+
+/* A channel: its days pass under the picture, always at the same scale. */
+.player-moment, .broadcast-block { text-shadow: 0 0 6px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.5); }
+.player-moment { display: flex; align-items: baseline; gap: 0.75rem; font-size: 1.25rem; line-height: 1.2; }
+.player-moment span { color: oklch(0.86 0.01 265); font-size: var(--body); }
+.broadcast { position: relative; height: 62px; cursor: pointer; touch-action: none; user-select: none; }
+.broadcast input { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
+.broadcast:has(:focus-visible) { outline: 3px solid var(--lamp); outline-offset: 2px; border-radius: 8px; }
+.broadcast-view { position: absolute; inset: 0; overflow: hidden; }
+.broadcast-block { position: absolute; inset: 0 auto; padding-right: 3px; overflow: hidden; font-size: var(--small); font-weight: 550; line-height: 30px; color: oklch(0.86 0.01 265); }
+.broadcast-block > span { display: block; padding-right: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.broadcast-block[data-on='true'] { color: white; }
+.broadcast-block::after { content: ''; position: absolute; inset: 38px 3px auto 0; height: 10px; border-radius: 3px; background: linear-gradient(90deg, rgb(255 255 255 / 0.2) var(--from), var(--lamp) var(--from) var(--seen), rgb(255 255 255 / 0.5) var(--seen) max(var(--seen), var(--to)), rgb(255 255 255 / 0.2) max(var(--seen), var(--to))); }
+.broadcast-handle { position: absolute; top: 31px; width: 24px; height: 24px; margin-left: -12px; border-radius: 50%; background: white; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transition: scale 150ms var(--out); }
+.broadcast[data-held='true'] .broadcast-handle { scale: 1.25; }
+.broadcast-bubble { --half: min(9rem, 40vw); position: absolute; bottom: calc(100% + 6px); left: clamp(var(--half), var(--aim), 100% - var(--half)); display: grid; justify-items: center; max-width: calc(2 * var(--half)); padding: 0.5rem 0.875rem; border-radius: 12px; background: rgb(30 32 42 / 0.94); line-height: 1.35; pointer-events: none; translate: -50%; }
+.broadcast-bubble > span { display: flex; align-items: baseline; gap: 0.625rem; max-width: 100%; white-space: nowrap; }
+.broadcast-bubble > span:last-child:not(:first-child) { display: block; overflow: hidden; text-overflow: ellipsis; font-size: var(--small); }
+.broadcast-bubble strong { font-size: 1.25rem; font-weight: 650; }

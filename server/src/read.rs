@@ -217,7 +217,7 @@ pub fn read(entry: &Entry, rules: &Rules, default_market: Option<&str>) -> Readi
         quality: declared_quality(entry)
             .map(|q| (q, Evidence::Declared))
             .or(label.quality.map(|q| (q, Evidence::Label))),
-        hdr: label.hdr,
+        hdr: label.hdr.max(entry.technical.as_ref().and_then(|t| t.hdr)),
         subtitled: label.subtitled,
         multi_audio: label.multi_audio,
         event,

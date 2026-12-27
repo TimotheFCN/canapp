@@ -1,6 +1,7 @@
 import { QueryClient, queryOptions } from '@tanstack/react-query'
 import createClient from 'openapi-fetch'
 import type { components, paths } from './api-types'
+import { serverSays } from './clock'
 
 type Schemas = components['schemas']
 export type Title = Schemas['Title']
@@ -19,6 +20,7 @@ export type Resume = Schemas['Resume']
 export type Episode = Schemas['EpisodeCard']
 export type Playing = Schemas['Playing']
 export type Refusal = Schemas['Refusal']
+export type Platform = Schemas['Platform']
 export type Track = Schemas['Track']
 export type PlayRequest = Schemas['Request']
 export type Account = Schemas['Account']
@@ -40,9 +42,10 @@ export const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 5 * MINUTE, retry: 1, refetchOnWindowFocus: false } },
 })
 
-// Signed out from another device, or by the administrator.
 api.use({
   onResponse({ response }) {
+    serverSays(response.headers.get('date'))
+    // Signed out from another device, or by the administrator.
     if (response.status === 401) void client.invalidateQueries({ queryKey: ['door'] })
     // The profile closed, for lack of use: its PIN is needed.
     if (response.status === 423) void client.invalidateQueries({ queryKey: ['profiles'] })
@@ -65,6 +68,12 @@ export async function guarded<A extends { response: Response }>(change: () => Pr
   if (answer.response.status !== 403) return answer
   return (await askPassword()) ? change() : undefined
 }
+
+/** The page of a title comes at once. What only its source knows follows. */
+const untilComplete = { refetchInterval: (q: { state: { data?: { complete: boolean } } }) => (q.state.data?.complete === false ? 800 : false) } as const
+
+export type Kinds = 'movie' | 'series'
+export type Sort = Schemas['Sort']
 
 export const queries = {
   door: () => queryOptions({ queryKey: ['door'], queryFn: () => need(api.GET('/api/door')) }),
@@ -96,10 +105,20 @@ export const queries = {
   title: (profile: number, id: string) => queryOptions({
     queryKey: ['title', profile, id],
     queryFn: () => need(api.GET('/api/title', { params: { query: { profile, id } } })),
+    ...untilComplete,
+  }),
+  similar: (profile: number, id: string) => queryOptions({
+    queryKey: ['similar', profile, id],
+    queryFn: () => need(api.GET('/api/similar', { params: { query: { profile, id } } })),
+  }),
+  platforms: (profile: number, kind?: Kinds) => queryOptions({
+    queryKey: ['platforms', profile, kind],
+    queryFn: () => need(api.GET('/api/platforms', { params: { query: { profile, kind } } })),
   }),
   episodes: (profile: number, id: string) => queryOptions({
     queryKey: ['episodes', profile, id],
     queryFn: () => need(api.GET('/api/episodes', { params: { query: { profile, id } } })),
+    ...untilComplete,
   }),
   channels: (profile: number, market: string, event: boolean) => queryOptions({
     queryKey: ['channels', profile, market, event],
@@ -119,6 +138,10 @@ export const queries = {
     queryKey: ['search', profile, q, kind, home],
     queryFn: () => need(api.GET('/api/search', { params: { query: { profile, q, kind, home, limit: 30 } } })),
   }),
+  offered: (profile: number, kind: Kinds, platform: number, sort: Sort) => queryOptions({
+    queryKey: ['offered', profile, kind, platform, sort],
+    queryFn: () => need(api.GET('/api/search', { params: { query: { profile, kind, platform, sort, limit: 30 } } })),
+  }),
   programmes: (profile: number, q: string) => queryOptions({
     queryKey: ['programmes', profile, q],
     queryFn: () => need(api.GET('/api/search/programmes', { params: { query: { profile, q } } })),
@@ -126,9 +149,24 @@ export const queries = {
   }),
 }
 
+/** While the finger is still on a card, its page can already be on its way. */
+export function expectTitle(profile: number, id: string) {
+  void client.prefetchQuery(queries.title(profile, id))
+  if (id.startsWith('series:')) void client.prefetchQuery(queries.episodes(profile, id))
+}
+
 /** What a profile watched or kept changed. */
 export function personalChanged() {
   for (const key of ['home', 'title', 'channels']) void client.invalidateQueries({ queryKey: [key] })
+}
+
+/** Puts the platforms in this order for this person. */
+export async function orderPlatforms(profile: number, order: Platform[]) {
+  const all = { queryKey: ['platforms', profile] }
+  await client.cancelQueries(all)
+  client.setQueryData(queries.platforms(profile).queryKey, order)
+  await api.PUT('/api/platforms', { body: { profile, order: order.map((p) => p.id) } }).catch(() => undefined)
+  void client.invalidateQueries(all)
 }
 
 export async function setFavourite(profile: number, id: string, keep: boolean) {

@@ -193,3 +193,29 @@ words = ["ENTERTAINMENT", "DIVERTISSEMENT", "UNTERHALTUNG", "INTRATTENIMENTO", "
 [[topic]]
 id = "general"
 words = ["GENERAL", "GENERALISTE", "GENERALISTES", "GENERALES", "TNT", "NATIONAL", "NATIONALES", "VOLLPROGRAMM", "=FRANCE", "=BELGIQUE", "=SUISSE", "=UNITED KINGDOM", "=UK", "=USA", "=CANADA", "=DEUTSCHLAND", "=GERMANY", "=ESPANA", "=SPAIN", "=ITALIA", "=ITALY", "=PORTUGAL", "=NEDERLAND", "=POLSKA", "=TURKIYE"]
+
+# Markets that the metadata service knows under another code. For a language area,
+# a large country that has its platforms.
+[regions]
+uk = "GB"
+en = "US"
+latam = "MX"
+ar = "AE"
+af = "ZA"
+exyu = "HR"
+
+# Streaming platforms, as the metadata service calls them.
+[platforms]
+# Anywhere in a name: shops that sell one film at a time, and players of the others.
+ignored = ["STORE", "VOD", "JUSTWATCH TV", "AMAZON VIDEO", "GOOGLE PLAY MOVIES", "YOUTUBE", "RAKUTEN TV", "PLEX", "VIVA BY VIDEOFUTUR", "PREMIERE MAX", "SFR PLAY", "PATHE HOME", "MOLOTOV TV", "FUBOTV", "PHILO", "SONY PICTURES CORE", "SLING TV", "DIRECTV", "SPECTRUM ON DEMAND", "XFINITY X1", "FANDANGO AT HOME", "HOOPLA"]
+# After a name: another way to pay for the same platform.
+variants = ["AMAZON CHANNEL", "APPLE TV CHANNEL", "ROKU PREMIUM CHANNEL", "STANDARD WITH ADS", "FREE WITH ADS", "BASIC WITH ADS", "WITH ADS", "PREMIUM", "PREMIUM PLUS", "ESSENTIAL", "KIDS", "SERIES"]
+# As people call them.
+[platforms.names]
+"Prime Video" = ["AMAZON PRIME VIDEO"]
+"Disney+" = ["DISNEY PLUS"]
+"Paramount+" = ["PARAMOUNT PLUS"]
+"M6+" = ["M6 PLUS", "M6PLUS"]
+"ADN" = ["ANIMATION DIGITAL NETWORK", "ANIME DIGITAL NETWORK"]
+"Peacock" = ["PEACOCK PREMIUM"]
+"AMC+" = ["AMC PLUS"]

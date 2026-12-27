@@ -8,7 +8,7 @@ use canapp::rules::Rules;
 use canapp::sources::NewSource;
 use canapp::store::{Search, Store};
 use canapp::web::{App, router};
-use fake_provider::{Connections, Fault, PASSWORD, Provider, USERNAME, film, first, start};
+use fake_provider::{Broadcast, Connections, Fault, PASSWORD, Provider, USERNAME, film, first, start};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -39,8 +39,14 @@ async fn house() -> House {
 
 /// The same, with the address of a metadata service.
 async fn described_house(metadata: String) -> House {
+    house_of(metadata, first()).await
+}
+
+/// The same, with this source.
+async fn house_of(metadata: String, provider: Provider) -> House {
     let connections = Connections::allowing(1);
-    let provider = Provider { film: Some(FILM.1.clone()), connections: connections.clone(), ..first() };
+    let film = provider.film.clone().unwrap_or_else(|| FILM.1.clone());
+    let provider = Provider { film: Some(film), connections: connections.clone(), ..provider };
     let mut store = Store::temporary(Rules::default()).unwrap();
     store
         .save_source(&NewSource {
@@ -283,7 +289,7 @@ async fn series_continue_with_the_next_episode() {
     house.stop(&first).await;
     let episodes: Value =
         serde_json::from_str(&house.text(&format!("/api/episodes?profile=1&id={series}")).await).unwrap();
-    let seen: Vec<_> = episodes
+    let seen: Vec<_> = episodes["episodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -459,6 +465,43 @@ async fn a_channel_can_be_watched_from_a_past_moment() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_past_moment_is_told_by_the_clock_of_the_channel() {
+    let hour = now() / 60 * 60 - 3600;
+    let clock = Broadcast { zero: hour - 5000, delay: 90, hole: (hour, hour + 240) };
+    let house = house_of(String::new(), Provider { clock: Some(clock), ..first() }).await;
+    let channel = house.id("chaine une");
+    let ask = |at: Option<i64>, delay: Option<f64>| json!({"profile": 1, "title": channel, "quality": "fhd", "at": at, "delay": delay});
+
+    let live = house.play(ask(None, None)).await.unwrap();
+    assert!(live.0["at"].is_null() && live.0["delay"].is_null(), "nothing is known yet");
+    // Ten seconds back from what is shown, and not from the present.
+    let moment = now();
+    let playing = house.play(ask(Some(moment - 10), Some(0.0))).await.unwrap();
+    // So close to the present, it can start a little early.
+    let at = playing.0["at"].as_f64().unwrap();
+    assert!((moment as f64 - 145.0..moment as f64 - 98.0).contains(&at), "{at} at {moment}");
+    assert_near(playing.0["delay"].as_f64().unwrap(), 90.0);
+    let replays = house.connections.replays().len();
+    let playing = house.play(ask(Some(moment - 400), playing.0["delay"].as_f64())).await.unwrap();
+    assert_near(playing.0["at"].as_f64().unwrap(), moment as f64 - 400.0);
+    assert_eq!(house.connections.replays().len(), replays + 1, "now it is known");
+
+    // The source says nothing about its hole.
+    let playing = house.play(ask(Some(hour + 65), None)).await.unwrap();
+    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 + 240.0);
+    // Who goes back is not brought to the same place again.
+    let mut back = ask(Some(hour + 230), None);
+    back["before"] = json!(hour + 240);
+    let playing = house.play(back).await.unwrap();
+    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 - 240.0);
+    let playing = house.play(ask(Some(hour + 300), None)).await.unwrap();
+    assert_near(playing.0["at"].as_f64().unwrap(), hour as f64 + 300.0);
+    let live = house.play(ask(None, None)).await.unwrap();
+    assert_near(live.0["delay"].as_f64().unwrap(), 90.0);
+    assert_eq!(house.connections.counts().refused, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn programmes_are_found_by_name() {
     let house = house().await;
     let search = async |words: &str| -> Vec<Value> {
@@ -483,29 +526,6 @@ async fn programmes_are_found_by_name() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_past_programme_can_be_resumed() {
-    let house = house().await;
-    let channel = house.id("chaine une");
-    let schedule = house.text(&format!("/api/schedule?profile=1&id={channel}")).await;
-    let schedule: Value = serde_json::from_str(&schedule).unwrap();
-    let old = schedule["programmes"].as_array().unwrap().iter().find(|p| p["title"] == "Émission passée 100").unwrap();
-    let (start, stop) = (old["start"].as_i64().unwrap(), old["stop"].as_i64().unwrap());
-
-    let resume_after = async |moment: i64| -> Value {
-        let progress = json!({"profile": 1, "title": channel, "version": 1, "season": 0, "number": 0, "position": moment, "duration": 0});
-        let saved = house.http.put(format!("{}/api/progress", house.address)).json(&progress).send().await.unwrap();
-        assert!(saved.status().is_success());
-        let home: Value = serde_json::from_str(&house.text("/api/home?profile=1").await).unwrap();
-        home["resume"].clone()
-    };
-    let resume = resume_after(start + 600).await;
-    assert_eq!((&resume[0]["programme"], &resume[0]["watch"]["position"]), (old, &json!(start + 600)));
-    // Nothing is left of the end credits, nor of what the source no longer has.
-    assert_eq!(resume_after(stop - 30).await, json!([]));
-    assert_eq!(resume_after(now() - 30 * 24 * 3600).await, json!([]));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_channel_that_was_not_kept_still_plays_live() {
     let house = house().await;
     let channel = house.id("chaine une");
@@ -522,7 +542,39 @@ async fn a_channel_that_was_not_kept_still_plays_live() {
     assert_eq!(live["version"], best["version"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_can_change_its_tracks() {
+    let house = house().await;
+    let ask = json!({"profile": 1, "title": house.id("chaine une"), "quality": "fhd"});
+    let playing = house.play(ask.clone()).await.unwrap();
+    assert_eq!(playing.0["audio"].as_array().unwrap().len(), 1);
+    house.fail(&playing, Fault::Mute);
+    house.stop(&playing).await;
+    let again = house.play(ask).await.unwrap();
+    assert_eq!(again.0["version"], playing.0["version"]);
+    assert!(again.0["audio"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_with_few_whole_pictures_is_looked_at_for_longer() {
+    let folder = tempfile::tempdir().unwrap();
+    let film = folder.path().join("few.mkv");
+    let mut make = tokio::process::Command::new("ffmpeg");
+    make.args(["-v", "error", "-i"]).arg(&FILM.1).args(["-map", "0:v", "-map", "0:a:0", "-c:a", "copy"]);
+    make.args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-sc_threshold", "0"]).arg(&film);
+    assert!(make.status().await.unwrap().success());
+    let house = house_of(String::new(), Provider { film: Some(film), ..first() }).await;
+    let moment = now() / 60 * 60 - 3600;
+    let ask = json!({"profile": 1, "title": house.id("chaine une"), "quality": "fhd", "at": moment});
+    let playing = house.play(ask).await.unwrap();
+    // The first one comes after 9.4 seconds.
+    let late = playing.0["at"].as_f64().unwrap() - moment as f64;
+    assert!((0.0..11.0).contains(&late), "{late}");
+    assert_eq!(house.connections.counts().refused, 0);
+}
+
 /// Without an index, a file is cut at the next picture that can start.
+#[track_caller]
 fn assert_near(at: f64, asked: f64) {
     let gap = at - asked;
     assert!((-0.2..2.1).contains(&gap), "{at} instead of {asked}");

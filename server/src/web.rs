@@ -1,12 +1,13 @@
 //! The HTTP API used by the apps, and the web app itself.
 
 use crate::accounts::{Account, AccountCard, AccountKind, Hashed};
-use crate::browse::{Channel, EpisodeCard, Group, Home, Page, Schedule, Showing};
+use crate::browse::{Channel, Episodes, Group, Home, Page, Schedule, Showing};
 use crate::catalogue::Shared;
 use crate::door::{Code, Device, Door, DoorView, Entrance, Password, Refused, SignIn, TypedCode, Visitor};
 use crate::entry::{Kind, Programme};
 use crate::metadata::{Metadata, MetadataState, NewMetadata};
 use crate::people::{NewProfile, Profile, Watch};
+use crate::platforms::Platform;
 use crate::play::{self, Players, Playing, Refusal};
 use crate::refresh::Refresher;
 use crate::sources::{NewSource, Source};
@@ -110,8 +111,10 @@ personal!(
     Query<ProfileQuery>,
     Query<TitleQuery>,
     Query<SearchQuery>,
+    Json<PlatformOrder>,
     Query<ProgrammesQuery>,
-    Query<GenresQuery>,
+    Query<KindQuery>,
+    Query<PlatformsQuery>,
     Query<ChannelsQuery>,
     Query<EveningQuery>,
     Json<Progress>,
@@ -150,9 +153,16 @@ struct TitleQuery {
 
 /// Everything on the first screen.
 #[utoipa::path(get, path = "/api/home", params(ProfileQuery), responses((status = 200, body = Home)))]
-async fn home(Mine(view, Query(q)): Mine<Query<ProfileQuery>>) -> Answer<Home> {
-    Ok(Json(view.read().home(q.profile)?))
+async fn home(State(app): State<App>, Mine(view, Query(q)): Mine<Query<ProfileQuery>>) -> Answer<Home> {
+    let home = view.read().home(q.profile)?;
+    // The series they will most likely open: their new episodes are ready then.
+    for r in home.resume.iter().take(READY).filter(|r| r.title.kind == Kind::Series) {
+        app.refresher.ask_about(view.viewer, &r.title.id)?;
+    }
+    Ok(Json(home))
 }
+
+const READY: usize = 6;
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -163,6 +173,8 @@ struct SearchQuery {
     q: String,
     kind: Option<Kind>,
     genre: Option<String>,
+    /// `Platform::id`.
+    platform: Option<u32>,
     #[serde(default)]
     sort: Sort,
     /// Only event channels, or only the others.
@@ -178,10 +190,14 @@ const MAX_PAGE: usize = 200;
 /// Films, series and channels, by name or genre.
 #[utoipa::path(get, path = "/api/search", params(SearchQuery), responses((status = 200, body = [Title])))]
 async fn search(Mine(view, Query(q)): Mine<Query<SearchQuery>>) -> Answer<Vec<Title>> {
-    Ok(Json(view.read().search(Search {
+    let store = view.read();
+    let region = store.region_of(q.profile)?;
+    Ok(Json(store.search(Search {
         text: &q.q,
         kind: q.kind,
         genre: q.genre.as_deref(),
+        platform: q.platform,
+        region: Some(&region),
         sort: q.sort,
         event: q.event,
         home: q.home.as_deref(),
@@ -206,15 +222,46 @@ async fn search_programmes(Mine(view, Query(q)): Mine<Query<ProgrammesQuery>>) -
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-struct GenresQuery {
+struct KindQuery {
     profile: i64,
     kind: Kind,
 }
 
 /// The genres of films or series, largest first.
-#[utoipa::path(get, path = "/api/genres", params(GenresQuery), responses((status = 200, body = [Group])))]
-async fn genres(Mine(view, Query(q)): Mine<Query<GenresQuery>>) -> Answer<Vec<Group>> {
+#[utoipa::path(get, path = "/api/genres", params(KindQuery), responses((status = 200, body = [Group])))]
+async fn genres(Mine(view, Query(q)): Mine<Query<KindQuery>>) -> Answer<Vec<Group>> {
     Ok(Json(view.read().genres(q.kind)?))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct PlatformsQuery {
+    profile: i64,
+    /// Only those that offer films, or series.
+    kind: Option<Kind>,
+}
+
+/// The streaming platforms of this person's country, in their order.
+#[utoipa::path(get, path = "/api/platforms", params(PlatformsQuery), responses((status = 200, body = [Platform])))]
+async fn platforms(Mine(view, Query(q)): Mine<Query<PlatformsQuery>>) -> Answer<Vec<Platform>> {
+    Ok(Json(view.read().platforms(q.profile, q.kind)?))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct PlatformOrder {
+    profile: i64,
+    /// Numbers of platforms. Those left out come after.
+    order: Vec<u32>,
+}
+
+/// Puts the platforms in the order this person likes.
+#[utoipa::path(put, path = "/api/platforms", request_body = PlatformOrder, responses((status = 204)))]
+async fn order_platforms(
+    State(app): State<App>,
+    Mine(_, Json(p)): Mine<Json<PlatformOrder>>,
+) -> Result<StatusCode, Failure> {
+    app.store.write(move |store| store.order_platforms(p.profile, &p.order)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Every known country, those with the most channels first.
@@ -228,28 +275,47 @@ async fn markets(State(app): State<App>, Extension(visitor): Extension<Visitor>)
 #[utoipa::path(get, path = "/api/title", params(TitleQuery), responses((status = 200, body = Page), (status = 404)))]
 async fn title(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Result<Response, Failure> {
     app.metadata.ask_about(&q.id).await;
+    app.refresher.ask_about(view.viewer, &q.id)?;
+    // Before reading the page, or an answer between the two would be missed.
+    let complete = !app.refresher.is_asking(view.viewer, &q.id, true)?;
     let page = view.read().page(q.profile, &q.id)?;
-    let Some(page) = page else { return Ok(StatusCode::NOT_FOUND.into_response()) };
-    if page.title.kind == Kind::Movie && page.details.plot.is_none() {
-        // Without an answer, the page is less rich but still useful.
-        if let Err(e) = app.refresher.ask_about(view.viewer, &q.id).await {
-            eprintln!("asking about {}: {e:#}", q.id);
-        }
-        return Ok(Json(view.read().page(q.profile, &q.id)?).into_response());
-    }
-    Ok(Json(page).into_response())
+    Ok(match page {
+        Some(page) => Json(Page { complete, ..page }).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
 }
 
-/// The episodes of a series.
-#[utoipa::path(get, path = "/api/episodes", params(TitleQuery), responses((status = 200, body = [EpisodeCard])))]
-async fn episodes(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Answer<Vec<EpisodeCard>> {
-    let asked = app.refresher.ask_about(view.viewer, &q.id).await;
-    app.metadata.ask_about_episodes(&q.id).await;
-    let known = view.read().episodes(&q.id)?;
-    match asked {
-        Err(e) if known.is_empty() => Err(Failure(e)),
-        _ => Ok(Json(known)),
+/// Films or series like this one.
+#[utoipa::path(get, path = "/api/similar", params(TitleQuery), responses((status = 200, body = [Title])))]
+async fn similar(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Answer<Vec<Title>> {
+    app.metadata.ask_what_is_like(&q.id).await;
+    Ok(Json(view.read().similar(&q.id)?))
+}
+
+/// The episodes of a series: at first those there should be, then those that the
+/// sources have.
+#[utoipa::path(get, path = "/api/episodes", params(TitleQuery), responses((status = 200, body = Episodes)))]
+async fn episodes(State(app): State<App>, Mine(view, Query(q)): Mine<Query<TitleQuery>>) -> Answer<Episodes> {
+    app.refresher.ask_about(view.viewer, &q.id)?;
+    let expected = async {
+        app.metadata.ask_about_episodes(&q.id).await;
+        if view.read().episodes(&q.id, true)?.is_empty() {
+            std::future::pending::<()>().await;
+        }
+        anyhow::Ok(())
+    };
+    // The metadata service is quicker than most sources.
+    tokio::select! {
+        biased;
+        answered = app.refresher.first_answer(view.viewer, &q.id) => {
+            answered?;
+            app.metadata.ask_about_episodes(&q.id).await;
+        }
+        found = expected => found?,
     }
+    let complete = !app.refresher.is_asking(view.viewer, &q.id, true)?;
+    let episodes = view.read().episodes(&q.id, !complete)?;
+    Ok(Json(Episodes { episodes, complete }))
 }
 
 /// The picture of a title, fetched for the app. Logos often come from
@@ -340,6 +406,7 @@ async fn add_profile(
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
     let added = app.store.write(move |store| store.add_profile(visitor.account.id, &p)).await?;
+    app.metadata.wake();
     Ok(added.map_or_else(|| StatusCode::CONFLICT.into_response(), |p| Json(p).into_response()))
 }
 
@@ -355,6 +422,8 @@ async fn change_profile(
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
     let changed = app.store.write(move |store| store.change_profile(visitor.account.id, id, &p)).await?;
+    // Perhaps another country, with other platforms.
+    app.metadata.wake();
     Ok(changed.map_or_else(|| StatusCode::NOT_FOUND.into_response(), |p| Json(p).into_response()))
 }
 
@@ -429,10 +498,17 @@ async fn remove_pin(
     Ok(done(app.store.write(move |store| store.set_pin(visitor.account.id, id, None)).await?))
 }
 
+/// What someone starts or keeps says what else they may like.
+fn learn_from(app: App, title_id: String) {
+    tokio::spawn(async move { app.metadata.ask_what_is_like(&title_id).await });
+}
+
 /// Keeps a title for later, or a channel at the front.
 #[utoipa::path(put, path = "/api/favourite", params(TitleQuery), responses((status = 204)))]
 async fn keep(State(app): State<App>, Mine(_, Query(q)): Mine<Query<TitleQuery>>) -> Result<StatusCode, Failure> {
+    let id = q.id.clone();
     app.store.write(move |store| store.set_favourite(q.profile, &q.id, true)).await?;
+    learn_from(app, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -454,7 +530,9 @@ struct Progress {
 /// Remembers how far someone got.
 #[utoipa::path(put, path = "/api/progress", request_body = Progress, responses((status = 204)))]
 async fn progress(State(app): State<App>, Mine(_, Json(p)): Mine<Json<Progress>>) -> Result<StatusCode, Failure> {
+    let id = p.title.clone();
     app.store.write(move |store| store.save_watch(p.profile, &p.title, p.version, p.watch)).await?;
+    learn_from(app, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -757,8 +835,10 @@ fn inside() -> OpenApiRouter<App> {
         .routes(routes!(search))
         .routes(routes!(search_programmes))
         .routes(routes!(genres))
+        .routes(routes!(platforms, order_platforms))
         .routes(routes!(markets))
         .routes(routes!(title))
+        .routes(routes!(similar))
         .routes(routes!(episodes))
         .routes(routes!(picture))
         .routes(routes!(channels))

@@ -2,7 +2,8 @@
 //! browsers understand. The picture is never converted, only the sound, so a
 //! small computer is enough.
 
-use crate::rules::{Purpose, Rules};
+use crate::entry::Technical;
+use crate::rules::{Hdr, Purpose, Rules};
 use crate::store::now;
 use crate::text;
 use crate::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
@@ -21,6 +22,7 @@ pub struct Media {
     pub audio: Vec<Track>,
     pub subtitles: Vec<Track>,
     pub duration: Option<u32>,
+    pub technical: Technical,
 }
 
 #[derive(Clone, Copy)]
@@ -34,8 +36,9 @@ pub enum Start {
 
 impl Start {
     /// How much of the stream to study, if not as much as usual.
-    fn look(self) -> Option<[&'static str; 4]> {
+    fn look(self, longer: bool) -> Option<[&'static str; 4]> {
         match self {
+            Start::Live | Start::Past(_) if longer => Some(LOOK_LONGER),
             Start::Live => Some(LOOK_BRIEFLY),
             Start::Past(_) => Some(LOOK_FOR_A_PICTURE),
             Start::Film(_) => None,
@@ -104,6 +107,8 @@ const LOOK_BRIEFLY: [&str; 4] = ["-analyzeduration", "700000", "-probesize", "20
 /// A recording is cut anywhere, and nothing is known before its first whole
 /// picture, seconds later. Unlike a channel, it comes faster than it is watched.
 const LOOK_FOR_A_PICTURE: [&str; 4] = ["-analyzeduration", "5000000", "-probesize", "15000000"];
+/// Some channels only send a whole picture every ten seconds.
+const LOOK_LONGER: [&str; 4] = ["-analyzeduration", "13000000", "-probesize", "50000000"];
 const SEGMENT_SECONDS: u32 = 2;
 /// How far back a channel can be rewound.
 const REWIND_SECONDS: u32 = 30 * 60;
@@ -153,8 +158,20 @@ fn language(code: &str) -> Option<String> {
     CODES.iter().find(|(two, three)| *two == code || three.contains(&code.as_str())).map(|(two, _)| (*two).to_owned())
 }
 
+/// No whole picture came, so it could not be started.
+#[derive(Debug)]
+pub struct NoPicture;
+
+impl std::fmt::Display for NoPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the stream ended before it started")
+    }
+}
+
+impl std::error::Error for NoPicture {}
+
 /// Asks ffprobe what a file contains.
-pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Rules) -> Result<Media> {
+pub async fn look_at(address: &str, start: Start, longer: bool, patience: Duration, rules: &Rules) -> Result<Media> {
     #[derive(Deserialize)]
     struct Report {
         streams: Vec<Found>,
@@ -163,12 +180,22 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     #[derive(Deserialize)]
     struct Format {
         duration: Option<String>,
+        bit_rate: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Extra {
+        #[serde(rename = "side_data_type")]
+        name: Option<String>,
     }
     #[derive(Deserialize)]
     struct Found {
         index: usize,
         codec_type: String,
         codec_name: Option<String>,
+        width: Option<u32>,
+        color_transfer: Option<String>,
+        #[serde(default)]
+        side_data_list: Vec<Extra>,
         channels: Option<u8>,
         #[serde(default)]
         tags: HashMap<String, String>,
@@ -177,7 +204,7 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     }
     let mut command = Command::new("ffprobe");
     command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]);
-    if let Some(look) = start.look() {
+    if let Some(look) = start.look(longer) {
         command.args(look).args(["-seekable", "0"]);
     }
     command.arg(address).stdin(Stdio::null()).kill_on_drop(true);
@@ -237,23 +264,53 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     let picture = report.streams.iter().find_map(|f| match f.codec_name.as_deref() {
         // Cover pictures.
         Some("mjpeg" | "png" | "bmp" | "gif") => None,
-        Some(codec) if f.codec_type == "video" => Some((f.index, codec.to_owned())),
+        Some(codec) if f.codec_type == "video" => Some((f, codec.to_owned())),
         _ => None,
     });
-    let Some((video, codec)) = picture else { bail!("no picture in there") };
+    let Some((picture, codec)) = picture else { bail!("no picture in there") };
+    // The size comes with the first whole one.
+    if picture.width.is_none_or(|w| w == 0) && !matches!(start, Start::Film(_)) {
+        return Err(NoPicture.into());
+    }
     let duration = report.format.as_ref().and_then(|f| f.duration.as_ref()?.parse::<f64>().ok());
     let duration = duration.filter(|_| matches!(start, Start::Film(_))).map(|d| d as u32);
+    let audio = tidy_audio(tracks("audio", &[]), duration);
+    let dolby = picture.side_data_list.iter().any(|d| d.name.as_ref().is_some_and(|n| n.starts_with("DOVI")));
+    // The sound with the most channels, as a person would describe the film.
+    let sound =
+        report.streams.iter().filter(|f| f.codec_type == "audio").max_by_key(|f| (f.channels, usize::MAX - f.index));
+    let mut languages: Vec<String> = Vec::new();
+    for track in audio.iter().filter(|t| t.purpose == Purpose::Everything) {
+        languages.extend(track.language.clone().filter(|l| !languages.contains(l)));
+    }
+    let technical = Technical {
+        width: picture.width,
+        video_codec: Some(codec.clone()),
+        hdr: if dolby { Some(Hdr::DolbyVision) } else { picture.color_transfer.as_deref().and_then(Hdr::stored_as) },
+        audio_codec: sound.and_then(|f| f.codec_name.clone()),
+        audio_channels: sound.and_then(|f| f.channels),
+        kbps: report.format.as_ref().and_then(|f| Some(f.bit_rate.as_ref()?.parse::<u32>().ok()? / 1000)),
+        languages,
+    };
     Ok(Media {
-        video,
+        video: picture.index,
         codec,
-        audio: tidy_audio(tracks("audio", &[]), duration),
+        audio,
+        technical,
         // The others are images, which only a conversion of the picture shows.
         subtitles: tidy_subtitles(tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]), duration),
         duration,
     })
 }
 
-pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize>, folder: &Path) -> Command {
+pub fn repackage(
+    address: &str,
+    start: Start,
+    longer: bool,
+    media: &Media,
+    audio: Option<usize>,
+    folder: &Path,
+) -> Command {
     let mut c = Command::new("ffmpeg");
     // Joining a channel in the middle of a picture always gives errors.
     let tell = if let Start::Film(_) = start { "error" } else { "fatal" };
@@ -277,13 +334,14 @@ pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize
     // read for a minute.
     let mut skip = Vec::new();
     match start {
-        Start::Live => c.args(["-reconnect_at_eof", "1"]).args(LOOK_BRIEFLY),
+        Start::Live => c.args(["-reconnect_at_eof", "1"]),
         Start::Past(cut) => {
             skip = vec!["-ss".to_owned(), cut.skip.to_string()];
-            c.args(film_times).args(LOOK_FOR_A_PICTURE).args(["-seekable", "0"])
+            c.args(film_times).args(["-seekable", "0"])
         }
         Start::Film(at) => c.args(film_times).args(["-noaccurate_seek", "-ss", &at.to_string()]),
     };
+    c.args(start.look(longer).into_iter().flatten());
     let live = matches!(start, Start::Live);
     c.args(["-i", address, "-map", &format!("0:{}", media.video)]);
     if let Some(audio) = audio {

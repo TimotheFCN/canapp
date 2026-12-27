@@ -103,6 +103,9 @@ pub struct Episode {
     pub plot: Option<String>,
     pub minutes: Option<u16>,
     pub image: Option<String>,
+    /// The day it was first shown: "2026-12-24".
+    #[serde(default)]
+    pub aired: Option<String>,
 }
 
 /// The service does not accept the token.
@@ -255,6 +258,43 @@ struct Hit {
     id: u32,
     #[serde(alias = "first_air_date")]
     release_date: Option<String>,
+    #[serde(default)]
+    popularity: f64,
+}
+
+#[derive(Deserialize)]
+struct Shelf {
+    results: Vec<Hit>,
+    #[serde(default)]
+    total_pages: u32,
+}
+
+/// A streaming platform, or one of the ways to pay for it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Provider {
+    #[serde(rename = "provider_id")]
+    pub id: u32,
+    #[serde(rename = "provider_name")]
+    pub name: String,
+    #[serde(rename = "logo_path")]
+    pub logo: Option<String>,
+    /// Its place among those of each country, the best known first.
+    #[serde(default, rename = "display_priorities")]
+    pub places: HashMap<String, u32>,
+}
+
+#[derive(Deserialize)]
+struct Providers {
+    results: Vec<Provider>,
+}
+
+/// One page of what a platform offers, the most popular first.
+pub struct Offers {
+    pub ids: Vec<u32>,
+    /// Of all these together.
+    pub popularity: f64,
+    /// There are no more pages than this.
+    pub pages: u32,
 }
 
 #[derive(Deserialize)]
@@ -270,6 +310,7 @@ struct SeasonEpisode {
     overview: Option<String>,
     runtime: Option<u16>,
     still_path: Option<String>,
+    air_date: Option<String>,
 }
 
 fn filled(s: Option<String>) -> Option<String> {
@@ -431,6 +472,65 @@ impl Client {
         Ok(results.iter().filter(near).map(|r| r.id).take(4).collect())
     }
 
+    /// The first of a list, which comes in pages of twenty.
+    async fn listed(&self, path: &str, pages: u32) -> Result<Vec<u32>> {
+        let mut ids = Vec::new();
+        for page in 1..=pages {
+            let shelf: Option<Shelf> = self.ask(path, &[("page", &page.to_string())]).await?;
+            let Some(shelf) = shelf else { break };
+            ids.extend(shelf.results.iter().map(|h| h.id));
+            if page >= shelf.total_pages {
+                break;
+            }
+        }
+        Ok(ids)
+    }
+
+    /// What people look at this week.
+    pub async fn popular(&self, kind: Kind) -> Result<Vec<u32>> {
+        self.listed(&format!("trending/{}/week", folder(kind)?), 6).await
+    }
+
+    /// What those who liked this title also liked.
+    pub async fn liked_with(&self, kind: Kind, id: u32) -> Result<Vec<u32>> {
+        self.listed(&format!("{}/{id}/recommendations", folder(kind)?), 2).await
+    }
+
+    /// The streaming platforms of a country, those they show first at the front.
+    pub async fn providers(&self, region: &str) -> Result<Vec<Provider>> {
+        let mut all: Vec<Provider> = Vec::new();
+        for kind in [Kind::Movie, Kind::Series] {
+            let path = format!("watch/providers/{}", folder(kind)?);
+            let some: Option<Providers> = self.ask(&path, &[("watch_region", region)]).await?;
+            for p in some.into_iter().flat_map(|s| s.results) {
+                if all.iter().all(|a| a.id != p.id) {
+                    all.push(Provider { logo: picture(p.logo), ..p });
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// What some of them offer with a subscription, or for free.
+    pub async fn offers(&self, kind: Kind, region: &str, providers: &[u32], page: u32) -> Result<Offers> {
+        let providers: Vec<String> = providers.iter().map(u32::to_string).collect();
+        let parameters = [
+            ("watch_region", region),
+            ("with_watch_providers", &providers.join("|")),
+            ("with_watch_monetization_types", "flatrate|free|ads"),
+            ("sort_by", "popularity.desc"),
+            ("page", &page.to_string()),
+        ];
+        let shelf: Option<Shelf> = self.ask(&format!("discover/{}", folder(kind)?), &parameters).await?;
+        let Some(shelf) = shelf else { return Ok(Offers { ids: Vec::new(), popularity: 0.0, pages: 0 }) };
+        Ok(Offers {
+            ids: shelf.results.iter().map(|h| h.id).collect(),
+            popularity: shelf.results.iter().map(|h| h.popularity).sum(),
+            // They refuse to go further.
+            pages: shelf.total_pages.min(500),
+        })
+    }
+
     /// The seasons they have, among those asked for.
     pub async fn seasons(&self, id: u32, seasons: &[u16]) -> Result<Vec<(u16, Vec<Episode>)>> {
         let mut all = Vec::new();
@@ -447,6 +547,7 @@ impl Client {
                     plot: filled(e.overview),
                     minutes: e.runtime.filter(|m| *m > 0),
                     image: picture(e.still_path),
+                    aired: filled(e.air_date),
                 });
                 all.push((*n, episodes.collect()));
             }

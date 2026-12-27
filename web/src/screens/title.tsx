@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Check, Layers, Play, Plus, RotateCcw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { queries, setFavourite, type Episode, type Title, type Version, type Watch } from '../api'
 import { useMe, useSpeech } from '../me'
-import { Card, Choices, Failed, NotFound, Picture, playPath, QUALITY, Row, Sheet, sized } from '../parts'
+import { loadPlayer } from '../player'
+import { Card, Choices, Failed, NotFound, Picture, PlatformLogo, platformPath, playPath, QUALITY, Row, Sheet, sized } from '../parts'
 import type { Speech } from '../i18n'
 import { Facts } from './home'
 
@@ -38,12 +39,14 @@ function OneTitle({ id }: { id: string }) {
   const go = useNavigate()
   const { profile } = useMe()
   const page = useQuery(queries.title(profile.id, id))
+  const similar = useQuery(queries.similar(profile.id, id)).data ?? []
   const known = useKnownTitle(id)
   const [choosing, setChoosing] = useState(false)
+  useEffect(() => void loadPlayer(), [])
   if (page.isError) return page.error.message === '404' ? <NotFound /> : <div className="page"><Failed retry={() => void page.refetch()} /></div>
   const title = page.data?.title ?? known
   if (!title) return <div className="page" />
-  const { details, versions = [], similar = [], favourite = false, watched = [] } = page.data ?? {}
+  const { details, versions = [], platforms = [], complete = false, favourite = false, watched = [] } = page.data ?? {}
   const film = title.kind === 'movie'
   const started = film ? watched.find((w) => w.position > 30 && !finished(w)) : undefined
 
@@ -60,6 +63,7 @@ function OneTitle({ id }: { id: string }) {
         <div className="title-text">
           <h1>{title.name}</h1>
           <Facts of={[title.year, film && details?.minutes ? t.minutes(details.minutes) : null, details?.age != null ? t.age(details.age) : null, ...(details?.genres.slice(0, 3).map(t.Genre) ?? [])]} />
+          <Marks versions={versions} waiting={!complete} />
           <div className="actions">
             {film && (
               <Link to={playPath(id, undefined, started && { at: started.position })} className="button main"><Play fill="currentColor" />{started ? t.resume : t.watch}</Link>
@@ -73,10 +77,16 @@ function OneTitle({ id }: { id: string }) {
           </div>
           {started && <div className="title-progress"><div className="bar"><span style={{ width: `${(started.position / started.duration) * 100}%` }} /></div><span className="quiet">{t.left(t.minutes(Math.ceil((started.duration - started.position) / 60)))}</span></div>}
           {!details ? <div className="skeleton title-plot-waiting" /> : details.plot && <p className="title-plot">{details.plot}</p>}
-          {details && (details.director || details.cast.length > 0) && (
+          {details && (details.director || details.cast.length > 0 || platforms.length > 0) && (
             <dl className="people">
               {details.director && <><dt>{t.directedBy}</dt><dd><Person name={details.director} /></dd></>}
               {details.cast.length > 0 && <><dt>{t.cast}</dt><dd>{details.cast.slice(0, 6).map((name) => <Person key={name} name={name} />)}</dd></>}
+              {platforms.length > 0 && (
+                <>
+                  <dt>{platforms.length > 1 ? t.platforms : t.platform}</dt>
+                  <dd>{platforms.map((p) => <Link key={p.id} to={platformPath(p.id)} viewTransition className="person with-logo"><PlatformLogo platform={p} eager />{p.name}</Link>)}</dd>
+                </>
+              )}
             </dl>
           )}
         </div>
@@ -110,8 +120,8 @@ function NextUp({ id, watched }: { id: string; watched: Watch[] }) {
   const t = useSpeech()
   const { profile } = useMe()
   const episodes = useQuery(queries.episodes(profile.id, id))
-  const next = episodes.data && upNext(episodes.data, watched)
-  if (!next) return episodes.isPending ? <span className="button main" aria-hidden="true" style={{ minWidth: '12rem', opacity: 0.4 }} /> : null
+  const next = episodes.data && upNext(episodes.data.episodes, watched)
+  if (!next) return episodes.isPending || !episodes.data?.complete ? <span className="button main" aria-hidden="true" style={{ minWidth: '12rem', opacity: 0.4 }} /> : null
   const { season, number } = next.episode
   return (
     <Link to={playPath(id, next.episode, { at: next.at })} className="button main">
@@ -126,17 +136,18 @@ function Episodes({ id, watched }: { id: string; watched: Watch[] }) {
   const { profile } = useMe()
   const episodes = useQuery(queries.episodes(profile.id, id))
   const [chosen, setChosen] = useState<number>()
-  if (episodes.isError || episodes.data?.length === 0) return <Failed title={t.noEpisodes} retry={() => void episodes.refetch()} />
-  if (!episodes.data) return <div className="episodes"><div className="skeleton" style={{ height: '8rem' }} /></div>
+  const all = episodes.data?.episodes ?? []
+  if (episodes.isError || (episodes.data?.complete && all.length === 0)) return <Failed title={t.noEpisodes} retry={() => void episodes.refetch()} />
+  if (all.length === 0) return <div className="episodes"><div className="skeleton" style={{ height: '8rem' }} /></div>
   // Extras last.
-  const seasons = [...new Set(episodes.data.map((e) => e.season))].sort((a, b) => (a || 1e6) - (b || 1e6))
-  const season = chosen ?? upNext(episodes.data, watched)?.episode.season ?? seasons[0]!
+  const seasons = [...new Set(all.map((e) => e.season))].sort((a, b) => (a || 1e6) - (b || 1e6))
+  const season = chosen ?? upNext(all, watched)?.episode.season ?? seasons[0]!
   return (
     <section className="episodes" aria-label={t.episodes}>
       <h2>{t.episodes}</h2>
       {seasons.length > 1 && <Choices of={seasons.map((s) => ({ id: String(s), text: t.season(s) }))} value={String(season)} choose={(s) => setChosen(Number(s))} label={t.episodes} />}
       <ol key={season}>
-        {episodes.data.filter((e) => e.season === season).map((e) => {
+        {all.filter((e) => e.season === season).map((e) => {
           const watch = watched.find((w) => w.season === e.season && w.number === e.number)
           return (
             <li key={e.number}>
@@ -160,12 +171,41 @@ function Episodes({ id, watched }: { id: string; watched: Watch[] }) {
   )
 }
 
+const HDR = { 'dolby-vision': 'Dolby Vision', 'hdr10-plus': 'HDR10+', hdr10: 'HDR10' }
+const CODECS: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9', mpeg4: 'MPEG-4', mpeg2video: 'MPEG-2' }
+
+const codec = (v: Version) => v.video_codec && (CODECS[v.video_codec] ?? v.video_codec.toUpperCase())
+const channels = (n: number, t: Speech) => (n > 2 ? `${n - 1}.1` : t.stereo)
+
+/** Those that were not found to be something else. */
+function sureOf(versions: Version[]) {
+  const sure = versions.filter((v) => !v.doubt)
+  return sure.length > 0 ? sure : versions
+}
+
+/** The best picture and sound there is, in the language of the person if possible. */
+function Marks({ versions, waiting }: { versions: Version[]; waiting: boolean }) {
+  const t = useSpeech()
+  const { profile } = useMe()
+  const sure = sureOf(versions)
+  const mine = sure.filter((v) => v.quality && (v.market === profile.market || v.multi_audio))
+  const known = mine.length > 0 ? mine : sure.filter((v) => v.quality)
+  const quality = (Object.keys(QUALITY) as (keyof typeof QUALITY)[]).find((q) => known.some((v) => v.quality === q))
+  if (!quality) return waiting ? <div className="skeleton marks-waiting" /> : null
+  const best = known.filter((v) => v.quality === quality)
+  const hdr = (Object.keys(HDR) as (keyof typeof HDR)[]).find((h) => best.some((v) => v.hdr === h))
+  const sound = Math.max(...best.map((v) => v.audio_channels ?? 0))
+  const marks = [QUALITY[quality], hdr && HDR[hdr], ...new Set(best.map(codec)), sound > 0 && channels(sound, t)].filter(Boolean)
+  return <ul className="marks" aria-label={t.quality}>{marks.map((m) => <li key={String(m)}>{m}</li>)}</ul>
+}
+
 /** `home` and `alone`: what goes without saying. */
 function describe(v: Version, t: Speech, home: string, alone: boolean): { name: string; more: string } {
-  const quality = QUALITY[v.quality ?? 'sd']
-  const colours = v.hdr === 'dolby-vision' ? 'Dolby Vision' : v.hdr ? `HDR, ${t.cinemaColours}` : null
-  const language = v.multi_audio ? t.severalLanguages : v.subtitled ? t.original : v.market && v.market !== home ? t.market(v.market) : null
-  return { name: [quality, colours].filter(Boolean).join(', '), more: [language, !alone && v.source].filter(Boolean).join(', ') }
+  const picture = [v.quality ? QUALITY[v.quality] : t.unknownQuality, v.hdr && HDR[v.hdr]]
+  const heard = v.languages?.length ? v.languages.slice(0, 3).map(t.spoken).join(', ') : null
+  const language = heard ?? (v.multi_audio ? t.severalLanguages : v.subtitled ? t.original : v.market && v.market !== home ? t.market(v.market) : null)
+  const sound = v.audio_channels ? channels(v.audio_channels, t) : null
+  return { name: picture.filter(Boolean).join(', '), more: [language, codec(v), sound, v.kbps && t.rate(v.kbps), !alone && v.source].filter(Boolean).join(', ') }
 }
 
 function Versions({ id, versions, at, close }: { id: string; versions: Version[]; at?: number; close: () => void }) {
@@ -173,12 +213,12 @@ function Versions({ id, versions, at, close }: { id: string; versions: Version[]
   const { profile } = useMe()
   const alone = new Set(versions.map((v) => v.source)).size === 1
   const words = (v: Version) => describe(v, t, profile.market, alone)
-  const sure = versions.filter((v) => !v.doubt)
+  const mine = (v: Version) => Number(v.market === profile.market || v.multi_audio)
+  const sure = sureOf(versions).toSorted((a, b) => mine(b) - mine(a))
   // The same words twice would not help anyone choose.
-  const different = [...Map.groupBy(sure.length > 0 ? sure : versions, (v) => Object.values(words(v)).join()).values()].map((g) => g[0]!)
+  const different = [...Map.groupBy(sure, (v) => Object.values(words(v)).join()).values()].map((g) => g[0]!)
   return (
     <Sheet title={t.chooseVersion} close={close}>
-      <p className="quiet">{t.chooseVersionHint}</p>
       <ul className="options">
         <li><Link to={playPath(id, undefined, { at })} className="option"><span>{t.automatic}</span><span className="quiet">{t.automaticHint}</span></Link></li>
         {different.map((v) => {

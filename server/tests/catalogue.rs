@@ -297,6 +297,6 @@ async fn a_search_finds_what_people_made() {
     metropolis.about = general.about.clone();
     general.about.details.cast = vec!["Une actrice".into()];
     store.learn(&[moon, general, metropolis]).unwrap();
-    let page = store.page(0, &find(&store, "voyage", Kind::Movie)[0].id).unwrap().unwrap();
-    assert_eq!(names(&page.similar)[..2], ["Le Mécano de la Générale", "Metropolis"]);
+    let similar = store.similar(&find(&store, "voyage", Kind::Movie)[0].id).unwrap();
+    assert_eq!(names(&similar)[..2], ["Le Mécano de la Générale", "Metropolis"]);
 }

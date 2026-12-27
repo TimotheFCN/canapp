@@ -1,5 +1,6 @@
 //! What a source gives us, before any interpretation.
 
+use crate::rules::Hdr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
@@ -126,17 +127,16 @@ pub struct Programme {
     pub description: Option<String>,
 }
 
-/// Technical details declared by the source.
+/// What is in a file, as its source declares it or as it was when played.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Technical {
-    #[serde(default)]
     pub width: Option<u32>,
-    #[serde(default)]
     pub video_codec: Option<String>,
-    #[serde(default)]
+    pub hdr: Option<Hdr>,
     pub audio_codec: Option<String>,
-    #[serde(default)]
     pub audio_channels: Option<u8>,
-    #[serde(default)]
     pub kbps: Option<u32>,
+    /// Those of the sound. Only known once it was played.
+    pub languages: Vec<String>,
 }

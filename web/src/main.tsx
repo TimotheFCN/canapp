@@ -13,6 +13,8 @@ import { ChannelPage } from './screens/channel'
 import { Browse } from './screens/browse'
 import { Home } from './screens/home'
 import { Live } from './screens/live'
+import { PlatformPage } from './screens/platform'
+import { loadPlayer } from './player'
 import { NotFound, Oops } from './parts'
 import { Search } from './screens/search'
 import { Settings } from './screens/settings'
@@ -33,13 +35,13 @@ const router = createBrowserRouter([
           { path: '/series', element: <Browse key="series" kind="series" /> },
           { path: '/search', element: <Search /> },
           { path: '/title/:id', element: <TitlePage /> },
+          { path: '/platform/:id', element: <PlatformPage /> },
           { path: '/settings', element: <Settings /> },
           { path: '/admin', element: <Administration /> },
           { path: '*', element: <NotFound /> },
         ],
       },
-      // The player is as large as all the rest together.
-      { path: '/play/:id', lazy: async () => ({ Component: (await import('./player/player')).Player }) },
+      { path: '/play/:id', lazy: async () => ({ Component: (await loadPlayer()).Player }) },
     ],
   },
 ])

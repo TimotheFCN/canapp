@@ -2,8 +2,8 @@ import { ChevronLeft, ChevronRight, CloudOff, Eye, EyeOff, X } from 'lucide-reac
 import { motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useViewTransitionState } from 'react-router'
-import type { NewProfile, Title } from './api'
-import { useSpeech } from './me'
+import { expectTitle, type NewProfile, type Platform, type Title } from './api'
+import { useMe, useSpeech } from './me'
 
 /** Large pictures come from a service that offers several sizes. */
 export function sized(url: string | null | undefined, size: 'w342' | 'w500' | 'w780' | 'w1280'): string | undefined {
@@ -54,10 +54,11 @@ export function playPath(id: string, episode?: { season: number; number: number 
 
 /** A film or series. Its poster travels to its page and back. */
 export function Card({ title }: { title: Title }) {
+  const { profile } = useMe()
   const to = titlePath(title.id)
   const travelling = useViewTransitionState(to)
   return (
-    <Link to={to} viewTransition className="card">
+    <Link to={to} viewTransition className="card" onPointerDown={() => expectTitle(profile.id, title.id)}>
       <Picture src={sized(title.image, 'w342')} className="poster" style={travelling ? { viewTransitionName: 'poster' } : undefined} />
       <span className="card-name" title={title.name}>{title.name}</span>
       {title.year && <span className="card-more">{title.year}</span>}
@@ -70,9 +71,16 @@ export function Logo({ id, name, profile, image }: { id: string; name: string; p
   return <Picture src={src} name={name} className="logo" />
 }
 
+export const platformPath = (id: number) => `/platform/${id}`
+
+/** The square picture that people know a platform by. */
+export function PlatformLogo({ platform, eager }: { platform: Platform; eager?: boolean }) {
+  return <Picture src={platform.logo ?? undefined} name={platform.name} className="platform-logo" eager={eager} />
+}
+
 /** A line of cards that scrolls sideways, with buttons for those who do not
     know that it does. */
-export function Row({ title, to, children, className = '' }: { title: string; to?: string; children: ReactNode; className?: string }) {
+export function Row({ title, to, action, children, className = '' }: { title: string; to?: string; action?: ReactNode; children: ReactNode; className?: string }) {
   const t = useSpeech()
   const list = useRef<HTMLUListElement>(null)
   const [ends, setEnds] = useState({ start: true, end: true })
@@ -95,6 +103,7 @@ export function Row({ title, to, children, className = '' }: { title: string; to
       <div className="row-top">
         <h2 id={heading}>{title}</h2>
         {to && <Link to={to} viewTransition className="see-all">{t.seeAll}</Link>}
+        {action}
       </div>
       <div className="row-frame">
         <ul ref={list} className="row-list">{children}</ul>

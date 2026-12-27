@@ -186,7 +186,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The episodes of a series. */
+        /**
+         * The episodes of a series: at first those there should be, then those that the
+         *     sources have.
+         */
         get: operations["episodes"];
         put?: never;
         post?: never;
@@ -329,6 +332,24 @@ export interface paths {
          */
         get: operations["picture"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/platforms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The streaming platforms of this person's country, in their order. */
+        get: operations["platforms"];
+        /** Puts the platforms in the order this person likes. */
+        put: operations["order_platforms"];
         post?: never;
         delete?: never;
         options?: never;
@@ -500,6 +521,23 @@ export interface paths {
         };
         /** Programmes of the channels, by name. */
         get: operations["search_programmes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Films or series like this one. */
+        get: operations["similar"];
         put?: never;
         post?: never;
         delete?: never;
@@ -714,6 +752,12 @@ export interface components {
             /** Format: int32 */
             season: number;
         };
+        /** @description The episodes of a series. */
+        Episodes: {
+            /** @description See `Page::complete`. */
+            complete: boolean;
+            episodes: components["schemas"]["EpisodeCard"][];
+        };
         /**
          * @description Where a fact comes from, weakest first.
          * @enum {string}
@@ -728,7 +772,10 @@ export interface components {
             id: string;
             titles: number;
         };
-        /** @enum {string} */
+        /**
+         * @description The most precise word last.
+         * @enum {string}
+         */
         Hdr: "hdr10" | "hdr10-plus" | "dolby-vision";
         Home: {
             favourites: components["schemas"]["Title"][];
@@ -798,10 +845,13 @@ export interface components {
             username: string;
         };
         Page: {
+            /** @description Whether the sources said everything they know. Otherwise, ask again soon. */
+            complete: boolean;
             /** @description Here the genres are ours, not the source's words. */
             details: components["schemas"]["Details"];
             favourite: boolean;
-            similar: components["schemas"]["Title"][];
+            /** @description Where it can be seen in this person's country, besides here. */
+            platforms: components["schemas"]["Platform"][];
             title: components["schemas"]["Title"];
             versions: components["schemas"]["Version"][];
             /** @description For a film, at most one. */
@@ -812,6 +862,19 @@ export interface components {
         };
         Pin: {
             pin: string;
+        };
+        Platform: {
+            /** Format: int32 */
+            id: number;
+            /** @description A square picture. */
+            logo?: string | null;
+            name: string;
+        };
+        PlatformOrder: {
+            /** @description Numbers of platforms. Those left out come after. */
+            order: number[];
+            /** Format: int64 */
+            profile: number;
         };
         Playing: {
             /** @description Where the player finds the HLS playlist. */
@@ -825,6 +888,12 @@ export interface components {
             at?: number | null;
             audio: components["schemas"]["Track"][];
             audio_playing?: number | null;
+            /**
+             * Format: double
+             * @description How many seconds late a channel is received live, if that is known. What
+             *     was `now - delay` is on.
+             */
+            delay?: number | null;
             /**
              * Format: int32
              * @description Unknown for a channel.
@@ -911,8 +980,20 @@ export interface components {
             audio?: number | null;
             /** @description Versions that just failed in this player. Similar ones are tried before. */
             avoid?: number[];
+            /**
+             * Format: double
+             * @description Going back on a channel: the moment that was being watched. The answer is
+             *     before it, also when the source kept nothing just before.
+             */
+            before?: number | null;
             /** @description What the device can show: "h264", "hevc", "av1"... */
             codecs: string[];
+            /**
+             * Format: double
+             * @description If `at` was counted back from what a channel shows live: the delay that
+             *     was believed, `Playing::delay` or zero.
+             */
+            delay?: number | null;
             /** Format: int32 */
             number?: number | null;
             /**
@@ -943,14 +1024,12 @@ export interface components {
         };
         /** @description Something to continue. `position` is 0 for the next episode of a series. */
         Resume: {
-            programme?: components["schemas"]["Programme"] | null;
             title: components["schemas"]["Title"];
             watch: components["schemas"]["Watch"];
         };
         Row: {
-            /** @description Without a genre, the row shows the latest titles. */
-            genre?: string | null;
-            kind: components["schemas"]["Kind"];
+            kind?: components["schemas"]["Kind"] | null;
+            theme: components["schemas"]["Theme"];
             titles: components["schemas"]["Title"][];
         };
         Schedule: {
@@ -976,7 +1055,7 @@ export interface components {
             password: string;
         };
         /** @enum {string} */
-        Sort: "name" | "recent";
+        Sort: "name" | "recent" | "popular";
         /** @description Never contains the login. */
         Source: {
             /**
@@ -997,6 +1076,25 @@ export interface components {
             refreshing: boolean;
             /** Format: int32 */
             streams: number;
+        };
+        /** @description What the titles of a row have in common. */
+        Theme: {
+            /** @enum {string} */
+            id: "for-you";
+        } | {
+            /** @enum {string} */
+            id: "because";
+            name: string;
+        } | {
+            /** @enum {string} */
+            id: "popular";
+        } | {
+            /** @enum {string} */
+            id: "new";
+        } | {
+            genre: string;
+            /** @enum {string} */
+            id: "genre";
         };
         /** @description A film, series or channel, as a card shows it. */
         Title: {
@@ -1047,6 +1145,8 @@ export interface components {
             id: number;
             /** Format: int32 */
             kbps?: number | null;
+            /** @description Those of the sound, once it was played. */
+            languages?: string[];
             market?: string | null;
             multi_audio: boolean;
             name: string;
@@ -1058,18 +1158,15 @@ export interface components {
             subtitled: boolean;
             video_codec?: string | null;
         };
-        /** @description How far a profile got. Films and channels are season 0, number 0. */
+        /** @description How far a profile got. Films are season 0, number 0. */
         Watch: {
-            /**
-             * Format: int32
-             * @description Nothing on a channel, which has no end.
-             */
+            /** Format: int32 */
             duration: number;
             /** Format: int32 */
             number: number;
             /**
              * Format: int32
-             * @description Seconds since the beginning; on a channel, the Unix time of the moment.
+             * @description Seconds since the beginning.
              */
             position: number;
             /** Format: int32 */
@@ -1461,7 +1558,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EpisodeCard"][];
+                    "application/json": components["schemas"]["Episodes"];
                 };
             };
         };
@@ -1706,6 +1803,50 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    platforms: {
+        parameters: {
+            query: {
+                profile: number;
+                /** @description Only those that offer films, or series. */
+                kind?: components["schemas"]["Kind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Platform"][];
+                };
+            };
+        };
+    };
+    order_platforms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformOrder"];
+            };
+        };
+        responses: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2049,6 +2190,8 @@ export interface operations {
                 q?: string;
                 kind?: components["schemas"]["Kind"];
                 genre?: string;
+                /** @description `Platform::id`. */
+                platform?: number;
                 sort?: components["schemas"]["Sort"];
                 /** @description Only event channels, or only the others. */
                 event?: boolean;
@@ -2092,6 +2235,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Showing"][];
+                };
+            };
+        };
+    };
+    similar: {
+        parameters: {
+            query: {
+                profile: number;
+                /** @description `Title::id`. */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Title"][];
                 };
             };
         };

@@ -3,9 +3,10 @@ import { CalendarDays, Star, Tv } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { queries, setFavourite, type Channel, type Programme } from '../api'
+import { present } from '../clock'
 import { useMe, useSpeech } from '../me'
 import { channelPath, Choices, Failed, Logo, Message, playPath } from '../parts'
-import { eveningOf, OnAir, ProgrammeSheet, seconds } from '../programme'
+import { eveningOf, OnAir, ProgrammeSheet } from '../programme'
 
 const TOPICS = ['general', 'news', 'sport', 'movies', 'kids', 'animation', 'documentary', 'entertainment', 'music', 'nonstop', 'other']
 
@@ -23,7 +24,7 @@ export function Live() {
   const special = useQuery({ ...queries.channels(profile.id, market, true), enabled: normal.isSuccess })
 
   const [open, setOpen] = useState<{ channel: Channel; programme: Programme }>()
-  const evening = useQuery({ ...queries.evening(profile.id, market, eveningOf(seconds())), enabled: tonight })
+  const evening = useQuery({ ...queries.evening(profile.id, market, eveningOf(present())), enabled: tonight })
 
   const byTopic = useMemo(() => {
     const all = (normal.data ?? []).filter((c) => !tonight || evening.data?.[c.title.id])

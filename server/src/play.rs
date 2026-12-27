@@ -2,16 +2,17 @@
 //! trying another one when it fails.
 
 use crate::catalogue::Shared;
+use crate::clock::{Clock, Clocks};
 use crate::entry::Kind;
 use crate::refresh::Refresher;
-use crate::relay::{Address, Relay, Sent};
+use crate::relay::{Address, Enough, Relay, Sent};
 use crate::rules::{Purpose, Quality};
 use crate::sources::Origin;
 use crate::store::{DAY, Version, Viewer, now};
-use crate::tools::{Cut, END, Media, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage};
+use crate::tools::{Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage};
 use crate::tracks::Track;
 use crate::xtream::{Client, Login};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use rand::distr::{Alphanumeric, SampleString};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,12 @@ pub struct Request {
     /// which is the default. For a channel: a past moment in Unix seconds, or
     /// what is on now.
     pub at: Option<i64>,
+    /// If `at` was counted back from what a channel shows live: the delay that
+    /// was believed, `Playing::delay` or zero.
+    pub delay: Option<f64>,
+    /// Going back on a channel: the moment that was being watched. The answer is
+    /// before it, also when the source kept nothing just before.
+    pub before: Option<f64>,
     /// Chosen by the person; otherwise the best one is.
     pub version: Option<i64>,
     /// One of `Playing::qualities`, chosen by the person. Also used for what is
@@ -67,6 +74,9 @@ pub struct Playing {
     /// before what was asked, where the picture can start. Nothing for a channel
     /// that is watched live.
     pub at: Option<f64>,
+    /// How many seconds late a channel is received live, if that is known. What
+    /// was `now - delay` is on.
+    pub delay: Option<f64>,
     /// Unknown for a channel.
     pub duration: Option<u32>,
     pub quality: Quality,
@@ -109,6 +119,8 @@ struct Stream {
     media: tokio::sync::OnceCell<Option<Media>>,
     /// The source refuses to go on.
     lost: Arc<AtomicBool>,
+    /// The moment of a channel at which it was cut.
+    from: std::sync::OnceLock<f64>,
     /// `Playing::at`, once there is a picture.
     at: tokio::sync::OnceCell<f64>,
     /// The number of the last part a viewer asked for.
@@ -141,6 +153,9 @@ struct State {
     requests: HashMap<String, u64>,
     asked: u64,
     media: HashMap<(i64, String), Media>,
+    /// Channels that need a longer look before a whole picture comes.
+    slow_pictures: HashSet<i64>,
+    clocks: Clocks,
     /// The clocks of the sources, by address.
     zones: HashMap<String, TimeZone>,
     /// When versions failed.
@@ -157,12 +172,19 @@ pub struct Players {
 /// A player asks for something at least every few seconds, even when paused.
 /// Browsers slow hidden pages down to once a minute.
 const GONE_AFTER: Duration = Duration::from_secs(100);
+/// Sources take more than a second for each version of a series.
+const ALL_VERSIONS_WITHIN: Duration = Duration::from_secs(3);
 const START_WITHIN: Duration = Duration::from_secs(25);
 /// The same while there are other versions to try.
 const START_SOON: Duration = Duration::from_secs(12);
 /// The same for a version that failed lately, and for the past of a channel: it
 /// comes at once or was not kept.
 const START_AGAIN: Duration = Duration::from_secs(8);
+/// Recordings usually start within a second.
+const LOOK_WITHIN: Duration = Duration::from_secs(4);
+/// Where to look when nothing was kept, each counted from the one before.
+const MINUTES_FURTHER: [i64; 5] = [1, 2, 4, 8, 16];
+const LATELY: i64 = 15 * 60;
 /// Trying more versions for longer would only make the person wait.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
 const MOST_FAILURES: u32 = 3;
@@ -213,6 +235,20 @@ impl Stream {
         let watched = self.watched.load(Ordering::Relaxed);
         let list = std::fs::read_to_string(self.folder.join(PLAYLIST)).unwrap_or_default();
         parts(&list).filter(|(number, _)| *number > watched).map(|(_, length)| length).sum()
+    }
+
+    /// Two minutes ahead are plenty; the rest of a film may never be watched.
+    fn enough(self: &Arc<Self>) -> Enough {
+        let stream = self.clone();
+        let checked = Mutex::new((Instant::now(), false));
+        Box::new(move || {
+            // Asked for every few kilobytes.
+            let mut checked = checked.lock().unwrap();
+            if !matches!(stream.start, Start::Live) && checked.0.elapsed() > Duration::from_millis(250) {
+                *checked = (Instant::now(), stream.seconds_ahead() >= AHEAD_SECONDS);
+            }
+            checked.1
+        })
     }
 
     /// The playlist for a player, or nothing once there is no more to watch
@@ -302,16 +338,20 @@ impl Players {
         let replaced =
             || self.state.lock().unwrap().requests.get(&request.player).is_some_and(|latest| *latest > number);
         // The page of the series may never have been opened: a bookmark, or a
-        // catalogue made again.
-        let asked = if request.season.is_some() { refresher.ask_about(viewer, &request.title).await } else { Ok(()) };
+        // catalogue made again. All versions are better than one, but not at any
+        // price.
+        if request.season.is_some() {
+            refresher.ask_about(viewer, &request.title)?;
+            refresher.first_answer(viewer, &request.title).await?;
+            refresher.every_answer(viewer, &request.title, ALL_VERSIONS_WITHIN).await?;
+        }
         let (profile, channel, versions, episodes) = {
             let store = self.store.seen_by(viewer);
             let profile = store.profile(request.profile)?.context("no such profile")?;
             let channel = store.title(&request.title)?.is_some_and(|t| t.kind == Kind::Live);
             (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?)
         };
-        if let (Err(e), true) = (asked, episodes.is_empty()) {
-            eprintln!("asking about the episodes of {}: {e:#}", request.title);
+        if request.season.is_some() && episodes.is_empty() {
             return Ok(Err(Refusal::Unreachable));
         }
         let person = &profile.profile;
@@ -392,17 +432,23 @@ impl Players {
                 }
                 _ => (origin.remote_id.clone(), origin.extension.clone()),
             };
-            let address: Address = match start {
+            let address: Box<dyn Fn(Start) -> Address + Send + Sync> = match start {
                 Start::Live | Start::Film(_) => {
                     let url = login.stream(origin.kind, &remote_id, extension.as_deref())?;
-                    Arc::new(move || url.clone())
+                    Box::new(move |_| {
+                        let url = url.clone();
+                        Arc::new(move || url.clone())
+                    })
                 }
                 Start::Past(cut) => match self.zone(login).await {
                     Ok(zone) => {
                         let (login, id) = (login.clone(), remote_id.clone());
-                        let address = move || login.replay(&id, cut.file, cut.minutes(), &zone);
-                        address()?;
-                        Arc::new(move || address().expect("worked before"))
+                        login.replay(&id, cut.file, cut.minutes(), &zone)?;
+                        Box::new(move |start| {
+                            let Start::Past(cut) = start else { unreachable!("a past moment stays one") };
+                            let (login, id, zone) = (login.clone(), id.clone(), zone.clone());
+                            Arc::new(move || login.replay(&id, cut.file, cut.minutes(), &zone).expect("worked before"))
+                        })
                     }
                     Err(e) => {
                         eprintln!("could not play {asked} from {}: {e:#}", origin.source);
@@ -442,6 +488,7 @@ impl Players {
                     START_SOON
                 },
             };
+            let known = self.state.lock().unwrap().media.keys().any(|(id, _)| *id == version.id);
             match self.start(&stream, first, chosen, &person.name).await {
                 Ok(Some(playing)) if replaced() => {
                     self.stop(&playing.id).await;
@@ -453,6 +500,15 @@ impl Players {
                     playing.qualities = like.map(quality).collect::<BTreeSet<_>>().into_iter().rev().collect();
                     let film = playing.duration.filter(|_| origin.kind == Kind::Movie);
                     let id = version.id;
+                    let media = stream.media.get().cloned().flatten();
+                    if let Some(media) = media.filter(|_| origin.kind != Kind::Live) {
+                        let store = self.store.clone();
+                        // Nobody has to wait for this.
+                        tokio::spawn(async move {
+                            let saved = store.write(move |store| store.save_file(id, &media.technical, true)).await;
+                            saved.unwrap_or_else(|e| eprintln!("remembering a file: {e:#}"));
+                        });
+                    }
                     let other = match film {
                         Some(length) => self.store.write(move |store| store.measured(id, length)).await?,
                         None => false,
@@ -466,6 +522,11 @@ impl Players {
                 }
                 Ok(None) => unsupported = true,
                 Err(_) if replaced() => {}
+                // Sources change their channels at any time.
+                Err(e) if e.is::<NoPicture>() && origin.kind == Kind::Live && self.look_again(version.id, known) => {
+                    sure += usize::from(version.doubt.is_none());
+                    versions.push(version);
+                }
                 Err(e) => {
                     eprintln!("could not play {asked} from {}: {e:#}", origin.source);
                     unreachable += 1;
@@ -479,7 +540,8 @@ impl Players {
             if first {
                 self.end(&stream).await;
             }
-            if unreachable == MOST_FAILURES || (unreachable > 0 && began.elapsed() > GIVE_UP_AFTER) {
+            let give_up_after = if past { LOOK_WITHIN * 2 } else { GIVE_UP_AFTER };
+            if unreachable == MOST_FAILURES || (unreachable > 0 && began.elapsed() > give_up_after) {
                 break;
             }
         }
@@ -500,6 +562,14 @@ impl Players {
         } else {
             Refusal::NotPlayable
         }))
+    }
+
+    /// Says whether another look at a channel could help: at its tracks if they
+    /// were `known` before it was started, then a longer one.
+    fn look_again(&self, version: i64, known: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.media.retain(|(id, _), _| *id != version);
+        known || state.slow_pictures.insert(version)
     }
 
     async fn zone(&self, login: &Login) -> Result<TimeZone> {
@@ -541,6 +611,7 @@ impl Players {
             closed: CancellationToken::new(),
             media: tokio::sync::OnceCell::new(),
             lost: Arc::default(),
+            from: std::sync::OnceLock::new(),
             at: tokio::sync::OnceCell::new(),
             watched: AtomicU32::new(0),
         });
@@ -589,12 +660,12 @@ impl Players {
             wait_for_picture(stream, chosen.patience).await?;
             let from = match stream.start {
                 Start::Live => None,
-                Start::Past(cut) => Some(cut.file + cut.skip),
-                Start::Film(_) => Some(0),
+                Start::Past(_) => stream.from.get().copied(),
+                Start::Film(_) => Some(0.0),
             };
             let at = match from {
                 Some(from) => {
-                    let first = async || beginning(&stream.folder).await.map(|t| from as f64 + t);
+                    let first = async || beginning(&stream.folder).await.map(|t| from + t);
                     Some(*stream.at.get_or_try_init(first).await?)
                 }
                 None => None,
@@ -609,6 +680,7 @@ impl Players {
                     id: viewer,
                     version: chosen.version,
                     at,
+                    delay: self.state.lock().unwrap().clocks.delay(chosen.version),
                     duration: media.duration,
                     quality: Quality::Sd,
                     qualities: Vec::new(),
@@ -625,42 +697,105 @@ impl Players {
         }
     }
 
+    /// Finds where to read: the name of the line to the source, its address, and
+    /// where the stream starts in what comes. Sources miss minutes now and then:
+    /// who goes back gets what is before them, and the others what follows.
+    async fn open(&self, stream: &Arc<Stream>, chosen: &Chosen<'_>) -> Result<(String, String, Start)> {
+        let mut start = stream.start;
+        let (mut corrected, mut silent) = (false, 0);
+        let mut further = MINUTES_FURTHER.into_iter();
+        loop {
+            let line = new_id();
+            let sent = match start {
+                Start::Live => Sent::Channel,
+                Start::Past(cut) => Sent::Recording { until: cut.end() },
+                Start::Film(_) => Sent::Film,
+            };
+            let clock: Arc<Mutex<Clock>> = Arc::default();
+            if let Start::Live = start {
+                self.state.lock().unwrap().clocks.goes_live(chosen.version, clock.clone());
+            }
+            let from = (chosen.address)(start);
+            let address = self.relay.open(&line, from, sent, stream.enough(), stream.lost.clone(), clock);
+            let (Start::Past(cut), Some(asked)) = (start, chosen.request.at) else { return Ok((line, address, start)) };
+            let kept = tokio::select! {
+                kept = tokio::time::timeout(LOOK_WITHIN, self.relay.look(&line)) => kept.unwrap_or_else(|_| {
+                    // Some say so, others say nothing.
+                    silent += 1;
+                    anyhow::ensure!(silent < 2, "the source is silent");
+                    Ok(None)
+                }),
+                () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
+            };
+            let kept = match kept {
+                Ok(kept) => kept,
+                Err(e) => {
+                    self.relay.close(&line).await;
+                    return Err(e);
+                }
+            };
+            let (file, later) = {
+                let clocks = &mut self.state.lock().unwrap().clocks;
+                let file = kept.map(|kept| clocks.start_of(chosen.version, cut.file, kept.first));
+                // Live was not when the player believed.
+                let later = chosen.request.delay.and_then(|believed| Some(clocks.delay(chosen.version)? - believed));
+                (file, later.unwrap_or(0.0))
+            };
+            let wished = asked as f64 - later;
+            let before = chosen.request.before.map(|before| before - later);
+            let right = Cut::at(wished as i64);
+            if right.file != cut.file && !corrected {
+                corrected = true;
+                self.relay.close(&line).await;
+                start = Start::Past(right);
+                continue;
+            }
+            corrected = true;
+            let Some(file) = file.filter(|file| before.is_none_or(|before| *file < before - 1.0)) else {
+                self.relay.close(&line).await;
+                // A few seconds back from live must not become a quarter of an hour.
+                let step = further.next().filter(|step| *step <= 4 || wished < (now() - LATELY) as f64);
+                let step = step.context("nothing was kept there")? * 60;
+                let file = cut.file + if before.is_some() { -step } else { step };
+                anyhow::ensure!(file < now(), "nothing was kept since");
+                start = Start::Past(Cut { file, skip: 0 });
+                continue;
+            };
+            let skip = (wished - file).clamp(0.0, ((now() as f64 - file) / 4.0).max(0.0)) as i64;
+            // Before what is missing: from the start of the last minute there is.
+            let skip = if cut.file == right.file { skip } else { 0 };
+            let _ = stream.from.set(file + skip as f64);
+            return Ok((line, address, Start::Past(Cut { skip, ..cut })));
+        }
+    }
+
     /// Looks at the file, then starts repackaging it.
     async fn launch(&self, stream: &Arc<Stream>, chosen: &Chosen<'_>) -> Result<Option<Media>> {
         std::fs::create_dir_all(&stream.folder)?;
-        let line = new_id();
-        // Two minutes ahead are plenty; the rest of a film may never be watched.
-        let ahead = stream.clone();
-        let checked = Mutex::new((Instant::now(), false));
-        let enough = move || {
-            // Asked for every few kilobytes.
-            let mut checked = checked.lock().unwrap();
-            if !matches!(ahead.start, Start::Live) && checked.0.elapsed() > Duration::from_millis(250) {
-                *checked = (Instant::now(), ahead.seconds_ahead() >= AHEAD_SECONDS);
+        let (line, address, start) = match self.open(stream, chosen).await {
+            Ok(opened) => opened,
+            Err(e) => {
+                stream.stop.cancel();
+                stream.closed.cancel();
+                return Err(e);
             }
-            checked.1
         };
-        let sent = match stream.start {
-            Start::Live => Sent::Channel,
-            Start::Past(cut) => Sent::Recording { until: cut.end() },
-            Start::Film(_) => Sent::Film,
-        };
-        let address = self.relay.open(&line, chosen.address.clone(), sent, Box::new(enough), stream.lost.clone());
         // Any past moment is like the others of the channel.
         let key = (chosen.version, format!("{}{}", chosen.remote_id, if stream.past() { " again" } else { "" }));
         let known = self.state.lock().unwrap().media.get(&key).cloned();
+        let longer = self.state.lock().unwrap().slow_pictures.contains(&chosen.version);
         let rules = self.store.read().rules.clone();
         let media = match known {
             Some(media) => Ok(media),
             None => tokio::select! {
-                media = look_at(&address, stream.start, chosen.patience, &rules) => media,
+                media = look_at(&address, start, longer, chosen.patience, &rules) => media,
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             },
         };
         let command = match &media {
             Ok(media) if chosen.request.codecs.contains(&media.codec) => {
                 self.state.lock().unwrap().media.insert(key, media.clone());
-                Some(repackage(&address, stream.start, media, chosen.audio(media), &stream.folder))
+                Some(repackage(&address, start, longer, media, chosen.audio(media), &stream.folder))
             }
             _ => None,
         };
@@ -739,7 +874,7 @@ impl Players {
 struct Chosen<'a> {
     version: i64,
     remote_id: String,
-    address: Address,
+    address: Box<dyn Fn(Start) -> Address + Send + Sync>,
     request: &'a Request,
     language: &'a str,
     market: &'a str,
@@ -792,7 +927,7 @@ async fn wait_for_picture(stream: &Stream, patience: Duration) -> Result<()> {
     let ready = async {
         while !playlist.exists() {
             if stream.closed.is_cancelled() && !playlist.exists() {
-                bail!("the stream ended before it started");
+                return Err(NoPicture.into());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
