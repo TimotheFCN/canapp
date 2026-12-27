@@ -1,0 +1,424 @@
+//! Playing from a source that counts connections, as they all do.
+
+use canapp::catalogue::{Catalogue, Shared};
+use canapp::identify::Doubt;
+use canapp::people::Watch;
+use canapp::rules::Rules;
+use canapp::sources::NewSource;
+use canapp::store::{Search, Store};
+use canapp::web::{App, router};
+use fake_provider::{Connections, Fault, PASSWORD, Provider, USERNAME, film, first, start};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+mod home;
+use home::{SECRET, add_account, add_person, enter, person};
+
+struct House {
+    address: String,
+    http: reqwest::Client,
+    admin: reqwest::Client,
+    connections: Connections,
+    store: Shared,
+}
+
+/// Made once for all tests.
+static FILM: LazyLock<(tempfile::TempDir, PathBuf)> = LazyLock::new(|| {
+    let folder = tempfile::tempdir().unwrap();
+    let film = film(folder.path());
+    (folder, film)
+});
+
+/// A server with one source that allows a single stream, and two people.
+async fn house() -> House {
+    described_house("http://127.0.0.1:1".into()).await
+}
+
+/// The same, with the address of a metadata service.
+async fn described_house(metadata: String) -> House {
+    let connections = Connections::allowing(1);
+    let provider = Provider { film: Some(FILM.1.clone()), connections: connections.clone(), ..first() };
+    let store = Store::temporary(Rules::default()).unwrap();
+    store
+        .save_source(&NewSource {
+            name: "first".into(),
+            url: start(provider).await,
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+            market: None,
+            streams: 1,
+        })
+        .unwrap();
+    let store = Catalogue::new(store).unwrap();
+    let app = App::new(store.clone(), &metadata).await.unwrap();
+    app.refresher().refresh("first").await;
+    assert_eq!(store.read().sources().unwrap()[0].error, None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router(app, None)).await });
+    let admin = enter(&address, "Admin", SECRET).await;
+    add_account(&address, &admin, "Family", true).await;
+    let http = enter(&address, "Family", SECRET).await;
+    for (name, original) in [("Ana", false), ("Bo", true)] {
+        let mut person = person(name);
+        person["original"] = original.into();
+        add_person(&address, &http, person).await;
+    }
+    House { address, http, admin, connections, store }
+}
+
+impl House {
+    fn id(&self, name: &str) -> String {
+        let store = self.store.read();
+        store.search(Search { text: name, limit: 1, ..Default::default() }).unwrap()[0].id.clone()
+    }
+
+    async fn play(&self, mut request: Value) -> Result<Playing, Refused> {
+        // Each person has one player, unless said otherwise.
+        request["player"] = request.get("player").cloned().unwrap_or(request["profile"].to_string().into());
+        request["codecs"] = request.get("codecs").cloned().unwrap_or(json!(["h264"]));
+        let answer = self.http.post(format!("{}/api/play", self.address)).json(&request).send().await.unwrap();
+        let ok = answer.status().is_success();
+        let body: Value = answer.json().await.unwrap();
+        if ok { Ok(Playing(body)) } else { Err(Refused(body)) }
+    }
+
+    async fn text(&self, path: &str) -> String {
+        self.http
+            .get(format!("{}{path}", self.address))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    }
+
+    /// Makes what is playing go wrong, and returns its version.
+    fn fail(&self, playing: &Playing, fault: Fault) -> i64 {
+        let version = playing.0["version"].as_i64().unwrap();
+        let origin = self.store.read().origin(version).unwrap().unwrap();
+        self.connections.fail(&format!("{}/{}", origin.kind.as_str(), origin.remote_id), fault);
+        version
+    }
+
+    /// Asks for the playlist as a player does, until there is no more. Returns
+    /// the last one.
+    async fn watch_until_it_fails(&self, playing: &Playing) -> String {
+        let address = format!("{}{}", self.address, playing.0["address"].as_str().unwrap());
+        let mut list = String::new();
+        for _ in 0..80 {
+            let answer = self.http.get(&address).send().await.unwrap();
+            if answer.status() == 404 {
+                return list;
+            }
+            list = answer.text().await.unwrap();
+            assert!(!list.contains("ENDLIST"), "it must not look like the end");
+            if let Some(last) = list.lines().rfind(|l| l.ends_with(".m4s") && l.starts_with("part-")) {
+                self.http.get(address.replace("index.m3u8", last)).send().await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("the player was never told");
+    }
+
+    async fn stop(&self, playing: &Playing) {
+        let id = playing.0["id"].as_str().unwrap();
+        self.http.post(format!("{}/api/stop/{id}", self.address)).send().await.unwrap();
+    }
+}
+
+/// What came over the network, so that the tests see what an app sees.
+#[derive(Debug)]
+struct Playing(Value);
+#[derive(Debug)]
+struct Refused(Value);
+
+/// The picture of the test film can start every two seconds.
+fn starts_just_before(at: &Value, asked: f64) {
+    let gap = asked - at.as_f64().unwrap();
+    assert!((-0.1..2.1).contains(&gap), "{at} instead of {asked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_plays_with_the_right_sound_and_subtitles() {
+    let house = house().await;
+    let film = house.id("metropolis");
+    let french = house.play(json!({"profile": 1, "title": film})).await.unwrap().0;
+    let language = |p: &Value, of: &str, index: &str| {
+        p[of]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["index"] == p[index])
+            .map(|t| t["language"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(french["duration"], 120);
+    assert_eq!(language(&french, "audio", "audio_playing").as_deref(), Some("fr"));
+    let playing = |p: &Value, of: &str, index: &str| {
+        p[of].as_array().unwrap().iter().find(|t| t["index"] == p[index]).cloned().unwrap_or_default()
+    };
+    // The sound of the person's country, although another one comes first, and
+    // only the subtitles that go with it.
+    assert_eq!(playing(&french, "audio", "audio_playing")["market"], "fr");
+    assert_eq!(playing(&french, "subtitles", "subtitles_suggested")["purpose"], "forced");
+    assert_eq!(french["audio"][0]["market"], "ca");
+    assert_eq!(french["subtitles"][2]["purpose"], "hearing");
+    let playlist = house.text(french["address"].as_str().unwrap()).await;
+    assert!(playlist.starts_with("#EXTM3U") && playlist.contains("part-0.m4s"), "{playlist}");
+
+    // The other person likes the original sound with subtitles.
+    let original = house.play(json!({"profile": 2, "title": film, "at": 61, "player": "1"})).await.unwrap().0;
+    assert_eq!(language(&original, "audio", "audio_playing").as_deref(), Some("en"));
+    assert_eq!(language(&original, "subtitles", "subtitles_suggested").as_deref(), Some("fr"));
+    assert_eq!(playing(&original, "subtitles", "subtitles_suggested")["purpose"], "everything");
+    let subtitles = original["address"]
+        .as_str()
+        .unwrap()
+        .replace("index.m3u8", &format!("subtitles-{}.vtt", original["subtitles_suggested"]));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        house.text(original["address"].as_str().unwrap()).await.contains("part-3.m4s"),
+        "it stays ahead of the viewer"
+    );
+    let text = house.text(&subtitles).await;
+    starts_just_before(&original["at"], 61.0);
+    let mut lines = text.lines().skip_while(|l| !l.contains("-->"));
+    let (time, words) = (lines.next().unwrap(), lines.next().unwrap());
+    let second: u32 = words.strip_prefix("seconde ").unwrap().parse().unwrap();
+    let shown = format!("{:02}:{:02}.0", second / 60, second % 60);
+    assert!(time.starts_with(&shown), "subtitles have the time of the film: {time} {words}");
+    assert_eq!(house.connections.counts().refused, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_stream_is_never_exceeded() {
+    let house = house().await;
+    let (channel, other) = (house.id("chaine une"), house.id("ring events"));
+    let first = house.play(json!({"profile": 1, "title": channel})).await.unwrap();
+    // The same channel is shared; another one has to wait.
+    let second = house.play(json!({"profile": 2, "title": channel})).await.unwrap();
+    assert_eq!(house.connections.counts().open, 1);
+    let refused = house.play(json!({"profile": 2, "title": other})).await.unwrap_err().0;
+    assert_eq!((&refused["reason"], &refused["watching"]), (&json!("busy"), &json!(["Ana"])));
+    // Bo has left the first channel by asking for another, and Ana still has it.
+    house.text(first.0["address"].as_str().unwrap()).await;
+    assert_ne!(first.0["id"], second.0["id"]);
+    // Changing channel on the same screen is possible once it is alone.
+    let next = house.play(json!({"profile": 1, "title": other})).await.unwrap();
+    assert_eq!(house.connections.counts().open, 1);
+    house.stop(&next).await;
+    let counts = house.connections.counts();
+    assert_eq!((counts.open, counts.refused), (0, 0));
+    let gone =
+        house.http.get(format!("{}{}", house.address, next.0["address"].as_str().unwrap())).send().await.unwrap();
+    assert_eq!(gone.status(), 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_impatient_person_gets_the_last_thing_asked_for() {
+    let house = house().await;
+    let titles = [house.id("chaine une"), house.id("ring events"), house.id("metropolis"), house.id("stade live 4")];
+    let press = async |i: usize| {
+        tokio::time::sleep(Duration::from_millis(120 * i as u64)).await;
+        house.play(json!({"profile": 1, "title": titles[i]})).await
+    };
+    let (a, b, c, last) = tokio::join!(press(0), press(1), press(2), press(3));
+    for earlier in [a, b, c] {
+        assert_eq!(earlier.unwrap_err().0["reason"], "replaced");
+    }
+    house.text(last.unwrap().0["address"].as_str().unwrap()).await;
+    let counts = house.connections.counts();
+    assert_eq!((counts.open, counts.refused), (1, 0));
+}
+
+/// Each connection to a real source takes most of a second.
+#[tokio::test(flavor = "multi_thread")]
+async fn jumping_in_a_film_asks_the_source_only_once() {
+    let house = house().await;
+    let film = house.id("metropolis");
+    house.play(json!({"profile": 1, "title": film})).await.unwrap();
+    // The picture is there before the rest of the film is asked for.
+    let mut before = house.connections.counts().total;
+    loop {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let counts = house.connections.counts();
+        if counts.open == 0 && counts.total == before {
+            break;
+        }
+        before = counts.total;
+    }
+    let there = house.play(json!({"profile": 1, "title": film, "at": 60})).await.unwrap().0;
+    starts_just_before(&there["at"], 60.0);
+    house.text(there["address"].as_str().unwrap()).await;
+    let counts = house.connections.counts();
+    assert!(counts.total - before <= 1, "{} connections", counts.total - before);
+    assert_eq!(counts.refused, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_is_explained_and_frees_the_stream() {
+    let house = house().await;
+    let film = house.id("metropolis");
+    let refused = house.play(json!({"profile": 1, "title": film, "codecs": ["av1"]})).await.unwrap_err().0;
+    assert_eq!(refused["reason"], "unsupported");
+    assert_eq!(house.connections.counts().open, 0);
+    assert!(house.play(json!({"profile": 1, "title": film})).await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn series_continue_with_the_next_episode() {
+    let house = house().await;
+    let series = house.id("vampires");
+    // From a bookmark, before the page of the series was ever opened.
+    let first = house.play(json!({"profile": 1, "title": series, "season": 1, "number": 1})).await.unwrap();
+    house.stop(&first).await;
+    let episodes: Value =
+        serde_json::from_str(&house.text(&format!("/api/episodes?profile=1&id={series}")).await).unwrap();
+    let seen: Vec<_> = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["season"].as_i64(), e["number"].as_i64(), e["name"].as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some(1), Some(1), Some("Partie 1")),
+            (Some(1), Some(2), Some("Partie 2")),
+            (Some(2), Some(1), Some("Partie 1"))
+        ]
+    );
+    let playing = house.play(json!({"profile": 1, "title": series, "season": 1, "number": 2})).await.unwrap().0;
+    let version = playing["version"].as_i64().unwrap();
+
+    let resume = async |position| {
+        let (series, watch) = (series.clone(), Watch { season: 1, number: 2, position, duration: 120 });
+        house.store.write(move |store| store.save_watch(1, &series, version, watch)).await.unwrap();
+        house
+            .store
+            .read()
+            .resume(1)
+            .unwrap()
+            .iter()
+            .map(|r| (r.watch.season, r.watch.number, r.watch.position))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(resume(60).await, [(1, 2, 60)]);
+    assert_eq!(resume(118).await, [(2, 1, 0)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_guide_says_what_is_on() {
+    let house = house().await;
+    let channels = house.store.read().channels(1, "fr", false).unwrap();
+    let one = channels.iter().find(|c| c.title.name == "CHAÎNE UNE").unwrap();
+    let now = one.now.as_ref().unwrap();
+    assert_eq!(
+        (now.title.as_str(), now.description.as_deref()),
+        ("Émission 2 & compagnie", Some("Une émission d'essai."))
+    );
+    assert_eq!(one.next.as_ref().unwrap().start, now.stop);
+}
+
+/// The first version plays another film than its name says: seen by its length.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_that_is_another_film_is_left_for_later() {
+    let house = described_house(fake_provider::metadata::start(Default::default()).await).await;
+    let token = json!({"token": fake_provider::metadata::TOKEN, "language": "fr"});
+    let answer = house.admin.put(format!("{}/api/metadata", house.address)).json(&token).send().await.unwrap();
+    assert_eq!(answer.status(), 204);
+    let film = house.id("nosferatu");
+    house.text(&format!("/api/title?profile=1&id={film}")).await;
+    let doubts = || -> Vec<_> {
+        let versions = house.store.read().versions(&film).unwrap();
+        versions.iter().map(|v| (v.id, v.doubt)).collect()
+    };
+    let before = doubts();
+    assert!(before.len() == 2 && before.iter().all(|(_, d)| d.is_none()));
+
+    // Both last two minutes instead of 95: the first one tried plays anyway.
+    let playing = house.play(json!({"profile": 1, "title": film})).await.unwrap().0;
+    assert_eq!(playing["duration"], 120);
+    assert!(doubts().iter().all(|(_, d)| *d == Some(Doubt::OtherLength)));
+    assert_eq!(house.connections.counts().refused, 0);
+    // This is remembered when everything is matched again.
+    house.store.write(|store| store.match_again()).await.unwrap();
+    assert!(doubts().iter().all(|(_, d)| *d == Some(Doubt::OtherLength)));
+
+    // A film of the right length is not doubted.
+    let film = house.id("metropolis");
+    house.text(&format!("/api/title?profile=1&id={film}")).await;
+    let playing = house.play(json!({"profile": 1, "title": film})).await.unwrap().0;
+    let versions = house.store.read().versions(&film).unwrap();
+    assert_eq!(versions.iter().find(|v| v.id == playing["version"]).unwrap().doubt, None);
+}
+
+/// Watches a channel until it fails, then plays it again.
+async fn switches_after(fault: Fault, within: u64) {
+    let house = house().await;
+    let ask = json!({"profile": 1, "title": house.id("chaine une")});
+    let playing = house.play(ask.clone()).await.unwrap();
+    let version = house.fail(&playing, fault);
+    let began = std::time::Instant::now();
+    house.watch_until_it_fails(&playing).await;
+    assert!(began.elapsed() < Duration::from_secs(within), "{:?}", began.elapsed());
+    // The only stream is free for the next version, also for someone else.
+    let other = house.play(json!({"profile": 2, "title": ask["title"]})).await.unwrap();
+    let playing = house.play(ask).await.unwrap();
+    assert_ne!(playing.0["version"], version);
+    assert_eq!(playing.0["version"], other.0["version"]);
+    let counts = house.connections.counts();
+    assert_eq!((counts.open, counts.refused), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_breaks_continues_with_another_version() {
+    switches_after(Fault::Gone, 5).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_that_goes_silent_continues_with_another_version() {
+    switches_after(Fault::Silent, 9).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn when_every_version_fails_the_person_is_told_soon() {
+    let house = house().await;
+    let channel = house.id("chaine une");
+    for number in 1..=9 {
+        house.connections.fail(&format!("live/{number}"), Fault::Gone);
+    }
+    let began = std::time::Instant::now();
+    let refused = house.play(json!({"profile": 1, "title": channel})).await.unwrap_err().0;
+    assert_eq!(refused["reason"], "unreachable");
+    assert!(began.elapsed() < Duration::from_secs(16), "{:?}", began.elapsed());
+    assert_eq!(house.connections.counts().open, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_that_breaks_off_continues_with_another_version() {
+    let house = house().await;
+    let film = house.id("voyage dans la lune");
+    let first = house.play(json!({"profile": 1, "title": film})).await.unwrap();
+    let version = house.fail(&first, Fault::Half);
+    house.stop(&first).await;
+
+    // Asked for by name, so that it is tried although it is known to fail.
+    let broken = house.play(json!({"profile": 1, "title": film, "version": version, "at": 10})).await.unwrap();
+    let list = house.watch_until_it_fails(&broken).await;
+    assert!(list.contains("part-5.m4s"), "what was received can be watched: {list}");
+
+    let ask = json!({"profile": 1, "title": film, "version": version, "avoid": [version], "at": 55});
+    let next = house.play(ask).await.unwrap();
+    assert_ne!(next.0["version"], version);
+    starts_just_before(&next.0["at"], 55.0);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let list = house.text(next.0["address"].as_str().unwrap()).await;
+    assert!(list.contains("ENDLIST"), "the end of a whole film is told");
+    assert_eq!(house.connections.counts().refused, 0);
+}

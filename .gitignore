@@ -1,0 +1,7 @@
+/target
+*.db
+*.db-*
+*.db.key
+/private
+node_modules
+/web/dist

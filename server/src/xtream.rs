@@ -1,0 +1,225 @@
+//! Reading the catalogue of an Xtream-compatible source.
+
+use crate::entry::{Details, Entry, Episode, Kind};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// Never printed: it contains the password.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Login {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    login: Login,
+}
+
+/// Sources write numbers as numbers or as text, and "nothing" as "", 0 or null.
+fn text(v: &Value, field: &str) -> Option<String> {
+    match v.get(field)? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn number<T: std::str::FromStr + PartialEq + Default>(v: &Value, field: &str) -> Option<T> {
+    text(v, field)?.parse().ok().filter(|n| *n != T::default())
+}
+
+fn entry(kind: Kind, v: &Value, categories: &HashMap<String, String>) -> Option<Entry> {
+    let id_field = if kind == Kind::Series { "series_id" } else { "stream_id" };
+    let archived = number::<u8>(v, "tv_archive").is_some();
+    Some(Entry {
+        kind,
+        remote_id: text(v, id_field)?,
+        name: text(v, "name")?,
+        category: text(v, "category_id").and_then(|id| categories.get(&id).cloned()),
+        tmdb: number(v, "tmdb_id").or_else(|| number(v, "tmdb")),
+        guide: text(v, "epg_channel_id"),
+        catchup_days: if archived { number(v, "tv_archive_duration").unwrap_or(1) } else { 0 },
+        image: text(v, "stream_icon").or_else(|| text(v, "cover")),
+        added: number(v, "added").or_else(|| number(v, "last_modified")),
+        extension: text(v, "container_extension"),
+        technical: None,
+        // Only series come with these; a film's are asked for one by one.
+        details: (kind == Kind::Series).then(|| details(v)),
+    })
+}
+
+/// A list, or one text separated by commas or slashes.
+fn list(v: &Value, field: &str) -> Vec<String> {
+    let clean =
+        |s: &str| s.split([',', '/']).map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect::<Vec<_>>();
+    match v.get(field) {
+        Some(Value::String(s)) => clean(s),
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).flat_map(clean).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// "01:45:00", or minutes as a number.
+fn minutes(v: &Value) -> Option<u16> {
+    if let Some(seconds) = number::<u32>(v, "duration_secs") {
+        return u16::try_from(seconds.div_ceil(60)).ok();
+    }
+    if let Some(clock) = text(v, "duration").filter(|d| d.contains(':')) {
+        let parts: Vec<u16> = clock.split(':').filter_map(|p| p.parse().ok()).collect();
+        let total = parts.first()?.checked_mul(60)?.checked_add(*parts.get(1)?)?;
+        return Some(total).filter(|m| *m > 0);
+    }
+    number(v, "runtime").or_else(|| number(v, "episode_run_time"))
+}
+
+fn details(v: &Value) -> Details {
+    let first = |fields: &[&str]| fields.iter().find_map(|f| text(v, f));
+    let some_list = |fields: &[&str]| fields.iter().map(|f| list(v, f)).find(|l| !l.is_empty()).unwrap_or_default();
+    Details {
+        plot: first(&["plot", "description", "overview"]),
+        genres: some_list(&["genre", "genres"]),
+        cast: some_list(&["cast", "actors"]),
+        director: first(&["director"]),
+        minutes: minutes(v),
+        backdrop: match v.get("backdrop_path") {
+            Some(Value::Array(images)) => images.iter().find_map(Value::as_str).map(str::to_owned),
+            _ => first(&["backdrop_path", "backdrop"]),
+        }
+        .filter(|url| url.starts_with("http")),
+    }
+}
+
+fn episodes(v: &Value) -> Vec<Episode> {
+    // Seasons are the keys of an object, or a list of lists.
+    let seasons: Vec<(Option<u16>, &Value)> = match v.get("episodes") {
+        Some(Value::Object(seasons)) => seasons.iter().map(|(n, list)| (n.parse().ok(), list)).collect(),
+        Some(Value::Array(seasons)) => seasons.iter().map(|list| (None, list)).collect(),
+        _ => Vec::new(),
+    };
+    let mut episodes: Vec<Episode> = seasons
+        .into_iter()
+        .flat_map(|(season, list)| list.as_array().into_iter().flatten().map(move |e| (season, e)))
+        .filter_map(|(season, e)| {
+            let info = e.get("info").unwrap_or(&Value::Null);
+            let about = details(info);
+            Some(Episode {
+                remote_id: text(e, "id")?,
+                season: text(e, "season").and_then(|s| s.parse().ok()).or(season).unwrap_or(1),
+                number: number(e, "episode_num")?,
+                name: text(e, "title"),
+                plot: about.plot,
+                minutes: about.minutes,
+                image: text(info, "movie_image"),
+                extension: text(e, "container_extension"),
+            })
+        })
+        .collect();
+    episodes.sort_by_key(|e| (e.season, e.number));
+    episodes
+}
+
+impl Client {
+    pub fn new(login: Login) -> Result<Client> {
+        let http = reqwest::Client::builder()
+            .user_agent("Canapp")
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
+            .build()?;
+        Ok(Client { http, login })
+    }
+
+    /// `what` names the request in error messages, because addresses contain
+    /// the password and must never appear there.
+    async fn ask(&self, file: &str, parameters: &[(&str, &str)], what: &str) -> Result<reqwest::Response> {
+        let url = format!("{}/{file}", self.login.url.trim_end_matches('/'));
+        let mut url = reqwest::Url::parse(&url).context("source address")?;
+        url.query_pairs_mut()
+            .append_pair("username", &self.login.username)
+            .append_pair("password", &self.login.password)
+            .extend_pairs(parameters);
+        let answer = self.http.get(url).send().await.and_then(|r| r.error_for_status());
+        answer.map_err(reqwest::Error::without_url).with_context(|| format!("asking for {what}"))
+    }
+
+    async fn get(&self, action: &str) -> Result<Value> {
+        let answer = self.ask("player_api.php", &[("action", action)], action).await?;
+        answer.json().await.map_err(reqwest::Error::without_url).with_context(|| format!("reading {action}"))
+    }
+
+    async fn list(&self, action: &str) -> Result<Vec<Value>> {
+        match self.get(action).await? {
+            Value::Array(rows) => Ok(rows),
+            v if v.pointer("/user_info/auth").is_some_and(|a| a == 0 || a == "0") => {
+                bail!("the source refused the login")
+            }
+            _ => bail!("{action}: expected a list"),
+        }
+    }
+
+    /// The whole catalogue, or an error: never a part of it. Requests go one at
+    /// a time, because many sources refuse parallel ones.
+    pub async fn catalogue(&self) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for (kind, categories, items) in [
+            (Kind::Movie, "get_vod_categories", "get_vod_streams"),
+            (Kind::Series, "get_series_categories", "get_series"),
+            (Kind::Live, "get_live_categories", "get_live_streams"),
+        ] {
+            let categories: HashMap<String, String> = self
+                .list(categories)
+                .await?
+                .iter()
+                .filter_map(|c| Some((text(c, "category_id")?, text(c, "category_name")?)))
+                .collect();
+            entries.extend(self.list(items).await?.iter().filter_map(|v| entry(kind, v, &categories)));
+        }
+        Ok(entries)
+    }
+
+    /// Everything the source knows about one film or series.
+    pub async fn about(&self, kind: Kind, remote_id: &str) -> Result<(Details, Vec<Episode>)> {
+        let (action, field) = match kind {
+            Kind::Movie => ("get_vod_info", "vod_id"),
+            Kind::Series => ("get_series_info", "series_id"),
+            Kind::Live => bail!("channels have no details"),
+        };
+        let answer = self.ask("player_api.php", &[("action", action), (field, remote_id)], action).await?;
+        let answer: Value =
+            answer.json().await.map_err(reqwest::Error::without_url).with_context(|| format!("reading {action}"))?;
+        Ok((details(answer.get("info").unwrap_or(&Value::Null)), episodes(&answer)))
+    }
+
+    /// Writes the TV guide to a file, since it can be larger than the memory.
+    pub async fn guide(&self, to: &mut (impl std::io::Write + Send)) -> Result<()> {
+        let mut answer = self.ask("xmltv.php", &[], "the guide").await?;
+        while let Some(part) = answer.chunk().await.map_err(reqwest::Error::without_url).context("reading the guide")? {
+            to.write_all(&part)?;
+        }
+        Ok(())
+    }
+}
+
+impl Login {
+    /// Contains the password: for the player only, never for people or logs.
+    pub fn stream(&self, kind: Kind, remote_id: &str, extension: Option<&str>) -> Result<String> {
+        let folder = match kind {
+            Kind::Movie => "movie",
+            Kind::Series => "series",
+            Kind::Live => "live",
+        };
+        let file = format!("{remote_id}.{}", extension.unwrap_or(if kind == Kind::Live { "ts" } else { "mkv" }));
+        let mut url = reqwest::Url::parse(&self.url).context("source address")?;
+        url.path_segments_mut().map_err(|()| anyhow::anyhow!("source address"))?.pop_if_empty().extend([
+            folder,
+            &self.username,
+            &self.password,
+            &file,
+        ]);
+        Ok(url.into())
+    }
+}

@@ -1,0 +1,38 @@
+[package]
+name = "canapp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = "0.8.9"
+chacha20poly1305 = "0.11.0"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+futures-util = "0.3.34"
+jiff = "1.1.1"
+quick-xml = "0.43.0"
+rand = "0.10.5"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["gzip", "json", "query", "rustls", "stream"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+strsim = "0.11.1"
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "time", "sync", "fs", "signal", "io-util"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "1.2.3"
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["fs", "compression-gzip", "compression-br", "set-header"] }
+unicode-normalization = "0.1.26"
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
+
+[dev-dependencies]
+fake-provider = { path = "../fake-provider" }
+proptest = "1.12.0"
+tempfile = "3.27.0"

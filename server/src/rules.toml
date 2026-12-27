@@ -1,0 +1,182 @@
+# How sources write names, as data. A source can replace this file with its own.
+# No provider is named here. Add a country by adding a line, not code.
+
+# Prefix in front of a name ("FR | ...") -> market. A market is a country, or a
+# language area when sources do not say more ("AR" is Arabic, not Argentina).
+[markets]
+fr = ["FR", "FRA", "VF"]
+be = ["BE", "BEL"]
+ch = ["CH", "SUI"]
+ca = ["CA", "CAN", "QC"]
+uk = ["UK", "GB"]
+us = ["US", "USA"]
+en = ["EN", "ENG"]
+ie = ["IE", "IRL"]
+au = ["AU", "AUS"]
+de = ["DE", "GER", "DEU"]
+at = ["AT", "AUT"]
+nl = ["NL", "NLD"]
+it = ["IT", "ITA"]
+es = ["ES", "SP", "ESP"]
+pt = ["PT", "POR"]
+br = ["BR", "BRA"]
+latam = ["LA", "LATAM", "LAT"]
+mx = ["MX", "MEX"]
+pl = ["PL", "POL"]
+cz = ["CZ", "CZE"]
+sk = ["SK", "SVK"]
+hu = ["HU", "HUN"]
+ro = ["RO", "ROU"]
+bg = ["BG", "BUL"]
+gr = ["GR", "GRE"]
+tr = ["TR", "TUR"]
+ru = ["RU", "RUS"]
+ua = ["UA", "UKR"]
+exyu = ["EXYU", "EX-YU"]
+rs = ["RS", "SRB"]
+hr = ["HR", "CRO"]
+al = ["AL", "ALB"]
+se = ["SE", "SWE"]
+no = ["NO", "NOR"]
+dk = ["DK", "DEN"]
+fi = ["FI", "FIN"]
+ar = ["AR", "ARA", "ARB"]
+il = ["IL", "ISR"]
+in = ["IN", "IND"]
+pk = ["PK", "PAK"]
+cn = ["CN", "CHN"]
+jp = ["JP", "JPN"]
+kr = ["KR", "KOR"]
+af = ["AF", "AFR"]
+
+# Words that describe a version. Looked for at the end of a name, inside
+# brackets, and anywhere in a category. The longest match wins.
+[[label]]
+words = ["4K", "UHD", "2160P", "ULTRA HD"]
+quality = "uhd"
+[[label]]
+words = ["FHD", "1080P", "FULL HD", "FULLHD"]
+quality = "fhd"
+[[label]]
+words = ["HD", "720P"]
+quality = "hd"
+[[label]]
+words = ["SD", "480P", "576P", "LOW"]
+quality = "sd"
+[[label]]
+words = ["DOLBY VISION"]
+quality = "uhd"
+hdr = "dolby-vision"
+[[label]]
+words = ["HDR10+", "HDR 10+"]
+quality = "uhd"
+hdr = "hdr10-plus"
+[[label]]
+words = ["HDR", "HDR10"]
+hdr = "hdr10"
+# "HDR or SDR": the category does not say which.
+[[label]]
+words = ["HDR SDR", "4K HDR SDR"]
+quality = "uhd"
+[[label]]
+words = ["HEVC", "H265", "H 265", "X265", "H264", "X264", "HQ", "RAW", "DOLBY ATMOS", "ATMOS", "DTS", "DD+", "DD", "BACKUP", "50FPS", "60FPS"]
+# Original sound with subtitles, in the words of each country.
+[[label]]
+words = ["VO", "V O", "VOST", "VOSTFR", "V O SOUS TITRES", "SUB", "SUBS", "SUBBED", "OMU", "OMDU", "SUB ITA", "VOSE", "LEGENDADO", "NAPISY", "ALTYAZILI"]
+subtitled = true
+[[label]]
+words = ["MULTI", "MULTI AUDIO", "DUAL AUDIO", "MULTISUB"]
+multi_audio = true
+
+# What a sound or subtitle track inside a file is for, from its name. The first
+# match in this order wins.
+[[track]]
+purpose = "commentary"
+words = ["COMMENTARY", "COMMENTARIES", "COMMENTAIRE", "COMMENTAIRES", "COMENTARIO", "COMENTARIOS", "KOMMENTAR", "COMMENTO"]
+[[track]]
+purpose = "described"
+words = ["AD", "AUDIO DESCRIPTION", "AUDIODESCRIPTION", "AUDIODESCRIPCION", "AUDIODESKRIPTION", "AUDIODESCRIZIONE", "DESCRIPTIVE", "DESCRIBED"]
+[[track]]
+purpose = "forced"
+words = ["FORCED", "FORCE", "FORCES", "FORZADO", "FORZADOS", "FORCADO", "FORCADOS", "FORZATI", "ERZWUNGEN", "FOREIGN PARTS", "SIGNS"]
+[[track]]
+purpose = "hearing"
+words = ["SDH", "CC", "HOH", "HI", "HEARING IMPAIRED", "SME", "SOURDS", "MALENTENDANTS", "SORDOS", "HORGESCHADIGTE", "NON UDENTI"]
+
+# Language -> the market a track of that language is made for. Also the region
+# of a code such as "es-419".
+[accents.en]
+uk = ["UK", "GB", "BRITISH"]
+us = ["US", "AMERICAN"]
+[accents.es]
+es = ["ES", "EUROPEAN", "EUROPE", "SPAIN", "ESPANA", "CASTILIAN", "CASTELLANO"]
+latam = ["419", "MX", "LATIN", "LATINO", "LATAM", "LATIN AMERICAN", "LATINOAMERICA", "LATINOAMERICANO"]
+[accents.fr]
+ca = ["CA", "VFQ", "CANADIAN", "CANADA", "CANADIEN", "QUEBEC", "QUEBECOIS"]
+fr = ["FR", "VFF", "TRUEFRENCH", "EUROPEAN", "EUROPE", "EUROPEEN", "FRANCE", "PARISIAN"]
+[accents.pt]
+br = ["BR", "BRAZIL", "BRAZILIAN", "BRASIL", "BRASILEIRO"]
+pt = ["PT", "EUROPEAN", "EUROPE", "EUROPEU", "PORTUGAL"]
+
+# Channels that only broadcast during an event. "#" is any number.
+[events]
+patterns = ["LIVE #", "EVENT", "EVENTS", "EVENT #", "EVENTS #", "PPV", "PPV #", "ONLY ON LIVE", "ONLY DURING LIVE MATCHES", "ONLY DURING LIVE EVENTS"]
+
+# Kept away from everyone until an administrator allows them.
+[adult]
+words = ["ADULT", "ADULTS", "ADULTE", "ADULTES", "ADULTOS", "ERWACHSENE", "XXX", "18+", "+18", "EROTIC", "EROTIQUE", "EROTIK", "PORN", "PORNO"]
+
+# Genres of films and series, from the source's genres and category names.
+[genres]
+action = ["ACTION", "AKTION", "ACCION", "AZIONE", "ACAO", "ACTION ADVENTURE", "ARTS MARTIAUX", "MARTIAL ARTS"]
+adventure = ["ADVENTURE", "AVENTURE", "ABENTEUER", "AVENTURA", "AVVENTURA", "ACTION ADVENTURE"]
+animation = ["ANIMATION", "ANIMATIONS", "ANIMACION", "ANIMAZIONE", "ANIMACAO", "ANIME", "MANGA", "MANGAS", "ZEICHENTRICK"]
+comedy = ["COMEDY", "COMEDIE", "KOMODIE", "COMEDIA", "COMMEDIA", "HUMOUR"]
+crime = ["CRIME", "KRIMI", "CRIMEN", "POLICIER", "POLAR"]
+documentary = ["DOCUMENTARY", "DOCUMENTARIES", "DOCUMENTAIRE", "DOCUMENTAIRES", "DOKUMENTARFILM", "DOKU", "DOCUMENTAL", "DOCUMENTARIO"]
+drama = ["DRAMA", "DRAME", "DRAMMA", "DRAMATIQUE"]
+family = ["FAMILY", "FAMILIAL", "FAMILIALE", "FAMILIE", "FAMILIA", "FAMIGLIA", "KIDS", "JEUNESSE", "ENFANTS", "KINDER"]
+fantasy = ["FANTASY", "FANTASTIQUE", "FANTASIA", "SCI FI FANTASY"]
+history = ["HISTORY", "HISTOIRE", "HISTORIQUE", "HISTORIQUES", "HISTORIE", "HISTORIA", "STORIA", "BIOPIC"]
+horror = ["HORROR", "HORREUR", "EPOUVANTE", "TERROR"]
+music = ["MUSIC", "MUSIQUE", "MUSIK", "MUSICA", "CONCERT", "CONCERTS"]
+mystery = ["MYSTERY", "MYSTERE", "MISTERIO", "MISTERO"]
+reality = ["REALITY", "TELEREALITE", "TALK"]
+romance = ["ROMANCE", "LIEBESFILM", "ROMANTIQUE", "SOAP"]
+scifi = ["SCIENCE FICTION", "SCI FI", "CIENCIA FICCION", "FANTASCIENZA", "SCI FI FANTASY"]
+show = ["SPECTACLE", "SPECTACLES", "STAND UP", "THEATRE", "THEATRES"]
+sport = ["SPORT", "SPORTS", "DEPORTES"]
+thriller = ["THRILLER", "SUSPENSE"]
+war = ["WAR", "GUERRE", "KRIEGSFILM", "BELICA", "GUERRA", "WAR POLITICS"]
+western = ["WESTERN"]
+
+# What a channel is about, from its category and name. The first match in this
+# order wins. "=" in front: only as the last word of the category, so that
+# "FRANCE HD" is general but "FRANCE RADIO" is not.
+[[topic]]
+id = "nonstop"
+words = ["24 7", "24H 24"]
+[[topic]]
+id = "sport"
+words = ["SPORT", "SPORTS", "FOOTBALL", "FUSSBALL", "FUTBOL", "CALCIO", "LIGUE DES CHAMPIONS", "CHAMPIONS LEAGUE", "LIGUE 1", "LIGUE1+", "BUNDESLIGA", "PREMIER LEAGUE", "RUGBY", "TENNIS", "RACING"]
+[[topic]]
+id = "news"
+words = ["NEWS", "INFO", "INFOS", "INFORMATION", "INFORMATIONS", "NACHRICHTEN", "NOTICIAS", "NOTIZIE"]
+[[topic]]
+id = "kids"
+words = ["KIDS", "KIDS TV", "JEUNESSE", "ENFANTS", "KINDER", "INFANTIL", "BAMBINI", "CHILDREN", "MANGA", "MANGAS", "CARTOON", "CARTOONS"]
+[[topic]]
+id = "movies"
+words = ["CINEMA", "CINE", "MOVIE", "MOVIES", "FILM", "FILMS", "KINO", "CINE ACTORS", "SERIE", "SERIES", "SERIEN"]
+[[topic]]
+id = "music"
+words = ["MUSIC", "MUSIQUE", "MUSIK", "MUSICA"]
+[[topic]]
+id = "documentary"
+words = ["DOCUMENTARY", "DOCUMENTARIES", "DOCUMENTAIRE", "DOCUMENTAIRES", "DECOUVERTE", "DOKU", "DOCUMENTALES", "DISCOVERY", "NATURE"]
+[[topic]]
+id = "entertainment"
+words = ["ENTERTAINMENT", "DIVERTISSEMENT", "UNTERHALTUNG", "INTRATTENIMENTO", "ENTRETENIMIENTO", "REALITY", "REALITY SHOW", "CUISINE", "LIFESTYLE", "BIEN ETRE", "DETENTE"]
+[[topic]]
+id = "general"
+words = ["GENERAL", "GENERALISTE", "GENERALISTES", "GENERALES", "TNT", "NATIONAL", "NATIONALES", "VOLLPROGRAMM", "=FRANCE", "=BELGIQUE", "=SUISSE", "=UNITED KINGDOM", "=UK", "=USA", "=CANADA", "=DEUTSCHLAND", "=GERMANY", "=ESPANA", "=SPAIN", "=ITALIA", "=ITALY", "=PORTUGAL", "=NEDERLAND", "=POLSKA", "=TURKIYE"]
