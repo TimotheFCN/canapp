@@ -2,6 +2,7 @@ import { useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Programme } from '../api'
 import { useSpeech } from '../me'
+import { onLine } from './shape'
 import { late } from './times'
 
 type Block = Pick<Programme, 'start' | 'stop' | 'title'>
@@ -14,6 +15,8 @@ const [LEFT, RIGHT] = [0.12, 0.8]
 const END = 56
 /** The height of the names, above the line. */
 const NAMES = 30
+/** A name cut shorter than this says nothing. */
+const READABLE = 64
 
 /** A phone shows an hour, a television almost three. */
 const perPixel = (width: number) => (width < 700 ? 10 : 7.5)
@@ -113,11 +116,10 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
   const place = (moment: number) => (moment - left) / scale
 
   const point = (e: PointerEvent<HTMLElement>, press: boolean) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    const x = e.clientX - box.left
+    const { x, y } = onLine(e)
     setPointer((before) => {
       const held = press ? x : before?.held
-      return { x, name: e.clientY - box.top < NAMES, held, moved: held !== undefined && (before?.moved || Math.abs(x - held) > 4) }
+      return { x, name: y < NAMES, held, moved: held !== undefined && (before?.moved || Math.abs(x - held) > 4) }
     })
   }
   const release = (e: PointerEvent<HTMLElement>) => {
@@ -153,7 +155,7 @@ export function Broadcast({ time, now, oldest, programmes, live, seek, toLive }:
               key={p.start} className="broadcast-block" data-on={mine}
               style={{ left: start, width: place(p.stop) - start, '--from': share(oldest), '--seen': share(mine ? shown : oldest), '--to': share(now) }}
             >
-              <span style={{ marginLeft: Math.max(0, -start) }}><span className="numbers">{t.time(p.start)}</span> {p.title}</span>
+              {Math.min(width, place(p.stop)) - Math.max(0, start) > READABLE && <span style={{ marginLeft: Math.max(0, -start) }}><span className="numbers">{t.time(p.start)}</span> {p.title}</span>}
             </span>
           )
         })}

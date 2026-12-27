@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, TriangleAlert, Volume2, VolumeX } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Captions, ChevronDown, ChevronUp, CirclePlay, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal, TriangleAlert, Volume2, VolumeX } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -10,6 +10,7 @@ import { channelPath, playPath, QUALITY, sized } from '../parts'
 import { Broadcast } from './broadcast'
 import { QualitySheet, SoundSheet } from './choices'
 import { Playback, type Trouble, type Wanted } from './playback'
+import { useFullscreen, useShape } from './shape'
 import { Subtitles } from './subtitles'
 import { clock, late } from './times'
 import { Timeline } from './timeline'
@@ -37,9 +38,10 @@ function Screen({ wanted }: { wanted: Wanted }) {
 
   const [menu, setMenu] = useState<'sound' | 'quality'>()
   const [awake, wake, sleep] = useAwake()
-  const shown = awake || paused || !!trouble || waiting || !!menu || ended
   const frame = useRef<HTMLDivElement>(null)
-  const [full, fullscreen] = useFullscreen(frame)
+  const shape = useShape(frame)
+  const { full, change: fullscreen, possible: canFill } = useFullscreen(frame)
+  const shown = shape === 'tall' || awake || paused || !!trouble || waiting || !!menu || ended
 
   const leave = useCallback(() => {
     if (history.state?.idx > 0) go(-1)
@@ -80,59 +82,119 @@ function Screen({ wanted }: { wanted: Wanted }) {
 
   useMediaKeys(playback, heading.name, heading.more, sized(title?.image, 'w500'), () => instead(playback.channel ? up : next), up ? () => instead(down) : undefined)
 
+  const name = (
+    <div className="player-title">
+      <span>{heading.name}</span>
+      {heading.more && <span className="quiet">{heading.more}</span>}
+    </div>
+  )
+  const back = shape === 'wide'
+    ? <button className="button clear" onClick={leave}><ArrowLeft />{t.back}</button>
+    : <button className="button clear round" onClick={leave} aria-label={t.back}><ArrowLeft /></button>
+  const sorry = trouble && <Sorry trouble={trouble} t={t} retry={playback.retry} toLive={playback.channel && !live ? playback.toLive : undefined} />
+
+  const line = playback.channel
+    ? <Broadcast time={time} now={channel.now} oldest={playback.oldest()} programmes={channel.programmes} live={isLive} seek={playback.seek} toLive={playback.toLive} />
+    : <Timeline time={time} duration={duration} seek={playback.seek} label={t.position} />
+  const moment = playback.channel && (
+    <p className="player-moment numbers">
+      <strong>{t.moment(time)}</strong>
+      {!isLive && <span aria-label={t.late(clock(channel.now - time))}>{late(channel.now - time)}</span>}
+      {isLive && shape !== 'wide' && <span>{t.isLive}</span>}
+      {missed && isLive && <span role="status">{t.noReplay}</span>}
+    </p>
+  )
+  const toLive = playback.channel && !isLive && <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>
+  const zapper = up && isLive && (
+    <div className="zapper" role="group" aria-label={t.channel}>
+      <button className="button plain round" onClick={() => instead(down)} aria-label={t.channelDown} title={t.channelDown}><ChevronDown /></button>
+      <span aria-hidden="true">{t.channel}</span>
+      <button className="button plain round" onClick={() => instead(up)} aria-label={t.channelUp} title={t.channelUp}><ChevronUp /></button>
+    </div>
+  )
+  const nearEnd = duration > 0 && duration - time < 40
+  const nextEpisode = next && (shape === 'wide' || nearEnd) && <button className={`button ${nearEnd ? 'main' : 'clear'}`} onClick={() => instead(next)}><SkipForward />{t.nextEpisode}</button>
+
+  // To the programme or the episode beside this one: with the other moves on a
+  // phone, in words where there is room.
+  const again = channel.restart ?? (next ? () => playback.seek(0) : undefined)
+  const onward = channel.following ?? (next ? () => instead(next) : undefined)
+  const onwardName = playback.channel ? t.nextProgramme : t.nextEpisode
+  const beside = shape !== 'wide' && (playback.channel || !!next)
+  const moves = (
+    <div className="player-moves">
+      {beside && <button className="button clear round" onClick={again} disabled={!again} aria-label={t.fromStart}><SkipBack /></button>}
+      <button className="button clear round jump" onClick={() => playback.jump(-10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
+      <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</button>
+      <button className="button clear round jump" onClick={() => playback.jump(10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={isLive}><RotateCw /><span>10</span></button>
+      {beside && <button className="button clear round" onClick={onward} disabled={!onward} aria-label={onwardName}><SkipForward /></button>}
+    </div>
+  )
+
+  const look = shape === 'tall' ? 'tile' : 'button clear'
+  const quality = playing && QUALITY[playing.quality]
+  const choices = (
+    <>
+      {playback.channel && title?.guide && <Link to={channelPath(id)} className={look} aria-label={t.programmes} title={t.programmes}><CalendarDays />{shape !== 'low' && <span>{t.programmes}</span>}</Link>}
+      {playing && playing.qualities.length > 1 && <button className={look} onClick={() => setMenu('quality')} aria-label={`${t.quality}: ${quality}`} title={t.quality}>{shape === 'tall' && <SlidersHorizontal />}<span>{quality}</span></button>}
+      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className={look} onClick={() => setMenu('sound')} aria-label={t.soundAndSubtitles} title={t.soundAndSubtitles}><Captions />{shape !== 'low' && <span>{shape === 'wide' ? t.soundAndSubtitles : playing.subtitles.length > 0 ? t.subtitles : t.sound}</span>}</button>}
+      {/* Phones have buttons for the sound. */}
+      {shape === 'wide' && <button className="button clear round" onClick={playback.mute} aria-label={muted ? t.unmute : t.mute} title={muted ? t.unmute : t.mute}>{muted ? <VolumeX /> : <Volume2 />}</button>}
+      {canFill && <button className={shape === 'tall' ? look : 'button clear round'} onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}{shape === 'tall' && <span>{t.fullscreen}</span>}</button>}
+    </>
+  )
+
   return (
-    <div className="player" ref={frame} data-shown={shown} onPointerMove={wake} onPointerDown={wake}>
-      <video ref={playback.attach} playsInline onClick={() => { if (matchMedia('(hover: hover)').matches) playback.toggle(); else if (shown && awake) sleep() }} />
-      {playing && subtitles !== null && <Subtitles key={`${playing.id} ${subtitles}`} position={playback.position} address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)} raised={shown} />}
-
-      <AnimatePresence>{waiting && !trouble && <motion.div className="player-wait" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ delay: 0.25 }} role="status"><span className="ring" /><span>{t.loading}</span></motion.div>}</AnimatePresence>
-
-      {trouble && <Sorry trouble={trouble} t={t} retry={playback.retry} toLive={playback.channel && !live ? playback.toLive : undefined} leave={leave} />}
-
-      <div className="player-top">
-        <button className="button clear" onClick={leave}><ArrowLeft />{t.back}</button>
-        <div className="player-title">
-          <span>{heading.name}</span>
-          {heading.more && <span className="quiet">{heading.more}</span>}
-        </div>
+    <div className="player" ref={frame} data-shape={shape} data-shown={shown} onPointerMove={wake} onPointerDown={wake}>
+      <div className="player-picture">
+        <video ref={playback.attach} playsInline onClick={() => { if (matchMedia('(hover: hover)').matches) playback.toggle(); else if (shown && awake) sleep() }} />
+        {playing && subtitles !== null && <Subtitles key={`${playing.id} ${subtitles}`} position={playback.position} address={playing.address.replace('index.m3u8', `subtitles-${subtitles}.vtt`)} raised={shown} />}
+        <AnimatePresence>{waiting && !trouble && <motion.div className="player-wait" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ delay: 0.25 }} role="status"><span className="ring" /><span>{t.loading}</span></motion.div>}</AnimatePresence>
       </div>
 
-      {!trouble && (
+      {shape === 'tall' ? (
         <>
-          <div className="player-middle">
-            <button className="button clear round jump" onClick={() => playback.jump(-10)} aria-label={t.backTen} title={t.backTen}><RotateCcw /><span>10</span></button>
-            <button className="button clear round big" onClick={playback.toggle} aria-label={paused ? t.play : t.pause}>{paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</button>
-            <button className="button clear round jump" onClick={() => playback.jump(10)} aria-label={t.forwardTen} title={t.forwardTen} disabled={isLive}><RotateCw /><span>10</span></button>
-          </div>
-          <div className="player-bottom">
-            {playback.channel ? (
+          {back}
+          <div className="player-panel">
+            {name}
+            {sorry || (
               <>
-                <p className="player-moment numbers"><strong>{t.moment(time)}</strong>{!isLive && <span aria-label={t.late(clock(channel.now - time))}>{late(channel.now - time)}</span>}{missed && isLive && <span role="status">{t.noReplay}</span>}</p>
-                <Broadcast time={time} now={channel.now} oldest={playback.oldest()} programmes={channel.programmes} live={isLive} seek={playback.seek} toLive={playback.toLive} />
+                <div className="player-time">
+                  {(moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div>}
+                  {line}
+                </div>
+                {moves}
+                <div className="player-choices">{choices}</div>
               </>
-            ) : <Timeline time={time} duration={duration} seek={playback.seek} label={t.position} />}
-            <div className="player-buttons">
-              {playback.channel && (isLive
-                ? <span className="is-live">{t.isLive}</span>
-                : <button className="button clear" onClick={playback.toLive}><CirclePlay />{t.toLive}</button>)}
-              {up && isLive && (
-                <div className="zapper" role="group" aria-label={t.channel}>
-                  <button className="button plain round" onClick={() => instead(down)} aria-label={t.channelDown} title={t.channelDown}><ChevronDown /></button>
-                  <span aria-hidden="true">{t.channel}</span>
-                  <button className="button plain round" onClick={() => instead(up)} aria-label={t.channelUp} title={t.channelUp}><ChevronUp /></button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {sorry}
+          <div className="player-top">
+            {back}
+            {name}
+            {shape === 'low' && !trouble && choices}
+          </div>
+          {!trouble && !waiting && moves}
+          {!trouble && (
+            <div className="player-bottom">
+              {shape === 'low' ? (moment || nextEpisode) && <div className="player-now">{moment}{toLive || zapper || nextEpisode}</div> : moment}
+              {line}
+              {shape === 'wide' && (
+                <div className="player-buttons">
+                  {playback.channel && (toLive || <span className="is-live">{t.isLive}</span>)}
+                  {zapper}
+                  {channel.restart && <button className="button clear" onClick={channel.restart}><SkipBack />{t.fromStart}</button>}
+                  {channel.following && <button className="button clear round" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
+                  {nextEpisode}
+                  <span className="space" />
+                  {choices}
                 </div>
               )}
-              {channel.restart && <button className="button clear" onClick={channel.restart} aria-label={t.fromStart} title={t.fromStart}><SkipBack /><span className="wide-only">{t.fromStart}</span></button>}
-              {channel.following && <button className="button clear round" onClick={channel.following} aria-label={t.nextProgramme} title={t.nextProgramme}><SkipForward /></button>}
-              {next && <button className={`button ${duration > 0 && duration - time < 40 ? 'main' : 'clear'}`} onClick={() => instead(next)}><SkipForward />{t.nextEpisode}</button>}
-              <span className="space" />
-              {playback.channel && title?.guide && <Link to={channelPath(id)} className="button clear" aria-label={t.programmes} title={t.programmes}><CalendarDays /><span className="wide-only">{t.programmes}</span></Link>}
-              {playing && playing.qualities.length > 1 && <button className="button clear" onClick={() => setMenu('quality')} aria-label={`${t.quality}: ${QUALITY[playing.quality]}`} title={t.quality}>{QUALITY[playing.quality]}</button>}
-              {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && <button className="button clear" onClick={() => setMenu('sound')} aria-label={t.soundAndSubtitles} title={t.soundAndSubtitles}><Captions /><span className="wide-only">{t.soundAndSubtitles}</span></button>}
-              <button className="button clear round" onClick={playback.mute} aria-label={muted ? t.unmute : t.mute} title={muted ? t.unmute : t.mute}>{muted ? <VolumeX /> : <Volume2 />}</button>
-              <button className="button clear round" onClick={fullscreen} aria-label={full ? t.leaveFullscreen : t.fullscreen} title={full ? t.leaveFullscreen : t.fullscreen}>{full ? <Minimize /> : <Maximize />}</button>
             </div>
-          </div>
+          )}
         </>
       )}
 
@@ -268,24 +330,7 @@ function useAwake() {
   return [awake, wake, useCallback(() => setAwake(false), [])] as const
 }
 
-function useFullscreen(frame: React.RefObject<HTMLElement | null>) {
-  const [full, setFull] = useState(false)
-  useEffect(() => {
-    const look = () => setFull(!!document.fullscreenElement)
-    document.addEventListener('fullscreenchange', look)
-    return () => document.removeEventListener('fullscreenchange', look)
-  }, [])
-  const change = useCallback(() => {
-    // iPhones only show the video itself in full screen.
-    const video = frame.current?.querySelector('video') as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null | undefined
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else if (frame.current?.requestFullscreen) void frame.current.requestFullscreen()
-    else video?.webkitEnterFullscreen?.()
-  }, [frame])
-  return [full, change] as const
-}
-
-function Sorry({ trouble, t, retry, toLive, leave }: { trouble: Trouble; t: Speech; retry: () => void; toLive?: () => void; leave: () => void }) {
+function Sorry({ trouble, t, retry, toLive }: { trouble: Trouble; t: Speech; retry: () => void; toLive?: () => void }) {
   const people = trouble.reason === 'busy' ? new Intl.ListFormat(t.language).format(trouble.watching) : ''
   const [icon, title, hint]: [ReactNode, string, string] = {
     busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)] as [ReactNode, string, string],
@@ -306,7 +351,6 @@ function Sorry({ trouble, t, retry, toLive, leave }: { trouble: Trouble; t: Spee
         {trouble.reason === 'not-playable'
           ? <Link to="/settings" className="button main">{t.addSubscription}</Link>
           : <button className={`button ${toLive ? 'clear' : 'main'}`} onClick={retry}>{t.retry}</button>}
-        <button className="button clear" onClick={leave}>{t.back}</button>
       </div>
     </div>
   )

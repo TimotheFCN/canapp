@@ -414,6 +414,11 @@ For everyone at home, including people who do not like computers.
 - Movement explains: a poster travels to its page and back, sheets come from where
   they were opened. Nothing moves by itself. Reduced motion is respected.
 - The keyboard's media keys and the lock screen control the player.
+- On a phone held upright, the controls are under the picture and always there.
+  On its side they are over the picture, and leave like everywhere else.
+- iPhones only put the bare video in full screen: same size when the phone does
+  not turn, and none of our controls. There, full screen is the player turned on
+  its side.
 - Dark only for now, like a room where one watches television.
 
 ## Event channels (version 1)

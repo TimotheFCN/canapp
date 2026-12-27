@@ -1,4 +1,5 @@
 import { useState, type PointerEvent } from 'react'
+import { onLine } from './shape'
 import { clock } from './times'
 
 const HANDLE = 24
@@ -10,8 +11,8 @@ export function Timeline({ time, duration, seek, label }: { time: number; durati
   const at = Math.min(Math.max(held ?? time, 0), duration)
   // Phones only let go of the exact handle: anywhere on the line is easier.
   const follow = (e: PointerEvent<HTMLElement>) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    setHeld(Math.min(1, Math.max(0, (e.clientX - box.left - HANDLE / 2) / (box.width - HANDLE))) * duration)
+    const { x, width } = onLine(e)
+    setHeld(Math.min(1, Math.max(0, (x - HANDLE / 2) / (width - HANDLE))) * duration)
   }
   const release = () => { if (held !== undefined) { seek(held); setHeld(undefined) } }
   return (

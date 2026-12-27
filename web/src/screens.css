@@ -359,10 +359,11 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 
 /* Player */
 .player { position: fixed; inset: 0; background: black; overflow: hidden; }
-.player video { width: 100%; height: 100%; object-fit: contain; }
+.player-picture { position: absolute; inset: 0; }
+.player video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .player[data-shown='false'] { cursor: none; }
-.player-top, .player-bottom, .player-middle { transition: opacity 250ms var(--out), translate 250ms var(--out), visibility 250ms; }
-.player[data-shown='false'] :is(.player-top, .player-bottom, .player-middle) { opacity: 0; visibility: hidden; }
+.player-top, .player-bottom, .player-moves { transition: opacity 250ms var(--out), translate 250ms var(--out), visibility 250ms; }
+.player[data-shown='false'] :is(.player-top, .player-bottom, .player-moves) { opacity: 0; visibility: hidden; }
 .player[data-shown='false'] .player-top { translate: 0 -12px; }
 .player[data-shown='false'] .player-bottom { translate: 0 12px; }
 .player-top { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) var(--edge) 5rem; background: linear-gradient(rgb(0 0 0 / 0.75), transparent); pointer-events: none; }
@@ -370,15 +371,15 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .player-title { display: grid; min-width: 0; font-weight: 650; font-size: 1.25rem; line-height: 1.3; }
 .player-title > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-title .quiet { font-size: var(--body); font-weight: 400; color: oklch(0.86 0.01 265); }
-.player-middle { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; display: flex; align-items: center; gap: clamp(1.25rem, 5vw, 3rem); }
-.player-middle .button { width: 64px; height: 64px; }
-.player-middle .button svg { width: 28px; height: 28px; }
+.player-moves { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; display: flex; align-items: center; gap: clamp(1.25rem, 5vw, 3rem); }
+.player-moves .button { width: 64px; height: 64px; }
+.player-moves .button svg { width: 28px; height: 28px; }
 .jump { position: relative; }
-.player-middle .jump { width: 72px; height: 72px; }
-.player-middle .jump svg { width: 44px; height: 44px; stroke-width: 1.7; }
+.player-moves .jump { width: 72px; height: 72px; }
+.player-moves .jump svg { width: 44px; height: 44px; stroke-width: 1.7; }
 .jump span { position: absolute; font-size: 0.875rem; font-weight: 700; translate: 0 1px; }
-.player-middle .big { width: 92px; height: 92px; }
-.player-middle .big svg { width: 40px; height: 40px; }
+.player-moves .big { width: 92px; height: 92px; }
+.player-moves .big svg { width: 40px; height: 40px; }
 .player .button.clear { background: rgb(30 32 42 / 0.6); }
 .player .button.clear:hover { background: rgb(70 74 92 / 0.75); }
 .player-bottom { position: absolute; inset: auto 0 0; display: grid; gap: 0.75rem; padding: 6rem var(--edge) max(1.5rem, env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgb(0 0 0 / 0.85), transparent); pointer-events: none; }
@@ -399,22 +400,12 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .timeline-time { position: absolute; left: var(--at); bottom: 100%; translate: -50% 4px; padding: 0.375rem 0.75rem; border-radius: 10px; font-size: 1.25rem; font-weight: 650; background: rgb(30 32 42 / 0.92); opacity: 0; pointer-events: none; transition: opacity 120ms, translate 150ms var(--out); }
 .timeline[data-held='true'] .timeline-time { opacity: 1; translate: -50% 0; }
 .player-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; font-weight: 550; pointer-events: none; }
-.player-wait ~ .player-middle { visibility: hidden; }
 .ring { width: 60px; height: 60px; border-radius: 50%; border: 5px solid rgb(255 255 255 / 0.22); border-top-color: white; animation: turn 0.9s linear infinite; }
 .player-sorry { position: absolute; inset: 0; margin: auto; height: fit-content; }
 .player-sorry .actions { justify-content: center; }
 .player-sorry .button { margin-top: 0; }
 .player-subtitles { position: absolute; inset: auto 5% clamp(1.5rem, 6vh, 4rem); text-align: center; font-size: clamp(1.375rem, 2.7vw, 2.75rem); font-weight: 600; line-height: 1.3; white-space: pre-line; text-shadow: 0 0 4px black, 0 2px 6px black, 0 0 14px rgb(0 0 0 / 0.7); transition: translate 250ms var(--out); pointer-events: none; }
 .player-subtitles[data-raised='true'] { translate: 0 -10rem; }
-@media (max-width: 760px) {
-  .player-top { gap: 1rem; }
-  /* What to watch on one line, how to watch it on the next. */
-  .player-buttons > .space:not(:first-child) { flex-basis: 100%; margin-top: -0.75rem; }
-  .wide-only { display: none; }
-  .player-buttons { gap: 0.75rem 0.5rem; }
-  .player-buttons .button:not(.round) { padding: 0 1rem; }
-}
-
 /* A channel: its days pass under the picture, always at the same scale. */
 .player-moment, .broadcast-block { text-shadow: 0 0 6px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.5); }
 .player-moment { display: flex; align-items: baseline; gap: 0.75rem; font-size: 1.25rem; line-height: 1.2; }
@@ -433,3 +424,60 @@ a.programme-link:hover .programme-play { color: var(--lamp); }
 .broadcast-bubble > span { display: flex; align-items: baseline; gap: 0.625rem; max-width: 100%; white-space: nowrap; }
 .broadcast-bubble > span:last-child:not(:first-child) { display: block; overflow: hidden; text-overflow: ellipsis; font-size: var(--small); }
 .broadcast-bubble strong { font-size: 1.25rem; font-weight: 650; }
+
+/* The player of a phone. The time, and on its right the way to live or to
+   another channel. */
+.player-now { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 48px; }
+.player-now > :last-child { flex: none; margin-left: auto; }
+.player-now .button { min-height: 48px; padding: 0 1rem; }
+.player-now .button.round { width: 48px; padding: 0; }
+.player-now .button svg { width: 20px; height: 20px; }
+
+/* Upright: the picture, and everything else under it, always there. */
+.player[data-shape='tall'] { display: flex; flex-direction: column; }
+.player[data-shape='tall'] .player-picture { position: relative; inset: auto; flex: none; width: 100%; aspect-ratio: 16 / 9; margin-top: env(safe-area-inset-top); }
+.player[data-shape='tall'] > .button { position: absolute; top: calc(env(safe-area-inset-top) + 0.5rem); left: 0.5rem; width: 44px; min-height: 44px; }
+.player[data-shape='tall'] .player-subtitles { inset: auto 4% 0.5rem; font-size: 1.125rem; translate: none; }
+.player-panel { flex: 1; min-height: 0; width: 100%; max-width: 36rem; margin: 0 auto; padding: 1.25rem var(--edge) max(0.75rem, env(safe-area-inset-bottom)); display: flex; flex-direction: column; justify-content: space-between; gap: 0.75rem; overflow-y: auto; }
+.player-panel .player-title > * { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.player-panel .player-sorry { position: static; margin: auto; }
+.player-panel .player-moment { flex-direction: column; gap: 0.125rem; }
+.player-time { display: grid; gap: 0.5rem; }
+.player-panel .player-moves { position: static; margin: 0; width: 100%; justify-content: space-between; gap: 0; }
+.player-panel .player-moves:not(:has(> :nth-child(4))) { justify-content: center; gap: 2rem; }
+.player-panel .player-moves .button { width: 56px; height: 56px; background: transparent; backdrop-filter: none; }
+.player-panel .player-moves .jump { width: 64px; height: 64px; }
+.player-panel .player-moves .big { width: 80px; height: 80px; background: var(--text); color: black; }
+.player-choices { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.tile { display: grid; justify-items: center; align-content: center; gap: 0.375rem; min-height: 64px; border-radius: var(--radius); font-size: 0.8125rem; font-weight: 550; line-height: 1.2; color: oklch(0.86 0.01 265); transition: scale 150ms var(--out); }
+.tile:active { scale: 0.95; }
+.tile svg { width: 24px; height: 24px; }
+@media (max-height: 600px) {
+  .player-panel { gap: 0.25rem; padding-top: 0.75rem; }
+  .player-panel .player-title > * { -webkit-line-clamp: 1; }
+  .player-time { gap: 0; }
+  .player-panel .player-moves .big { width: 64px; height: 64px; }
+  .tile { gap: 0.25rem; min-height: 52px; }
+}
+
+/* On its side: over the picture, on as few lines as possible. */
+.player[data-shape='low'] .player-top { gap: 0.625rem; padding: 0.75rem max(1rem, env(safe-area-inset-right)) 2.5rem max(1rem, env(safe-area-inset-left)); }
+.player[data-shape='low'] .player-top .player-title { flex: 1; margin-left: 0.375rem; font-size: 1.125rem; }
+.player[data-shape='low'] .player-top .player-title .quiet { font-size: var(--small); }
+.player[data-shape='low'] .player-top .button { min-width: 48px; min-height: 48px; border-radius: 24px; }
+.player[data-shape='low'] .player-top .button:not(.round) { padding: 0 0.8125rem; }
+.player[data-shape='low'] .player-top .button.round { width: 48px; }
+.player[data-shape='low'] .player-bottom { gap: 0.25rem; padding: 2.5rem max(1rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+.player[data-shape='low'] .player-moves { gap: 1.5rem; }
+.player[data-shape='low'] .player-moves .button { width: 56px; height: 56px; }
+.player[data-shape='low'] .player-moves .jump { width: 64px; height: 64px; }
+.player[data-shape='low'] .player-moves .big { width: 76px; height: 76px; }
+.player[data-shape='low'] .player-subtitles { font-size: 1.375rem; bottom: 1rem; }
+.player[data-shape='low'] .player-subtitles[data-raised='true'] { translate: 0 -7rem; }
+
+/* Full screen on an iPhone: turned by us. Its left is the top of the phone. */
+:root[data-turned] .player { inset: 0 auto auto 0; width: 100dvh; height: 100dvw; transform-origin: 0 0; transform: translateX(100dvw) rotate(90deg); }
+:root[data-turned] .player[data-shape] :is(.player-top, .player-bottom) { padding-left: max(1rem, env(safe-area-inset-top)); padding-right: max(1rem, env(safe-area-inset-bottom)); }
+:root[data-turned] .sheet { inset: -100vmax; margin: auto; width: min(30rem, calc(100dvh - 2rem)); height: fit-content; max-height: calc(100dvw - 1.5rem); border-radius: 22px; rotate: 90deg; animation-name: rise; }
+:root[data-turned] .sheet.leaving { animation-name: sink; }
+:root:has(.player), :root:has(.player) body { background: black; }
