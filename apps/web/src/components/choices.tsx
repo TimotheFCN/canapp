@@ -7,12 +7,15 @@ export function Choices<T extends string>({
   choose,
   label,
   className = 'choices',
+  off,
 }: {
   of: { id: T; text: string }[]
   value: T
   choose: (id: T) => void
   label: string
   className?: string
+  /** Something else is chosen, beside them. */
+  off?: boolean
 }) {
   const chosen = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -27,7 +30,7 @@ export function Choices<T extends string>({
           key={c.id}
           ref={c.id === value ? chosen : undefined}
           className="choice"
-          aria-pressed={c.id === value}
+          aria-pressed={c.id === value && !off}
           onClick={() => choose(c.id)}
         >
           {c.text}

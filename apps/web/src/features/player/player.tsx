@@ -15,7 +15,6 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   TriangleAlert,
   Volume2,
   VolumeX,
@@ -23,6 +22,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Below, type Zapping } from './below'
 import { Broadcast } from './broadcast'
 import { hasOther, nameOf, QualityMenu, SoundMenu } from './menus'
 import { Playback, type Trouble, type Wanted } from './playback'
@@ -45,6 +45,7 @@ export function Player() {
   const { id = '' } = useParams()
   const [query] = useSearchParams()
   const { profile } = useSession()
+  const zapping = useState(false)
   const number = (name: string) => (query.has(name) ? Number(query.get(name)) : undefined)
   const wanted: Wanted = {
     profile: profile.id,
@@ -54,10 +55,10 @@ export function Player() {
     version: number('version'),
     at: number('at'),
   }
-  return <Screen key={`${id} ${query}`} wanted={wanted} />
+  return <Screen key={`${id} ${query}`} wanted={wanted} zapping={zapping} />
 }
 
-function Screen({ wanted }: { wanted: Wanted }) {
+function Screen({ wanted, zapping }: { wanted: Wanted; zapping: Zapping }) {
   const t = useI18n()
   const go = useNavigate()
   const id = wanted.title
@@ -98,8 +99,8 @@ function Screen({ wanted }: { wanted: Wanted }) {
     [go],
   )
   const { up, down } = channel
-  // Beside the picture the days stay there, to try another programme. A phone
-  // has room for them or for the buttons.
+  // Beside the picture the days stay there, to try another programme. A phone on
+  // its side has room for them or for the picture.
   const at = channel.programme?.start ?? Math.floor(time / 60) * 60
   const inside = useMemo<Inside>(
     () => ({
@@ -152,7 +153,8 @@ function Screen({ wanted }: { wanted: Wanted }) {
   const subtitles = playing ? alike(playing.subtitles, wish, playing.subtitles_suggested ?? null) : null
 
   const duration = playing?.duration ?? 0
-  const isLive = playback.isLive(time)
+  // What does not come does not get late.
+  const isLive = trouble ? live : playback.isLive(time)
   const heading = playback.channel
     ? { name: channel.programme?.title || title?.name, more: channel.programme && title?.name }
     : { name: title?.name, more: episodes.name }
@@ -243,14 +245,71 @@ function Screen({ wanted }: { wanted: Wanted }) {
     </button>
   )
 
+  const quality = playing && QUALITY[playing.quality]
+  const soundName = !playing?.subtitles.length ? t.sound : playing.audio.length > 1 ? t.soundAndSubtitles : t.subtitles
+  const qualityChoice = playing && (playing.qualities.length > 1 || hasOther(playing, playback)) && (
+    <button
+      className="button clear"
+      aria-haspopup="dialog"
+      onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })}
+      aria-label={`${t.quality}: ${quality}`}
+      title={t.quality}
+    >
+      {quality}
+    </button>
+  )
+  const soundChoice = playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && (
+    <button
+      className="button clear"
+      aria-haspopup="dialog"
+      onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })}
+      aria-label={soundName}
+      title={soundName}
+    >
+      <Captions />
+      {shape === 'wide' && <span className="word">{soundName}</span>}
+    </button>
+  )
+  const whole = (
+    <button
+      disabled={ITS_OWN && !begun}
+      className="button clear round"
+      onClick={fullscreen}
+      aria-label={full ? t.leaveFullscreen : t.fullscreen}
+      title={full ? t.leaveFullscreen : t.fullscreen}
+    >
+      {full ? <Minimize /> : <Maximize />}
+    </button>
+  )
+  const choices = (
+    <>
+      {playback.channel && title?.guide && (
+        <button
+          className="button clear"
+          aria-expanded={guide}
+          onClick={() => setGuide(!guide)}
+          aria-label={t.guide}
+          title={t.guide}
+        >
+          <CalendarDays />
+          {shape === 'wide' && <span className="word">{t.guide}</span>}
+        </button>
+      )}
+      {qualityChoice}
+      {soundChoice}
+      {whole}
+    </>
+  )
+
   // To the programme or the episode beside this one: with the other moves on a
-  // phone, in words where there is room.
+  // phone on its side, in words where there is room, and upright in the list.
   const again = channel.restart ?? (next ? () => playback.seek(0) : undefined)
   const onward = channel.following ?? (next ? () => instead(next) : undefined)
   const onwardName = playback.channel ? t.nextProgramme : t.nextEpisode
-  const beside = shape !== 'wide' && (playback.channel || !!next)
+  const beside = shape === 'low' && (playback.channel || !!next)
   const moves = (
     <div className="player-moves">
+      {shape === 'tall' && <span>{qualityChoice}</span>}
       {beside && (
         <button className="button clear round" onClick={again} disabled={!again} aria-label={t.fromStart}>
           <SkipBack />
@@ -283,64 +342,11 @@ function Screen({ wanted }: { wanted: Wanted }) {
           <SkipForward />
         </button>
       )}
+      {shape === 'tall' && <span>{soundChoice}</span>}
     </div>
   )
 
-  const look = shape === 'tall' ? 'word-button' : 'button clear'
-  const quality = playing && QUALITY[playing.quality]
-  const soundName = !playing?.subtitles.length ? t.sound : playing.audio.length > 1 ? t.soundAndSubtitles : t.subtitles
-  const choices = (
-    <>
-      {playback.channel && title?.guide && (
-        <button
-          className={look}
-          aria-expanded={guide}
-          onClick={() => setGuide(!guide)}
-          aria-label={t.guide}
-          title={t.guide}
-        >
-          <CalendarDays />
-          {shape !== 'low' && <span className="word">{t.guide}</span>}
-        </button>
-      )}
-      {playing && (playing.qualities.length > 1 || hasOther(playing, playback)) && (
-        <button
-          className={look}
-          aria-haspopup="dialog"
-          onClick={(e) => setMenu({ of: 'quality', from: e.currentTarget })}
-          aria-label={`${t.quality}: ${quality}`}
-          title={t.quality}
-        >
-          {shape === 'tall' && <SlidersHorizontal />}
-          <span>{quality}</span>
-        </button>
-      )}
-      {playing && (playing.audio.length > 1 || playing.subtitles.length > 0) && (
-        <button
-          className={look}
-          aria-haspopup="dialog"
-          onClick={(e) => setMenu({ of: 'sound', from: e.currentTarget })}
-          aria-label={soundName}
-          title={soundName}
-        >
-          <Captions />
-          {shape !== 'low' && <span className="word">{soundName}</span>}
-        </button>
-      )}
-      <button
-        disabled={ITS_OWN && !begun}
-        className={shape === 'tall' ? look : 'button clear round'}
-        onClick={fullscreen}
-        aria-label={full ? t.leaveFullscreen : t.fullscreen}
-        title={full ? t.leaveFullscreen : t.fullscreen}
-      >
-        {full ? <Minimize /> : <Maximize />}
-        {shape === 'tall' && <span>{t.fullscreen}</span>}
-      </button>
-    </>
-  )
-
-  const days = guide && (
+  const days = guide && shape !== 'tall' && (
     <aside className="player-guide" aria-label={t.guide}>
       <div className="player-guide-top">
         <h2>{t.guide}</h2>
@@ -362,6 +368,13 @@ function Screen({ wanted }: { wanted: Wanted }) {
       onPointerMove={wake}
       onPointerDown={wake}
     >
+      {shape === 'tall' && (
+        <div className="player-head">
+          {back}
+          {name}
+          {whole}
+        </div>
+      )}
       <div className="player-picture">
         <video
           ref={playback.attach}
@@ -386,6 +399,7 @@ function Screen({ wanted }: { wanted: Wanted }) {
         {!trouble && page.data?.details.backdrop && (
           <img className="player-cover" data-over={begun} src={sized(page.data.details.backdrop, 'w1280')} alt="" />
         )}
+        {shape === 'tall' && sorry}
         {waiting && !trouble && (
           <div className="player-wait" role="status">
             {!begun && playback.channel && title && (
@@ -399,27 +413,29 @@ function Screen({ wanted }: { wanted: Wanted }) {
 
       {shape === 'tall' ? (
         <>
-          {back}
-          {days || (
+          {(playback.channel || !trouble) && (
             <div className="player-panel">
-              {name}
-              {sorry || (
-                <>
-                  <div className="player-time">
-                    {(moment || nextEpisode) && (
-                      <div className="player-now">
-                        {moment}
-                        {toLive || zapper || nextEpisode}
-                      </div>
-                    )}
-                    {line}
-                  </div>
-                  {moves}
-                  <div className="player-choices">{choices}</div>
-                </>
+              {moment && (
+                <div className="player-now">
+                  {moment}
+                  {toLive || zapper}
+                </div>
               )}
+              {!trouble && line}
+              {!trouble && moves}
+              {nextEpisode}
             </div>
           )}
+          <section className="player-guide" aria-label={playback.channel ? t.guide : heading.name}>
+            <Below
+              id={id}
+              season={wanted.season}
+              number={wanted.number}
+              channels={channel.beside}
+              inside={inside}
+              zapping={zapping}
+            />
+          </section>
         </>
       ) : (
         <>
@@ -544,8 +560,12 @@ function useChannel(playback: Playback, time: number) {
     const same = channels.data?.filter((c) => c.topic === channel?.topic) ?? []
     const at = same.findIndex((c) => c.title.id === id)
     return at < 0 || same.length < 2
-      ? {}
-      : { down: playPath(same.at(at - 1)!.title.id), up: playPath(same[(at + 1) % same.length]!.title.id) }
+      ? { beside: [] }
+      : {
+          beside: same,
+          down: playPath(same.at(at - 1)!.title.id),
+          up: playPath(same[(at + 1) % same.length]!.title.id),
+        }
   }, [channels.data, channel?.topic, id])
 
   return {

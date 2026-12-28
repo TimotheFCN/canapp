@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Languages, Play, Plus, RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { type Episode, queries, setFavourite, type Title, type Version, type Watch } from '../api'
+import { queries, setFavourite, type Title, type Version, type Watch } from '../api'
 import { useSession } from '../app/session'
 import { useAmbientLight } from '../components/ambient-background'
 import { BackButton } from '../components/back-button'
@@ -10,18 +10,18 @@ import { Card } from '../components/card'
 import { Choices } from '../components/choices'
 import { Facts } from '../components/facts'
 import { Failed } from '../components/message'
-import { Picture, PlatformLogo } from '../components/picture'
+import { People } from '../components/people'
+import { Picture } from '../components/picture'
 import { Row } from '../components/row'
 import { Sheet } from '../components/sheet'
 import { Swap } from '../components/swap'
 import { loadPlayer } from '../features/player'
+import { Episodes, finished, upNext } from '../features/title/episodes'
 import { type I18n, useI18n } from '../i18n'
 import { sized } from '../lib/images'
-import { platformPath, playPath } from '../lib/paths'
+import { playPath } from '../lib/paths'
 import { QUALITY } from '../lib/quality'
 import { NotFound } from './not-found'
-
-const finished = (w: Watch) => w.duration > 0 && w.position >= w.duration * 0.93
 
 /** The card that was pressed already knows the name and poster. */
 function useKnownTitle(id: string): Title | undefined {
@@ -138,41 +138,7 @@ function OneTitle({ id }: { id: string }) {
           ) : (
             details.plot && <p className="title-plot">{details.plot}</p>
           )}
-          {details && (details.director || details.cast.length > 0 || platforms.length > 0) && (
-            <dl className="people">
-              {details.director && (
-                <>
-                  <dt>{t.directedBy}</dt>
-                  <dd>
-                    <Person name={details.director} />
-                  </dd>
-                </>
-              )}
-              {details.cast.length > 0 && (
-                <>
-                  <dt>{t.cast}</dt>
-                  <dd>
-                    {details.cast.slice(0, 6).map((name) => (
-                      <Person key={name} name={name} />
-                    ))}
-                  </dd>
-                </>
-              )}
-              {platforms.length > 0 && (
-                <>
-                  <dt>{platforms.length > 1 ? t.platforms : t.platform}</dt>
-                  <dd>
-                    {platforms.map((p) => (
-                      <Link key={p.id} to={platformPath(p.id)} className="person with-logo">
-                        <PlatformLogo platform={p} eager />
-                        {p.name}
-                      </Link>
-                    ))}
-                  </dd>
-                </>
-              )}
-            </dl>
-          )}
+          {details && <People details={details} platforms={platforms} />}
         </div>
       </div>
       {!film && <Episodes id={id} watched={watched} />}
@@ -188,28 +154,6 @@ function OneTitle({ id }: { id: string }) {
       {choosing && <Versions id={id} versions={versions} at={started?.position} close={() => setChoosing(false)} />}
     </article>
   )
-}
-
-/** Leads to what else this person made. */
-function Person({ name }: { name: string }) {
-  return (
-    <Link to={`/search?${new URLSearchParams({ q: name })}`} className="person">
-      {name}
-    </Link>
-  )
-}
-
-/** The episode someone should press "Watch" for. */
-function upNext(episodes: Episode[], watched: Watch[]): { episode: Episode; at: number } | undefined {
-  const seen = new Map(watched.map((w) => [`${w.season}.${w.number}`, w]))
-  const last = episodes.findLastIndex((e) => seen.has(`${e.season}.${e.number}`))
-  const current = episodes[last]
-  const watch = current && seen.get(`${current.season}.${current.number}`)
-  if (current && watch && !finished(watch)) return { episode: current, at: watch.position }
-  const episode = episodes[last + 1] ?? (last < 0 ? undefined : episodes[0])
-  // Extras are not where a series starts.
-  const start = last < 0 ? (episodes.find((e) => e.season > 0) ?? episode) : episode
-  return start && { episode: start, at: 0 }
 }
 
 function NextUp({ id, watched }: { id: string; watched: Watch[] }) {
@@ -228,69 +172,6 @@ function NextUp({ id, watched }: { id: string; watched: Watch[] }) {
       {next.at > 0 ? t.resume : t.watch}
       {watched.length > 0 && ` ${t.episodeShort(season, number)}`}
     </Link>
-  )
-}
-
-function Episodes({ id, watched }: { id: string; watched: Watch[] }) {
-  const t = useI18n()
-  const { profile } = useSession()
-  const episodes = useQuery(queries.episodes(profile.id, id))
-  const [chosen, setChosen] = useState<number>()
-  const all = episodes.data?.episodes ?? []
-  if (episodes.isError || (episodes.data?.complete && all.length === 0))
-    return <Failed title={t.noEpisodes} retry={() => void episodes.refetch()} />
-  if (all.length === 0)
-    return (
-      <div className="episodes">
-        <div className="skeleton" style={{ height: '8rem' }} />
-      </div>
-    )
-  // Extras last.
-  const seasons = [...new Set(all.map((e) => e.season))].sort((a, b) => (a || 1e6) - (b || 1e6))
-  const season = chosen ?? upNext(all, watched)?.episode.season ?? seasons[0]!
-  return (
-    <section className="episodes" aria-label={t.episodes}>
-      <h2>{t.episodes}</h2>
-      {seasons.length > 1 && (
-        <Choices
-          of={seasons.map((s) => ({ id: String(s), text: t.season(s) }))}
-          value={String(season)}
-          choose={(s) => setChosen(Number(s))}
-          label={t.episodes}
-        />
-      )}
-      <ol key={season}>
-        {all
-          .filter((e) => e.season === season)
-          .map((e) => {
-            const watch = watched.find((w) => w.season === e.season && w.number === e.number)
-            return (
-              <li key={e.number}>
-                <Link to={playPath(id, e, watch && !finished(watch) ? { at: watch.position } : {})} className="episode">
-                  <span className="still">
-                    <Picture src={sized(e.image, 'w500')} />
-                    <span className="still-play">
-                      <Play fill="currentColor" aria-hidden="true" />
-                    </span>
-                    {watch && (
-                      <span className="bar">
-                        <span
-                          style={{ width: `${finished(watch) ? 100 : (watch.position / watch.duration) * 100}%` }}
-                        />
-                      </span>
-                    )}
-                  </span>
-                  <span className="episode-text">
-                    <span className="episode-name">{e.name ? `${e.number}. ${e.name}` : t.episode(e.number)}</span>
-                    {!!e.minutes && <span className="quiet">{t.minutes(e.minutes)}</span>}
-                    {e.plot && <span className="episode-plot">{e.plot}</span>}
-                  </span>
-                </Link>
-              </li>
-            )
-          })}
-      </ol>
-    </section>
   )
 }
 

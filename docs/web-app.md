@@ -39,13 +39,16 @@ For everyone at home, including people who do not like computers.
 - Around the line and the buttons, nothing is pressed: a press that misses the line
   by a little must not pause the picture behind.
 - The programmes of a channel open in the player, at the one that is watched:
-  beside the picture, and they stay to try another; under it on a phone held
-  upright, where they give their place back to the buttons.
+  beside the picture, and they stay to try another.
 - Sound and subtitles are two tabs that say what is chosen in both, never two
   lists that look the same one after the other.
 - The keyboard's media keys and the lock screen control the player.
-- On a phone held upright, the controls are under the picture and always there.
-  On its side they are over the picture, and leave like everywhere else.
+- On a phone held upright, nothing is on the picture: the way back and the title are
+  over it, the controls under it on as few lines as possible, always there. The rest
+  of the screen is for what else there is to watch: the programmes of the channel or
+  the channels beside it, the episodes, or what a film is about. What does not play
+  says so in place of the picture, and the rest stays.
+- On its side the controls are over the picture, and leave like everywhere else.
 - Full screen on an iPhone is the phone's own player, the same in every browser. It
   only knows the video element, so that one tells the truth: its time is that of
   the film (a gap in the playlist stands for what is before the start), its length

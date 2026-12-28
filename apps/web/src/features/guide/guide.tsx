@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { Play, Tv } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { type Programme, queries, type Title } from '../../api'
 import { useSession } from '../../app/session'
 import { Choices } from '../../components/choices'
 import { Failed, Message } from '../../components/message'
 import { useI18n } from '../../i18n'
+import { centre } from '../../lib/centre'
 import { present } from '../../lib/clock'
 import { playPath } from '../../lib/paths'
 import { dayOf, fromStart, OnAir, ProgrammeSheet, stateOf } from './programme'
@@ -17,6 +18,8 @@ export interface Inside {
   at: number
   /** Without a programme: live. */
   play: (programme?: Programme) => void
+  /** What can be there instead of the programmes. */
+  instead?: { name: string; shown: boolean; show: (shown: boolean) => void; list: ReactNode }
 }
 
 /** What a channel showed and will show, by day. It opens where the picture is,
@@ -37,48 +40,69 @@ export const Guide = memo(function Guide({ id, channel, inside }: { id: string; 
     [schedule.data],
   )
 
-  if (schedule.isError) return <Failed retry={() => void schedule.refetch()} />
-  if (!schedule.data)
-    return (
-      <div className="programmes" aria-hidden="true">
-        {Array.from({ length: 7 }, (_, i) => (
-          <div key={i} className="skeleton programme" />
-        ))}
-      </div>
-    )
-  if (days.length === 0) return <Message icon={<Tv />} title={t.noGuide} />
-
   const at = inside?.at ?? now
-  // After midnight, it can still be a programme of the evening before.
-  const current = schedule.data.programmes.find((p) => p.start <= at && at < p.stop)
+  // After midnight, it can still be a programme of the evening before. When two
+  // overlap, the player names the last one.
+  const current = schedule.data?.programmes.findLast((p) => p.start <= at && at < p.stop)
   const here = String(dayOf(current?.start ?? at))
-  const day = chosen ?? (days.some(([d]) => String(d) === here) ? here : String(days[0]![0]))
-  const shown = days.find(([d]) => String(d) === day)?.[1] ?? []
+  const day = chosen ?? (days.some(([d]) => String(d) === here) ? here : String(days[0]?.[0]))
+  const { instead } = inside ?? {}
+  const list = () => {
+    if (instead?.shown) return instead.list
+    if (schedule.isError) return <Failed retry={() => void schedule.refetch()} />
+    if (!schedule.data)
+      return (
+        <div className="programmes" aria-hidden="true">
+          {Array.from({ length: 7 }, (_, i) => (
+            <div key={i} className="skeleton programme" />
+          ))}
+        </div>
+      )
+    if (days.length === 0) return <Message icon={<Tv />} title={t.noGuide} />
+    return (
+      <ol className="programmes player-list" key={day}>
+        {days
+          .find(([d]) => String(d) === day)?.[1]
+          .map((p) => (
+            <OneProgramme
+              key={p.start}
+              id={id}
+              programme={p}
+              current={p === current}
+              now={now}
+              replayDays={schedule.data.replay_days}
+              play={inside?.play}
+              open={setOpen}
+            />
+          ))}
+      </ol>
+    )
+  }
   return (
     <>
-      <div className="days">
-        <Choices
-          of={days.map(([d]) => ({ id: String(d), text: t.day(d) }))}
-          value={day}
-          choose={setChosen}
-          label={t.guide}
-        />
-      </div>
-      <ol className="programmes" key={day}>
-        {shown.map((p) => (
-          <OneProgramme
-            key={p.start}
-            id={id}
-            programme={p}
-            current={p === current}
-            now={now}
-            replayDays={schedule.data.replay_days}
-            play={inside?.play}
-            open={setOpen}
-          />
-        ))}
-      </ol>
-      {open && channel && (
+      {(instead || days.length > 0) && (
+        <div className="days">
+          {instead && (
+            <button className="choice" aria-pressed={instead.shown} onClick={() => instead.show(!instead.shown)}>
+              {instead.name}
+            </button>
+          )}
+          {days.length > 0 && (
+            <Choices
+              of={days.map(([d]) => ({ id: String(d), text: t.day(d) }))}
+              value={day}
+              off={instead?.shown}
+              choose={(d) => {
+                setChosen(d)
+                instead?.show(false)
+              }}
+              label={t.guide}
+            />
+          )}
+        </div>
+      )}
+      {list()}
+      {open && channel && schedule.data && (
         <ProgrammeSheet
           channel={channel}
           replayDays={schedule.data.replay_days}
@@ -89,15 +113,6 @@ export const Guide = memo(function Guide({ id, channel, inside }: { id: string; 
     </>
   )
 })
-
-/** What is watched is what people look for first, often far down the day. */
-function centre(li: HTMLElement) {
-  const list = li.closest('.player-guide .programmes')
-  if (list)
-    list.scrollTop +=
-      li.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - li.offsetHeight) / 2
-  else if (li.getBoundingClientRect().bottom > innerHeight) li.scrollIntoView({ block: 'center' })
-}
 
 function OneProgramme({
   id,

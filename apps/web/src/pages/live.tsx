@@ -9,10 +9,11 @@ import { Failed, Message } from '../components/message'
 import { ChannelLogo } from '../components/picture'
 import { Pick } from '../components/sheet'
 import { Swap } from '../components/swap'
-import { eveningOf, OnAir, ProgrammeSheet } from '../features/guide/programme'
+import { ChannelLink } from '../features/guide/channel-link'
+import { eveningOf, ProgrammeSheet } from '../features/guide/programme'
 import { useI18n } from '../i18n'
 import { present } from '../lib/clock'
-import { channelPath, playPath } from '../lib/paths'
+import { channelPath } from '../lib/paths'
 
 const TOPICS = [
   'general',
@@ -134,34 +135,13 @@ export function Live() {
   )
 }
 
-function ChannelRow({ channel: { title, now, next, favourite } }: { channel: Channel }) {
+function ChannelRow({ channel }: { channel: Channel }) {
+  const { title, favourite } = channel
   const t = useI18n()
   const { profile } = useSession()
   return (
     <li className="channel-row">
-      <Link to={playPath(title.id)} className="channel-link">
-        <ChannelLogo id={title.id} name={title.name} profile={profile.id} image={title.image} />
-        <span className="channel-text">
-          <span className="channel-name">{title.name}</span>
-          {now ? (
-            <>
-              <span className="channel-now">{now.title}</span>
-              <span className="channel-time">
-                {t.time(now.start)}
-                <OnAir now={now} />
-                {t.time(now.stop)}
-              </span>
-            </>
-          ) : (
-            !title.event && <span className="channel-now quiet">{t.noGuide}</span>
-          )}
-          {next && (
-            <span className="channel-next">
-              {t.time(next.start)} {next.title}
-            </span>
-          )}
-        </span>
-      </Link>
+      <ChannelLink channel={channel} />
       <div className="channel-more">
         {title.guide && (
           <Link

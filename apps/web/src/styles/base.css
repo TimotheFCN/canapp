@@ -179,41 +179,6 @@ ol {
   }
 }
 
-/* Small buttons with their word under the picture. */
-.word-button {
-  flex: 1 1 0;
-  min-width: 0;
-  display: grid;
-  justify-items: center;
-  align-content: start;
-  gap: 0.5rem;
-  padding: 0.25rem 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
-  border-radius: var(--radius);
-}
-.word-button > svg,
-.word-button > .swap-icon {
-  width: 54px;
-  height: 54px;
-  padding: 15px;
-  border-radius: 50%;
-  background: var(--fill-more);
-  transition:
-    scale 180ms var(--out),
-    background-color 180ms;
-}
-.word-button > .swap-icon svg {
-  width: 24px;
-  height: 24px;
-}
-.word-button:active > :first-child {
-  scale: 0.92;
-  background: var(--fill-most);
-}
-
 /* Choices of one thing among a few, such as a genre. */
 .choices {
   display: flex;
