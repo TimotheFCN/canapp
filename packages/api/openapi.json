@@ -2155,7 +2155,7 @@
             "items": {
               "$ref": "#/components/schemas/Track"
             },
-            "description": "Each at `subtitles-<index>.vtt`, next to the playlist. Their times count\nfrom the beginning of the film, not of the playlist."
+            "description": "Each at `subtitles-<index>.vtt`, next to the playlist. Their times count\nfrom the beginning of the film, not of the playlist. `main.m3u8`, there\ntoo, is for players that show them by themselves: each has its number for\na name."
           },
           "subtitles_suggested": {
             "type": [

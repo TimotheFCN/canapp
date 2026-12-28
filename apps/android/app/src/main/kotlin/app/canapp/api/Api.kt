@@ -443,7 +443,9 @@ data class Playing(
     val quality: Quality,
     /**
      * Each at `subtitles-<index>.vtt`, next to the playlist. Their times count
-     * from the beginning of the film, not of the playlist.
+     * from the beginning of the film, not of the playlist. `main.m3u8`, there
+     * too, is for players that show them by themselves: each has its number for
+     * a name.
      */
     val subtitles: List<Track>,
     @SerialName("subtitles_suggested") val subtitlesSuggested: Int? = null,

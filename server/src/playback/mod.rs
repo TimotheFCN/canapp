@@ -5,6 +5,7 @@ pub mod clock;
 pub mod ffmpeg;
 pub mod keyframes;
 pub mod relay;
+pub mod subtitles;
 pub mod tracks;
 
 use crate::catalogue::Shared;
@@ -12,7 +13,7 @@ use crate::catalogue::entry::Kind;
 use crate::catalogue::rules::Quality;
 use crate::playback::clock::{Clock, Clocks, since};
 use crate::playback::ffmpeg::{
-    Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage,
+    Cut, END, Media, NoPicture, PLAYLIST, Start, beginning, look_at, part_number, parts, repackage, until,
 };
 use crate::playback::keyframes::Wanted;
 use crate::playback::relay::{Address, Enough, Relay, Sent};
@@ -101,7 +102,9 @@ pub struct Playing {
     pub audio: Vec<Track>,
     pub audio_playing: Option<usize>,
     /// Each at `subtitles-<index>.vtt`, next to the playlist. Their times count
-    /// from the beginning of the film, not of the playlist.
+    /// from the beginning of the film, not of the playlist. `main.m3u8`, there
+    /// too, is for players that show them by themselves: each has its number for
+    /// a name.
     pub subtitles: Vec<Track>,
     pub subtitles_suggested: Option<usize>,
 }
@@ -281,7 +284,7 @@ impl Stream {
         let ended = list.contains(END);
         // The player asks for what follows.
         if self.past() && ended && !self.lost.load(Ordering::Relaxed) {
-            return Some(list);
+            return Some(until(&list, self.watched.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
         }
         let received =
             self.placed.get().map_or(0.0, |(at, _)| *at) + parts(&list).map(|(_, length)| length).sum::<f64>();
@@ -291,12 +294,25 @@ impl Stream {
             None => ended,
         };
         if whole || !(ended || over) {
-            return Some(list);
+            return Some(until(&list, self.watched.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
         }
         // The tools write an end when the source hangs up. What was received can
         // still be watched, but it must not look like the end of the film.
         let last = parts(&list).last().map_or(0, |(number, _)| number);
         (self.watched.load(Ordering::Relaxed) < last).then(|| list.replace(END, ""))
+    }
+
+    async fn subtitles(&self, file: subtitles::File) -> Option<String> {
+        let list = || self.playlist();
+        Some(match file {
+            subtitles::File::Everything => subtitles::everything(&self.media.get()?.as_ref()?.subtitles),
+            subtitles::File::Playlist { track } => subtitles::playlist(track, &list()?),
+            subtitles::File::Part { track, number } => {
+                let text = tokio::fs::read_to_string(self.folder.join(format!("subtitles-{track}.vtt"))).await.ok()?;
+                let (at, _) = self.placed.get()?;
+                subtitles::part(&text, &list()?, number, *at)
+            }
+        })
     }
 }
 
@@ -903,6 +919,9 @@ impl Players {
         }
         if let Some(number) = part_number(name) {
             stream.watched.store(number, Ordering::Relaxed);
+        }
+        if let Some(file) = subtitles::File::named(name) {
+            return stream.subtitles(file).await.map(String::into_bytes);
         }
         tokio::fs::read(stream.folder.join(name)).await.ok()
     }

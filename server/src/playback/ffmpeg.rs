@@ -100,6 +100,23 @@ pub fn parts(list: &str) -> impl Iterator<Item = (u32, f64)> {
     })
 }
 
+/// A playlist without the parts that are more than this many seconds after the one
+/// that is watched, since they come in one go from a fast source. One more is shown
+/// for each that is asked for: Apple's player gives up on a playlist that stays the
+/// same.
+pub fn until(list: &str, watched: u32, seconds: f64) -> &str {
+    let mut ahead = 0.0;
+    let last = parts(list).filter(|(number, _)| *number > watched).find(|(_, length)| {
+        ahead += length;
+        ahead >= seconds
+    });
+    let end = last.and_then(|(number, _)| {
+        let name = format!("part-{number}.m4s\n");
+        Some(list.find(&name)? + name.len())
+    });
+    end.map_or(list, |end| &list[..end])
+}
+
 pub fn part_number(name: &str) -> Option<u32> {
     name.strip_prefix("part-")?.strip_suffix(".m4s")?.parse().ok()
 }
@@ -392,5 +409,22 @@ pub async fn beginning(folder: &Path) -> Result<Beginning> {
             _ => tokio::time::sleep(Duration::from_millis(50)).await,
         }
         tries += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_playlist_grows_as_it_is_watched() {
+        let part = |n| format!("#EXTINF:4.0,\npart-{n}.m4s\n");
+        let list = format!("#EXTM3U\n{}{END}\n", (0..6).map(part).collect::<String>());
+        let shown = |watched| {
+            let list = until(&list, watched, 8.0);
+            (parts(list).count(), list.contains(END))
+        };
+        assert_eq!([0, 1, 3].map(shown), [(3, false), (4, false), (6, false)]);
+        assert_eq!(shown(4), (6, true));
     }
 }

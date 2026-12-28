@@ -209,6 +209,17 @@ async fn a_film_plays_with_the_right_sound_and_subtitles() {
     let second: u32 = words.strip_prefix("seconde ").unwrap().parse().unwrap();
     let shown = format!("{:02}:{:02}.0", second / 60, second % 60);
     assert!(time.starts_with(&shown), "subtitles have the time of the film: {time} {words}");
+
+    // Players that show subtitles by themselves find the same ones in the stream.
+    let stream = |file: &str| original["address"].as_str().unwrap().replace("index.m3u8", file);
+    let suggested = &original["subtitles_suggested"];
+    let everything = house.text(&stream("main.m3u8")).await;
+    let named = format!("NAME=\"{suggested}\",LANGUAGE=\"fr\"");
+    assert!(everything.contains(&named) && everything.ends_with("index.m3u8\n"), "{everything}");
+    let list = house.text(&stream(&format!("subtitles-{suggested}.m3u8"))).await;
+    let part = list.lines().find(|l| l.ends_with(".vtt")).unwrap();
+    let part = house.text(&stream(part)).await;
+    assert!(part.starts_with("WEBVTT") && part.contains(words), "{part}");
     assert_eq!(house.connections.counts().refused, 0);
 }
 
