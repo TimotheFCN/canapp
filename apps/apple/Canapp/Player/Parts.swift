@@ -39,6 +39,8 @@ nonisolated struct Received: Equatable, Sendable {
     var range: ClosedRange<Double> { start...max(start, end) }
 
     mutating func read(_ list: PartList) {
+        // A list that ends sooner than the one before says nothing new, and would move the start.
+        guard let newest = list.parts.last, newest.number >= last else { return }
         for part in list.parts where part.number > last {
             end += part.length
             longest = max(longest, part.length)

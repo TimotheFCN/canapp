@@ -148,10 +148,17 @@ the device, HDR, AirPlay and picture in picture. The buttons are the app's own, 
 - `main.m3u8`, next to the playlist, names the picture and its subtitles, cut in parts
   like the picture. The system then draws them itself, so they follow into the small
   picture and to another screen. Without subtitles, the app takes the playlist alone.
-- AVPlayer gives up after about ten readings of a playlist that stays the same, as when
-  a film is paused or everything is received. So the playlist grows by a part each time one
-  is asked for, the app keeps only half a minute ready, and a player that gave up gets
-  a new item, which goes on in less than a tenth of a second.
+- AVPlayer gives up after about seven complaints that the playlist stays the same, as when
+  a film is paused, and what was ready goes with it. So the playlist grows by a part each time
+  one is asked for, and never loses one. While a film is paused, the app asks for one more part
+  from time to time. A player that gave up gets a new item, which goes on from the same place.
+- Two minutes of a film are kept ready, or 150 MB if that is less: a mobile network stops for
+  half a minute without anyone noticing. A channel only has what the source sent.
+- When the network is gone, the app waits for it with the same stream, and goes on where the
+  picture stopped. After a minute, the server has ended the stream or soon will: the app asks for
+  the same version again. Only a stream that fails while the server answers counts against a version.
+- A new stream starts at a whole picture, often a few seconds before the wanted moment. The
+  app begins exactly at that moment.
 - It reads the playlist again only after the length of a part. Started with a single part
   of a channel, it stands still a moment later: the app waits until it has a little more than
   the longest part, for 1.5 s at most. With fewer than three parts, it also does not

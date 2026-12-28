@@ -32,6 +32,14 @@ struct PartsTests {
         #expect(received.count == 4)
     }
 
+    @Test func `a list that is shorter for a moment moves nothing`() {
+        var received = Received()
+        received.read(list(0...5))
+        let before = received
+        received.read(list(0...3))
+        #expect(received == before)
+    }
+
     @Test func `the same list twice changes nothing`() {
         var received = Received()
         received.read(list(0...3))

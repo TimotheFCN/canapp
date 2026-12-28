@@ -145,6 +145,8 @@ struct Stream {
     placed: tokio::sync::OnceCell<(f64, f64)>,
     /// The number of the last part a viewer asked for.
     watched: AtomicU32,
+    /// The highest one: a playlist must never lose what it had.
+    furthest: AtomicU32,
 }
 
 /// Someone in front of a stream.
@@ -284,7 +286,7 @@ impl Stream {
         let ended = list.contains(END);
         // The player asks for what follows.
         if self.past() && ended && !self.lost.load(Ordering::Relaxed) {
-            return Some(until(&list, self.watched.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
+            return Some(until(&list, self.furthest.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
         }
         let received =
             self.placed.get().map_or(0.0, |(at, _)| *at) + parts(&list).map(|(_, length)| length).sum::<f64>();
@@ -294,7 +296,7 @@ impl Stream {
             None => ended,
         };
         if whole || !(ended || over) {
-            return Some(until(&list, self.watched.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
+            return Some(until(&list, self.furthest.load(Ordering::Relaxed), AHEAD_SECONDS).to_owned());
         }
         // The tools write an end when the source hangs up. What was received can
         // still be watched, but it must not look like the end of the film.
@@ -650,6 +652,7 @@ impl Players {
             from: std::sync::OnceLock::new(),
             placed: tokio::sync::OnceCell::new(),
             watched: AtomicU32::new(0),
+            furthest: AtomicU32::new(0),
         });
         state.streams.push(stream.clone());
         Reserved::New(stream)
@@ -919,6 +922,7 @@ impl Players {
         }
         if let Some(number) = part_number(name) {
             stream.watched.store(number, Ordering::Relaxed);
+            stream.furthest.fetch_max(number, Ordering::Relaxed);
         }
         if let Some(file) = subtitles::File::named(name) {
             return stream.subtitles(file).await.map(String::into_bytes);

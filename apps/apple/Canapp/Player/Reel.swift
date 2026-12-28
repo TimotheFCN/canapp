@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import OSLog
 
 /// One stream of the server, in the player. Times are seconds since the beginning of the stream.
 ///
@@ -16,11 +17,16 @@ final class Reel {
         case ended
         /// The server says that there is no more.
         case over
+        /// The server was out of reach for so long that it ended the stream, or will.
+        case lost
         /// The player cannot go on. `picture`: because of what it was given.
         case failed(picture: Bool)
         /// A part of this length took so long to come.
         case part(length: Double, took: Double)
     }
+
+    /// To find out why a source does not play well: in the Console app, under the ID of this one.
+    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "player")
 
     private(set) var received = Received()
     let live: Bool
@@ -47,8 +53,18 @@ final class Reel {
     private var lastTime = 0.0
     /// The server did not answer since then.
     private var silent: ContinuousClock.Instant?
+    /// The last time it did.
+    private var heard = ContinuousClock.now
+    /// It answers again since then. What the player had asked for before may never come.
+    private var back: ContinuousClock.Instant?
+    /// The last part did.
+    private var arrived: ContinuousClock.Instant?
+    /// The player said that it cannot go on.
+    private var broken = false
     /// The first part came.
     private var first: ContinuousClock.Instant?
+    /// The server has no more. What was received can still be watched.
+    private var over = false
     private var closed = false
 
     /// `address`: of all that is in the stream. `list`: of its picture, which is what counts here.
@@ -65,20 +81,19 @@ final class Reel {
         self.tell = tell
         let settings = URLSessionConfiguration.default
         settings.urlCache = nil
-        settings.timeoutIntervalForRequest = 8
+        settings.timeoutIntervalForRequest = 6
         http = URLSession(configuration: settings)
         player.appliesMediaSelectionCriteriaAutomatically = false
         tasks.append(
             Task { [weak self] in
-                let start = live || from < 0.5 ? nil : from
                 while let self, !Task.isCancelled {
                     await read()
                     if item == nil, received.count > 0 {
                         first = first ?? .now
-                        if start == nil ? canStart : canJump { play(from: start) }
+                        if live ? canStart : canStart(at: from) { play(from: live ? nil : from) }
                     }
-                    if received.ended { return }
-                    let pause = item == nil ? 0.2 : live ? 2 : 4
+                    if over { return }
+                    let pause = item == nil ? 0.2 : still != nil || silent != nil ? 1 : live ? 2 : 4
                     try? await Task.sleep(for: .seconds(pause))
                 }
             })
@@ -101,8 +116,15 @@ final class Reel {
         do {
             let (data, response) = try await http.data(from: list)
             guard !Task.isCancelled else { return }
+            // Not after one answer that was only late, nor if a part came meanwhile.
+            if let silent, .now - silent > .seconds(3), arrived.map({ $0 < silent }) ?? true { back = .now }
             silent = nil
-            if (response as? HTTPURLResponse)?.statusCode == 404 { return tell(.over) }
+            let away = ContinuousClock.now - heard
+            heard = .now
+            if (response as? HTTPURLResponse)?.statusCode == 404 {
+                over = true
+                return tell(away > Self.kept ? .lost : .over)
+            }
             if let list = PartList(String(decoding: data, as: UTF8.self)) { received.read(list) }
         } catch {
             silent = silent ?? .now
@@ -118,11 +140,13 @@ final class Reel {
         let asset = AVURLAsset(url: address, options: [AVURLAssetHTTPCookiesKey: cookies])
         let item = AVPlayerItem(asset: asset)
         // It asks for a part at a time, so the list goes on changing.
-        item.preferredForwardBufferDuration = 30
+        item.preferredForwardBufferDuration = Self.leastAhead
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         self.item = item
         stale = 0
         still = nil
+        back = nil
+        broken = false
         wished = from.map { max($0 - base, 0.01) }
         // Without a jump, the player would start near the end.
         if let wished, canJump { jump(item, to: wished) }
@@ -142,6 +166,8 @@ final class Reel {
     /// With less than three parts, the player starts at once, but at the beginning. A jump makes it wait until it reads
     /// the list again, which is long.
     private var canJump: Bool { received.count >= 3 || received.ended }
+
+    private func canStart(at time: Double) -> Bool { received.ended || canJump && received.end > time + 1 }
 
     private func jump(_ item: AVPlayerItem, to seconds: Double) {
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
@@ -180,13 +206,27 @@ final class Reel {
         undo += [first.invalidate, second.invalidate]
         hear(AVPlayerItem.didPlayToEndTimeNotification) { $0.finish() }
         hear(AVPlayerItem.failedToPlayToEndTimeNotification) { $0.fail(item.error) }
-        hear(AVPlayerItem.newErrorLogEntryNotification) { $0.stale += 1 }
+        hear(AVPlayerItem.newErrorLogEntryNotification) { reel in
+            reel.stale += 1
+            if reel.stale == Self.mostStale - 3 { reel.stir(item) }
+            let error = item.errorLog()?.events.last
+            Self.log.info("complains: \(error?.errorStatusCode ?? 0) \(error?.errorComment ?? "") \(error?.uri ?? "")")
+        }
+        hear(AVPlayerItem.timeJumpedNotification) { reel in Self.log.info("jumped to \(item.currentTime().seconds)") }
         let parts = Task { [weak self] in
             do {
                 for try await part in item.metrics(forType: AVMetricHLSMediaSegmentRequestEvent.self) {
                     guard !part.isMapSegment, part.mediaType != .subtitle, let load = part.mediaResourceRequestEvent
                     else { continue }
                     let took = load.responseEndTime.timeIntervalSince(load.requestStartTime)
+                    if let size = load.networkTransactionMetrics?.transactionMetrics.last?
+                        .countOfResponseBodyBytesReceived
+                    {
+                        self?.fill(item, size: Double(size), length: part.segmentDuration)
+                    }
+                    self?.back = nil
+                    self?.stale = 0
+                    self?.arrived = .now
                     self?.tell(.part(length: part.segmentDuration, took: took))
                 }
             } catch {}
@@ -194,6 +234,27 @@ final class Reel {
         undo.append(parts.cancel)
         show(subtitles: subtitles)
     }
+
+    /// As much as gets a film over a bad moment of a mobile network, and still fits in memory. A channel has no more to
+    /// give than what the source sent.
+    private func fill(_ item: AVPlayerItem, size: Double, length: Double) {
+        guard !live, size > 0, length > 0 else { return }
+        item.preferredForwardBufferDuration = max(Self.leastAhead, min(Self.mostAhead, Self.mostBytes * length / size))
+    }
+
+    /// The player soon gives up on a list that stays the same, as while a film is paused, and with it goes all that is
+    /// ready. One more part makes the list change.
+    private func stir(_ item: AVPlayerItem) {
+        guard !live, ahead < Self.mostAhead * 2 else { return }
+        item.preferredForwardBufferDuration = ahead + received.longest + 1
+    }
+
+    /// It gives up after about seven complaints.
+    private static let mostStale = 6
+    /// Seconds.
+    private static let leastAhead = 30.0
+    private static let mostAhead = 120.0
+    private static let mostBytes = 150_000_000.0
 
     private func changed() {
         switch player.timeControlStatus {
@@ -223,8 +284,15 @@ final class Reel {
     }
 
     private func fail(_ error: (any Error)?) {
-        tell(.failed(picture: silent == nil && (error as? AVError).map { Self.ofPicture.contains($0.code) } ?? false))
+        if silent == nil, let error = error as? AVError, Self.ofPicture.contains(error.code) {
+            return tell(.failed(picture: true))
+        }
+        // The network, most often. What was received can still be watched.
+        broken = true
     }
+
+    /// The server ends a stream that nobody asked for since a little longer.
+    private static let kept = Duration.seconds(60)
 
     private static let ofPicture: Set<AVError.Code> = [
         .decodeFailed, .decoderNotFound, .decoderTemporarilyUnavailable, .fileFormatNotRecognized,
@@ -234,7 +302,7 @@ final class Reel {
 
     /// Regularly, to notice a player that gave up.
     func tick() {
-        guard let item, moves else { return still = nil }
+        guard let item, moves, !over else { return still = nil }
         let time = item.currentTime().seconds
         if time != lastTime {
             lastTime = time
@@ -246,15 +314,17 @@ final class Reel {
         }
         guard let since = still else { return still = .now }
         let waited = ContinuousClock.now - since
-        let more = received.end - self.time > 4
-        // It has what it needs, or stopped asking for it. Otherwise it may still come.
-        let patience: Duration = ahead > 1 || stale > 2 ? .seconds(2) : .seconds(20)
-        if ahead > 1 || more, waited > patience {
-            revive()
-        } else if let silent, .now - silent > .seconds(12), waited > .seconds(12) {
+        if let silent {
+            // Another stream would not come either. The picture goes on when the network is back.
+            guard .now - silent > Self.kept, waited > Self.kept else { return }
             still = nil
-            tell(.failed(picture: false))
+            return tell(.lost)
         }
+        guard ahead > 1 || received.end - self.time > 4 else { return }
+        // It stopped asking for more, or asked when nothing passed. Otherwise more is on its way, perhaps slowly, and to
+        // ask again would lose what already came.
+        let patience = stale >= Self.mostStale || broken ? 2 : back != nil ? 1 : max(20, received.longest * 4)
+        if waited > .seconds(patience), arrived.map({ .now - $0 > .seconds(patience) }) ?? true { revive() }
     }
 
     private func revive() {
@@ -278,11 +348,13 @@ final class Reel {
 
     func resume() {
         moves = true
-        if stale > 2, !live { play(from: time) } else { player.play() }
+        if stale >= Self.mostStale || broken, !live { play(from: time) } else { player.play() }
     }
 
     /// Where the picture is.
     var time: Double {
+        // While it jumps, the player tells where the part begins that it jumps into.
+        if let wished, !isThere { return base + wished }
         guard let seconds = item?.currentTime().seconds, seconds.isFinite else { return base }
         return base + seconds
     }
@@ -290,13 +362,18 @@ final class Reel {
     /// How many seconds are ready to be watched.
     var ahead: Double {
         guard let item else { return 0 }
-        let now = item.currentTime()
+        let now = CMTime(seconds: time - base, preferredTimescale: 600)
         let near = now + CMTime(value: 1, timescale: 5)
         let range = item.loadedTimeRanges.map(\.timeRangeValue).first { $0.start <= near && $0.end > now }
         return range.map { ($0.end - now).seconds } ?? 0
     }
 
-    var waited: Double { still.map { ($0.duration(to: .now)) / .seconds(1) } ?? 0 }
+    /// How long the picture has been waiting for a server that answers. It is asked every second meanwhile, and a request
+    /// that nothing answers takes long to fail.
+    var waited: Double {
+        guard let still, silent == nil, .now - heard < .seconds(4) else { return 0 }
+        return max(still, back ?? still).duration(to: .now) / .seconds(1)
+    }
 
     func seek(to time: Double) {
         guard let item else { return }

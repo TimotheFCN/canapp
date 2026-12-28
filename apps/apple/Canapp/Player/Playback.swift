@@ -1,6 +1,5 @@
 import AVFoundation
 import Observation
-import OSLog
 
 /// What to watch. `at`: where to start, as in `Request`.
 struct Watching: Hashable {
@@ -97,6 +96,8 @@ final class Playback {
     /// Not live any more, on top of what the player keeps ready.
     private static let late = 8.0
     private static let mostFailures = 5
+    /// Between two whole pictures.
+    private static let mostBefore = 20.0
     private static let presses = Duration.milliseconds(400)
     private static let missedFor = Duration.seconds(10)
 
@@ -256,6 +257,7 @@ final class Playback {
     private func ask(
         _ at: Double?, countedBack: Double?, audio: Int? = nil, before: Double? = nil
     ) async -> Result<Playing, Failure> {
+        Reel.log.info("asks for a stream from \(at ?? 0), without \(self.avoid.count) versions")
         let title = wanted.title
         let request = Request(
             at: at.map { Int($0) },
@@ -319,7 +321,7 @@ final class Playback {
             let answer = await ask(at, countedBack: counted, audio: audio, before: before)
             if Task.isCancelled { return }
             switch answer {
-            case .success(let playing): show(playing)
+            case .success(let playing): show(playing, at: at)
             // Nothing was kept until now.
             case .failure(let failure):
                 if failure.why == .noReplay, let at, at > now - Self.nothingFor {
@@ -340,7 +342,8 @@ final class Playback {
         }
     }
 
-    private func show(_ playing: Playing) {
+    /// `at`: the moment to go on from. A stream can only start where a whole picture is, often a few seconds before.
+    private func show(_ playing: Playing, at: Double?) {
         delay = playing.delay ?? delay
         self.playing = playing
         live = channel && playing.at == nil
@@ -353,8 +356,12 @@ final class Playback {
         reel?.close()
         let list = session.server.url(playing.address)
         let all = playing.subtitles.isEmpty ? list : list.deletingLastPathComponent().appending(path: "main.m3u8")
+        var from = playing.from
+        // Unless nothing was kept there.
+        if let at, let start = playing.at, 0..<Self.mostBefore ~= at - start - from { from = at - start }
+        Reel.log.info("version \(playing.version) from \(playing.at ?? 0) + \(from)")
         let reel = Reel(
-            in: player, address: all, list: list, cookies: session.server.cookies, live: live, from: playing.from,
+            in: player, address: all, list: list, cookies: session.server.cookies, live: live, from: from,
             subtitles: playing.subtitles(for: habits.subtitles)
         ) { [weak self] in self?.heard($0) }
         reel.lift = lift
@@ -364,11 +371,9 @@ final class Playback {
 
     private static var clock: Double { ProcessInfo.processInfo.systemUptime }
 
-    /// To find out why a source does not play well: in the Console app, under the ID of this one.
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "player")
-
     private func heard(_ event: Reel.Event) {
-        Self.log.info("\(String(describing: event)) at \(self.reel?.time ?? 0), \(self.reel?.ahead ?? 0) ready")
+        let at = channel ? reel?.time ?? 0 : origin + (reel?.time ?? 0)
+        Reel.log.info("\(String(describing: event)) at \(at), \(self.reel?.ahead ?? 0) ready")
         guard !moving, !left else { return }
         switch event {
         case .plays, .stands:
@@ -380,11 +385,13 @@ final class Playback {
             // The stream can start a little before what was asked.
             time = position
         case .waits:
-            if !starting, !paused, slowness.stopped(now: Self.clock) { ease() }
+            // The player says it several times for one stop.
+            if !starting, !paused, !waiting, slowness.stopped(now: Self.clock) { ease() }
             waiting = true
         case .ended: over()
         // What was received can still be watched while another stream is asked for.
         case .over: repair(picture: false)
+        case .lost: load(from(position))
         case .failed(let picture):
             waiting = !paused
             repair(picture: picture)
@@ -426,6 +433,7 @@ final class Playback {
         guard let playing, !moving, habits.quality == nil, wanted.version == nil,
             let most = playing.quality.below(in: playing.qualities)
         else { return }
+        Reel.log.info("too slow for \(playing.quality.rawValue)")
         habits.slow = most
         // Without a picture yet, there is nothing to go on from.
         if starting { load(from(position)) } else { replace() }
@@ -452,7 +460,8 @@ final class Playback {
                 if let new { stop(new) }
                 return
             }
-            if let new { show(new) } else { load(from(position)) }
+            let at = origin + reel.time
+            if let new { show(new, at: new.at == nil ? nil : at) } else { load(from(at)) }
         }
     }
 
