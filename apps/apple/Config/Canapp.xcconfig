@@ -1,0 +1,29 @@
+// What a person who publishes the app changes: its ID, and who signs it.
+APP_ID = com.timothefocone.canapp
+DEVELOPMENT_TEAM =
+
+MARKETING_VERSION = 0.1
+CURRENT_PROJECT_VERSION = 1
+
+SDKROOT = auto
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator appletvos appletvsimulator
+TARGETED_DEVICE_FAMILY = 1,2,3
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+TVOS_DEPLOYMENT_TARGET = 26.0
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+
+SWIFT_VERSION = 6.0
+SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
+SWIFT_APPROACHABLE_CONCURRENCY = YES
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+STRING_CATALOG_GENERATE_SYMBOLS = YES
+SWIFT_EMIT_LOC_STRINGS = NO
+LOCALIZATION_PREFERS_STRING_CATALOGS = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+ALWAYS_SEARCH_USER_PATHS = NO
+CLANG_ENABLE_MODULES = YES
+DEAD_CODE_STRIPPING = YES
+// The television's display settings are a property AVKit adds to windows: without a symbol of its own in use, AVKit
+// would not be linked, and asking for them would stop the app.
+OTHER_LDFLAGS = -framework AVKit

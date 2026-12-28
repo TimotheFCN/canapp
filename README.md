@@ -50,7 +50,7 @@ recommend any. It reads Xtream-compatible services today; network tuners
 | -------------------------------------------- | ----------------------------------- | ----------------------- |
 | Any web browser                              | Web app, served by the server       | Available               |
 | Android phone, tablet, Android TV, Google TV | [Native app](apps/android)          | Built, not released yet |
-| iPhone, iPad, Apple TV                       | Native app                          | Planned                 |
+| iPhone, iPad, Apple TV                       | [Native app](apps/apple)            | Built, not released yet |
 | Samsung TV                                   | TV app                              | Planned                 |
 | Other TV players                             | Through an Xtream-compatible output | Planned                 |
 

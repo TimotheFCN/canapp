@@ -100,7 +100,8 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
   exceeds a one-stream limit. The relay closes first, waits for the source to
   notice, then opens.
 - It stops reading when two minutes are ready ahead of the viewer, so a film
-  nobody finishes is not downloaded.
+  nobody finishes is not downloaded. The playlist names no more than that either,
+  even if a fast source sent more at once.
 - A channel can only be shown from a whole picture. The relay leaves out what
   comes before the last one that is not after the wanted moment, and the pictures
   after it that need what was left out: with sound but no picture, or with those,
@@ -133,3 +134,28 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
   again from there, at the nearest key frame before. Subtitles keep the film's
   own times, and the server measures where the playlist really starts, so that
   they match the picture and the clock is exact.
+
+### How a stream reaches the Apple apps
+
+AVPlayer, the system's player, reads the same playlist. Everything the server sends
+is something it plays, so another engine (AetherEngine, VLC) would only weigh more:
+AetherEngine itself hands such a playlist to AVPlayer. With it come the decoders of
+the device, HDR, AirPlay and picture in picture. The buttons are the app's own, over
+`AVPlayerLayer`.
+
+- The app reads the playlist too. That tells what was received, which AVPlayer does
+  not say, and whether the stream failed.
+- `main.m3u8`, next to the playlist, names the picture and its subtitles, cut in parts
+  like the picture. The system then draws them itself, so they follow into the small
+  picture and to another screen. Without subtitles, the app takes the playlist alone.
+- AVPlayer gives up after about ten readings of a playlist that stays the same, as when
+  a film is paused or everything is received. So the playlist grows by a part each time one
+  is asked for, the app keeps only half a minute ready, and a player that gave up gets
+  a new item, which goes on in less than a tenth of a second.
+- It reads the playlist again only after the length of a part. Started with a single part
+  of a channel, it stands still a moment later: the app waits until it has a little more than
+  the longest part, for 1.5 s at most. With fewer than three parts, it also does not
+  start where it is asked to.
+- Subtitles chosen while it plays only show after a jump to the same place.
+- On an Apple TV, the app gives the television the frame rate and range of the film,
+  if the settings of the device allow it.

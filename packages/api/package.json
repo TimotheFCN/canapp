@@ -9,7 +9,7 @@
     "./openapi.json": "./openapi.json"
   },
   "scripts": {
-    "generate": "cargo run -q -p canapp -- api > openapi.json && openapi-typescript openapi.json -o src/schema.ts && node generate-kotlin.ts openapi.json ../../apps/android/app/src/main/kotlin/app/canapp/api/Api.kt"
+    "generate": "cargo run -q -p canapp -- api > openapi.json && openapi-typescript openapi.json -o src/schema.ts && node generate-kotlin.ts openapi.json ../../apps/android/app/src/main/kotlin/app/canapp/api/Api.kt && node generate-swift.ts openapi.json ../../apps/apple/Canapp/API/API.swift"
   },
   "dependencies": {
     "openapi-fetch": "^0.17.0"

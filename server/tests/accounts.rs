@@ -284,6 +284,7 @@ async fn devices_have_a_name_one_recognises() {
     let house = server().await;
     let known = [
         ("Canapp/0.1.0 (Android TV; Living Room TV)", "Canapp, Android TV"),
+        ("Canapp/0.1 (Apple TV)", "Canapp, Apple TV"),
         ("Canapp/0.1.0 (Android; Phone 7)", "Canapp, Android"),
         ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Firefox, Linux"),
         ("something else", "?"),

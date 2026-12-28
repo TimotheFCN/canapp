@@ -42,7 +42,7 @@ version does not play on that device.
 | Server                 | Rust, axum, SQLite, FFmpeg                                  |
 | Web app                | TypeScript, React, hls.js                                   |
 | Android phone and TV   | Kotlin, Compose, Media3                                     |
-| iPhone, iPad, Apple TV | Swift, SwiftUI, AetherEngine                                |
+| iPhone, iPad, Apple TV | Swift, SwiftUI, AVPlayer                                    |
 | Samsung TV             | TypeScript, React, AVPlay; its own interface for the remote |
 
 Target: a server with 2 cores and 4 GB of memory, Intel, AMD or ARM, without
@@ -52,8 +52,8 @@ video hardware.
 
 The server describes its HTTP API with OpenAPI, generated from its own types.
 `pnpm api` writes that description to `packages/api`, with the TypeScript types
-of the web app and the Kotlin client of the Android app. The API
-is the only contract between the server and the apps.
+of the web app, the Kotlin client of the Android app and the Swift client of the
+Apple app. The API is the only contract between the server and the apps.
 
 Every address needs a signed-in device, except signing in. Streams are HLS
 playlists that the server writes as the video arrives.

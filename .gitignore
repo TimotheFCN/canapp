@@ -2,6 +2,7 @@
 /target
 node_modules
 dist
+/apps/apple/build
 
 # Local data: catalogues, their encryption keys, and the dev environment
 *.db
@@ -13,3 +14,4 @@ dist
 .DS_Store
 .idea
 *.swp
+xcuserdata

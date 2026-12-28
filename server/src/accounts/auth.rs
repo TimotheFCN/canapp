@@ -198,6 +198,7 @@ fn device_name(headers: &HeaderMap) -> String {
         ("Web0S", "LG TV"),
         ("iPhone", "iPhone"),
         ("iPad", "iPad"),
+        ("Apple TV", "Apple TV"),
         ("Android TV", "Android TV"),
         ("Android", "Android"),
         ("Windows", "Windows"),

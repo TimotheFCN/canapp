@@ -12,9 +12,10 @@ From the repository root, with pnpm (never npm or yarn):
 
 - `pnpm check`: formatting, lints and type checks for TypeScript and Rust. Must pass.
 - `pnpm check:android`: the same for the Android app, with its tests. Needs JDK 21 and the Android SDK.
+- `pnpm check:apple`: the same for the Apple app. Needs a Mac with Xcode; give it your own simulator in `CANAPP_SIMULATOR`.
 - `pnpm fix`: formats and applies safe fixes.
 - `pnpm test`: all tests. Prefer one file while iterating: `cargo test -p canapp --test <file>`.
-- `pnpm api`: after changing the server's API. Never edit what it writes by hand: `packages/api/openapi.json`, `src/schema.ts` and the Android app's `Api.kt`.
+- `pnpm api`: after changing the server's API. Never edit what it writes by hand: `packages/api/openapi.json`, `src/schema.ts`, the Android app's `Api.kt` and the Apple app's `API.swift`.
 - `pnpm dev`: fake provider, server and web app on http://127.0.0.1:5180.
 
 The machine may be shared: stop the servers you start.
@@ -26,7 +27,8 @@ The machine may be shared: stop the servers you start.
 - No country, provider or channel name in code: naming rules are data, in `rules.toml`.
 - Never use a real subscription, login or TMDB key in tests or docs.
 - Interface texts exist in every language of the app (`apps/web/src/i18n`, `res/values*`
-  on Android). Use the words a streaming app would use, without explanatory sentences.
+  on Android, `Localizable.xcstrings` on Apple). Use the words a streaming app
+  would use, without explanatory sentences.
 - The web player has deliberate workarounds for Safari and iOS: read its comments
   before simplifying it.
 - Comments say why. Do not restate the code or describe your change in comments.
