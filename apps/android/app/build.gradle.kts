@@ -10,7 +10,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
-        applicationId = "io.github.timothefcn.canapp"
+        applicationId = "com.timothefocone.canapp"
         // Android TV 8, and the variable font.
         minSdk = 26
         targetSdk = 37
