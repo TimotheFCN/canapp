@@ -17,7 +17,7 @@ use crate::playback::ffmpeg::{
 };
 use crate::playback::keyframes::Wanted;
 use crate::playback::relay::{Address, Enough, Relay, Sent};
-use crate::playback::tracks::{Listener, Track};
+use crate::playback::tracks::{Listener, Track, complete};
 use crate::sources::Origin;
 use crate::sources::refresh::Refresher;
 use crate::sources::xtream::{Client, Login};
@@ -107,6 +107,9 @@ pub struct Playing {
     /// a name.
     pub subtitles: Vec<Track>,
     pub subtitles_suggested: Option<usize>,
+    /// The one of `qualities` that has the complete subtitles in the person's
+    /// language, if it is known and this version has none.
+    pub subtitles_in: Option<Quality>,
 }
 
 /// Why nothing plays, in terms a person can act on.
@@ -180,6 +183,8 @@ struct State {
     zones: HashMap<String, TimeZone>,
     /// When versions failed.
     failures: HashMap<i64, Instant>,
+    /// Versions opened only to know their subtitles.
+    looked_at: HashSet<i64>,
 }
 
 pub struct Players {
@@ -202,6 +207,9 @@ const START_SOON: Duration = Duration::from_secs(12);
 const START_AGAIN: Duration = Duration::from_secs(8);
 /// Recordings usually start within a second.
 const LOOK_WITHIN: Duration = Duration::from_secs(4);
+/// How much later a film may start, once, to know the subtitles of its other
+/// versions.
+const LOOK_AT_OTHERS_WITHIN: Duration = Duration::from_secs(3);
 /// Where to look when nothing was kept, each counted from the one before.
 const MINUTES_FURTHER: [i64; 5] = [1, 2, 4, 8, 16];
 const LATELY: i64 = 15 * 60;
@@ -418,6 +426,9 @@ impl Players {
             Some(_) => (&a.market, a.subtitled, a.multi_audio) == (&b.market, b.subtitled, b.multi_audio),
             None => suits(a, &person.market, person.original) == suits(b, &person.market, person.original),
         };
+        // What the person gets by choosing another quality.
+        let is_other =
+            |a: &Version, b: &Version| a.doubt.is_none() && supported(a) && kin(a, b) && quality(a) != quality(b);
         let screen = request.screen.unwrap_or(Quality::Uhd);
         // The person's choice counts as long as it works.
         if let Some(chosen) = request.version.filter(|v| !request.avoid.contains(v)) {
@@ -458,15 +469,15 @@ impl Players {
                 unsupported = true;
                 continue;
             }
-            let (remote_id, extension) = match (request.season, request.number) {
+            let file = |origin: &Origin, version: i64| match (request.season, request.number) {
                 (Some(season), Some(number)) => {
-                    let episode =
-                        episodes.iter().find(|(id, e)| *id == version.id && (e.season, e.number) == (season, number));
-                    let Some((_, e)) = episode else { continue };
-                    (e.remote_id.clone(), e.extension.clone())
+                    let mut files = episodes.iter().filter(|(id, _)| *id == version);
+                    let (_, e) = files.find(|(_, e)| (e.season, e.number) == (season, number))?;
+                    Some((e.remote_id.clone(), e.extension.clone()))
                 }
-                _ => (origin.remote_id.clone(), origin.extension.clone()),
+                _ => Some((origin.remote_id.clone(), origin.extension.clone())),
             };
+            let Some((remote_id, extension)) = file(&origin, version.id) else { continue };
             let address: Box<dyn Fn(Start) -> Address + Send + Sync> = match start {
                 Start::Live | Start::Film(_) => {
                     let url = login.stream(origin.kind, &remote_id, extension.as_deref())?;
@@ -507,10 +518,24 @@ impl Players {
                 }
             };
             let Some(stream) = stream else { continue };
+            let mut others = Vec::new();
+            if let Start::Film(_) = start {
+                // With the connection that this stream has: another source may have none left.
+                let unknown = |v: &&Version| v.subtitles.is_none() && v.source == version.source;
+                let mut unknown: Vec<_> = every.iter().filter(unknown).filter(|v| is_other(v, &version)).collect();
+                unknown.sort_by_key(|v| picture(v, screen));
+                for v in unknown {
+                    let Some(origin) = self.store.read().origin(v.id)? else { continue };
+                    let Some((remote_id, extension)) = file(&origin, v.id) else { continue };
+                    let address = login.stream(origin.kind, &remote_id, extension.as_deref())?;
+                    others.push(Other { version: v.id, remote_id, address });
+                }
+            }
             let chosen = Chosen {
                 version: version.id,
                 remote_id,
                 address,
+                others,
                 request: &request,
                 listener: Listener {
                     language: &person.language,
@@ -537,6 +562,14 @@ impl Players {
                     playing.quality = quality(&version);
                     playing.qualities = like.clone().map(quality).collect::<BTreeSet<_>>().into_iter().rev().collect();
                     playing.versions = like.filter(|v| quality(v) == playing.quality).map(|v| v.id).collect();
+                    if origin.kind != Kind::Live && !complete(&playing.subtitles).contains(&person.language) {
+                        // What was just learnt is in there.
+                        let versions = self.store.seen_by(viewer).versions(&request.title)?;
+                        let has = |v: &&Version| v.subtitles.as_ref().is_some_and(|s| s.contains(&person.language));
+                        let others = versions.iter().filter(|v| playable(v) && is_other(v, &version)).filter(has);
+                        let offered = others.filter(|v| playing.qualities.contains(&quality(v)));
+                        playing.subtitles_in = offered.min_by_key(|v| picture(v, screen)).map(quality);
+                    }
                     let film = playing.duration.filter(|_| origin.kind == Kind::Movie);
                     let id = version.id;
                     let media = stream.media.get().cloned().flatten();
@@ -601,6 +634,49 @@ impl Players {
         } else {
             Refusal::NotPlayable
         }))
+    }
+
+    /// Another version may have the subtitles that this one lacks. Sources do not
+    /// say, so its file is opened, only once.
+    async fn look_at_others(&self, stream: &Stream, chosen: &Chosen<'_>) {
+        let rules = self.store.read().rules.clone();
+        let began = Instant::now();
+        for other in &chosen.others {
+            let left = LOOK_AT_OTHERS_WITHIN.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            if self.state.lock().unwrap().looked_at.contains(&other.version) {
+                continue;
+            }
+            let (line, url) = (new_id(), other.address.clone());
+            let url: Address = Arc::new(move || url.clone());
+            let address = self.relay.open(&line, url, Sent::Film, Box::new(|| false), Arc::default(), Arc::default());
+            let found = tokio::select! {
+                found = look_at(&address, Start::Film(0), left, &rules) => found,
+                () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
+            };
+            self.relay.close(&line).await;
+            if stream.stop.is_cancelled() {
+                break;
+            }
+            self.state.lock().unwrap().looked_at.insert(other.version);
+            let media = match found {
+                Ok(media) => media,
+                Err(e) => {
+                    eprintln!("could not look at another version: {e:#}");
+                    continue;
+                }
+            };
+            let (id, technical) = (other.version, media.technical.clone());
+            let enough = complete(&media.subtitles).iter().any(|l| l == chosen.listener.language);
+            self.state.lock().unwrap().media.insert((id, other.remote_id.clone()), media);
+            let saved = self.store.write(move |store| store.save_file(id, &technical, true)).await;
+            saved.unwrap_or_else(|e| eprintln!("remembering a file: {e:#}"));
+            if enough {
+                break;
+            }
+        }
     }
 
     /// Forgets the tracks of a version. Says whether they were `known` before it
@@ -730,6 +806,7 @@ impl Players {
                     audio: media.audio,
                     audio_playing,
                     subtitles: media.subtitles,
+                    subtitles_in: None,
                 }))
             }
             refused => {
@@ -848,14 +925,11 @@ impl Players {
     /// Looks at the file, then starts repackaging it.
     async fn launch(&self, stream: &Arc<Stream>, chosen: &Chosen<'_>) -> Result<Option<Media>> {
         std::fs::create_dir_all(&stream.folder)?;
-        let (line, address, start) = match self.open(stream, chosen).await {
-            Ok(opened) => opened,
-            Err(e) => {
-                stream.stop.cancel();
-                stream.closed.cancel();
-                return Err(e);
-            }
+        let failed = |_: &anyhow::Error| {
+            stream.stop.cancel();
+            stream.closed.cancel();
         };
+        let (mut line, mut address, start) = self.open(stream, chosen).await.inspect_err(failed)?;
         // Any past moment is like the others of the channel.
         let key = (chosen.version, format!("{}{}", chosen.remote_id, if stream.past() { " again" } else { "" }));
         let known = self.state.lock().unwrap().media.get(&key).cloned();
@@ -867,6 +941,15 @@ impl Players {
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             },
         };
+        if let Ok(media) = &media
+            && chosen.request.codecs.contains(&media.codec)
+            && chosen.lacks_subtitles(media)
+        {
+            // One connection at a time.
+            self.relay.close(&line).await;
+            self.look_at_others(stream, chosen).await;
+            (line, address, _) = self.open(stream, chosen).await.inspect_err(failed)?;
+        }
         let command = match &media {
             Ok(media) if chosen.request.codecs.contains(&media.codec) => {
                 self.state.lock().unwrap().media.insert(key, media.clone());
@@ -950,10 +1033,18 @@ impl Players {
     }
 }
 
+/// A version of another quality, whose subtitles nobody knows.
+struct Other {
+    version: i64,
+    remote_id: String,
+    address: String,
+}
+
 struct Chosen<'a> {
     version: i64,
     remote_id: String,
     address: Box<dyn Fn(Start) -> Address + Send + Sync>,
+    others: Vec<Other>,
     request: &'a Request,
     listener: Listener<'a>,
     /// How long to wait for a picture.
@@ -964,6 +1055,17 @@ impl Chosen<'_> {
     fn audio(&self, media: &Media) -> Option<usize> {
         let asked = media.audio.iter().find(|t| Some(t.index) == self.request.audio).map(|t| t.index);
         asked.or_else(|| self.listener.sound(&media.audio, self.request.sound.as_deref()))
+    }
+
+    /// Whether this person hears another language than theirs and cannot read
+    /// everything that is said.
+    fn lacks_subtitles(&self, media: &Media) -> bool {
+        let sound = self.audio(media);
+        let heard = media.audio.iter().find(|t| Some(t.index) == sound).and_then(|t| t.language.as_deref());
+        let own = self.listener.language;
+        !self.others.is_empty()
+            && heard.is_some_and(|l| l != own)
+            && !complete(&media.subtitles).iter().any(|l| l == own)
     }
 }
 

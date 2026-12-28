@@ -49,7 +49,10 @@ struct LivePage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { countries(market) } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { countries(market) }
+                Me()
+            }
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 10) {
                     when.pickerStyle(.segmented).padding(.horizontal, Space.edge)
@@ -64,8 +67,10 @@ struct LivePage: View {
         .looks(at: .channels(profile.id, market))
         .looks(at: .channels(profile.id, market, event: true))
         .looks(at: tonight ? .evening(profile.id, market, from: from) : nil)
-        // It stays, also when a first favourite comes before it.
-        .onChange(of: topic?.topic, initial: true) { if wanted == nil { wanted = topic?.topic } }
+        // It stays, also when a first favourite comes before it. Events can be known before the channels.
+        .onChange(of: normal.value == nil ? nil : topic?.topic, initial: true) { _, first in
+            if wanted == nil { wanted = first }
+        }
     }
 
     private func light(_ channels: [Channel]?) -> URL? {

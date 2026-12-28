@@ -5,7 +5,7 @@
 use crate::catalogue::entry::Technical;
 use crate::catalogue::rules::{Hdr, Purpose, Rules};
 use crate::catalogue::text;
-use crate::playback::tracks::{Facts, Track, tidy_audio, tidy_subtitles};
+use crate::playback::tracks::{Facts, Track, complete, tidy_audio, tidy_subtitles};
 use crate::store::now;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -296,10 +296,8 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     // The sound with the most channels, as a person would describe the film.
     let sound =
         report.streams.iter().filter(|f| f.codec_type == "audio").max_by_key(|f| (f.channels, usize::MAX - f.index));
-    let mut languages: Vec<String> = Vec::new();
-    for track in audio.iter().filter(|t| t.purpose == Purpose::Everything) {
-        languages.extend(track.language.clone().filter(|l| !languages.contains(l)));
-    }
+    // The others are images, which only a conversion of the picture shows.
+    let subtitles = tidy_subtitles(tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]), duration);
     let technical = Technical {
         width: picture.width,
         video_codec: Some(codec.clone()),
@@ -307,17 +305,10 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
         audio_codec: sound.and_then(|f| f.codec_name.clone()),
         audio_channels: sound.and_then(|f| f.channels),
         kbps: report.format.as_ref().and_then(|f| Some(f.bit_rate.as_ref()?.parse::<u32>().ok()? / 1000)),
-        languages,
+        languages: complete(&audio),
+        subtitles: Some(complete(&subtitles)),
     };
-    Ok(Media {
-        video: picture.index,
-        codec,
-        audio,
-        technical,
-        // The others are images, which only a conversion of the picture shows.
-        subtitles: tidy_subtitles(tracks("subtitle", &["subrip", "ass", "ssa", "mov_text", "webvtt"]), duration),
-        duration,
-    })
+    Ok(Media { video: picture.index, codec, audio, technical, subtitles, duration })
 }
 
 pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize>, folder: &Path) -> Command {

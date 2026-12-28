@@ -118,6 +118,7 @@ fn technical(info: &Value) -> Option<Technical> {
         audio_channels: number(audio, "channels"),
         kbps: number(info, "bitrate"),
         languages: Vec::new(),
+        subtitles: None,
     })
 }
 

@@ -55,5 +55,8 @@ extension Playing {
     }
 
     /// Whether there is anything to choose among the tracks.
-    var hasTracks: Bool { audio.count > 1 || !subtitles.isEmpty }
+    var hasTracks: Bool { audio.count > 1 || hasSubtitles }
+
+    /// Here or in another quality.
+    var hasSubtitles: Bool { !subtitles.isEmpty || subtitlesIn != nil }
 }

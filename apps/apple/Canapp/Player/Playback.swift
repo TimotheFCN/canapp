@@ -588,4 +588,10 @@ final class Playback {
         habits.subtitles = playing.subtitles.first { $0.index == index }.map(Wish.like) ?? .off
         reel?.show(subtitles: index)
     }
+
+    /// The complete ones in the person's language, which this version does not have.
+    func chooseSubtitles(in quality: Quality) {
+        habits.subtitles = .like(Track(index: 0, language: session.profile.language, purpose: .everything))
+        choose(quality: quality)
+    }
 }

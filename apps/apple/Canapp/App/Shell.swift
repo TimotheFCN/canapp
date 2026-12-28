@@ -70,7 +70,8 @@ private struct Pages<Root: View>: View {
         NavigationStack(path: path) {
             root
                 #if os(iOS)
-                    .toolbar { Me() }
+                    // It stays in the corner: the page about channels puts its own button before it.
+                    .toolbar { if place != .live { Me() } }
                 #endif
                 .navigationDestination(for: Route.self) { route in
                     switch route {
@@ -86,7 +87,7 @@ private struct Pages<Root: View>: View {
 
 #if os(iOS)
     /// Who watches, which leads to what they prefer.
-    private struct Me: ToolbarContent {
+    struct Me: ToolbarContent {
         @State private var open = false
         @Environment(Session.self) private var session
         @Environment(\.words) private var t
@@ -119,6 +120,20 @@ private struct Looks<Value: Decodable & Sendable>: ViewModifier {
     }
 }
 
+#if os(iOS)
+    /// Beside the buttons, not under them: a large title there moves with the page, over what the page keeps in place
+    /// below the bar.
+    private struct PageName: ViewModifier {
+        let name: String
+        /// Opened from another page. Beside the way back, there is no room for a large one.
+        @Environment(\.isPresented) private var opened
+
+        func body(content: Content) -> some View {
+            content.navigationTitle(name).toolbarTitleDisplayMode(opened ? .inline : .inlineLarge)
+        }
+    }
+#endif
+
 extension View {
     func looks<Value>(at query: Query<Value>?) -> some View { modifier(Looks(query: query)) }
 
@@ -127,7 +142,7 @@ extension View {
         #if os(tvOS)
             self
         #else
-            navigationTitle(name)
+            modifier(PageName(name: name))
         #endif
     }
 }

@@ -164,7 +164,7 @@ struct TracksMenu<Label: View>: View {
         if let playing = playback.playing, playing.hasTracks {
             let sounds = playing.audio.count > 1
             let name =
-                !sounds ? t(.subtitles) : playing.subtitles.isEmpty ? t(.sound) : t(.soundAndSubtitles)
+                !sounds ? t(.subtitles) : playing.hasSubtitles ? t(.soundAndSubtitles) : t(.sound)
             Menu {
                 // Not pickers: these would hide the titles.
                 if sounds {
@@ -176,10 +176,16 @@ struct TracksMenu<Label: View>: View {
                         }
                     }
                 }
-                if !playing.subtitles.isEmpty {
+                if playing.hasSubtitles {
                     Section(t(.subtitles)) {
                         row(Choice(id: nil, text: t(.off)), chosen: playback.subtitles == nil) {
                             playback.choose(subtitles: nil)
+                        }
+                        if let quality = playing.subtitlesIn {
+                            let more = t(.availableIn(t.quality(quality)))
+                            row(Choice(id: nil, text: t.spoken(t.language), more: more), chosen: false) {
+                                playback.chooseSubtitles(in: quality)
+                            }
                         }
                         ForEach(named(playing.subtitles, t)) { one in
                             row(one, chosen: one.id == playback.subtitles) { playback.choose(subtitles: one.id) }

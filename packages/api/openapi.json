@@ -2157,6 +2157,17 @@
             },
             "description": "Each at `subtitles-<index>.vtt`, next to the playlist. Their times count\nfrom the beginning of the film, not of the playlist. `main.m3u8`, there\ntoo, is for players that show them by themselves: each has its number for\na name."
           },
+          "subtitles_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quality",
+                "description": "The one of `qualities` that has the complete subtitles in the person's\nlanguage, if it is known and this version has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subtitles_suggested": {
             "type": [
               "integer",
@@ -3006,6 +3017,16 @@
           },
           "subtitled": {
             "type": "boolean"
+          },
+          "subtitles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Those of the subtitles that say everything, once the file was opened."
           },
           "video_codec": {
             "type": [

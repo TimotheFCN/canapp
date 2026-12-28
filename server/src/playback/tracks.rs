@@ -107,6 +107,15 @@ pub fn tidy_subtitles(mut tracks: Vec<Track>, duration: Option<u32>) -> Vec<Trac
     without_repeats(tracks)
 }
 
+/// The languages in which everything is said.
+pub fn complete(tracks: &[Track]) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for track in tracks.iter().filter(|t| t.purpose == Purpose::Everything) {
+        languages.extend(track.language.clone().filter(|l| !languages.contains(l)));
+    }
+    languages
+}
+
 /// Whose film it is: what they understand and prefer.
 #[derive(Debug, Clone, Copy)]
 pub struct Listener<'a> {

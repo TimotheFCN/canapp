@@ -350,6 +350,7 @@ fn version(row: &Row, doubt: Option<Doubt>) -> Version {
         audio_channels: technical.audio_channels,
         kbps: technical.kbps.filter(|_| real),
         languages: technical.languages,
+        subtitles: technical.subtitles,
         catchup_days: row.entry.catchup_days,
         doubt,
     }

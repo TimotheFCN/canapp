@@ -688,3 +688,48 @@ async fn a_person_can_choose_the_quality() {
     let film = json!({"profile": 1, "title": film, "quality": "hd"});
     assert!(house.play(film).await.is_ok(), "a quality that does not exist is no reason to refuse");
 }
+
+/// A few seconds in English, as wide as this, with these French subtitles.
+fn short_film(folder: &std::path::Path, width: u32, subtitles: &str) -> PathBuf {
+    let film = folder.join(format!("{width}.mkv"));
+    let lines = folder.join("lines.srt");
+    std::fs::write(&lines, "1\n00:00:01,000 --> 00:00:09,000\nBonjour\n\n").unwrap();
+    let picture = format!("color=size={width}x{}:rate=5:duration=12", width * 9 / 16);
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", "sine=duration=12", "-i"])
+        .arg(lines)
+        .args(["-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-g", "10"])
+        .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt", "-metadata:s:a:0", "language=eng"])
+        .args(["-metadata:s:s:0", "language=fre", "-metadata:s:s:0", &format!("title={subtitles}")])
+        .arg(&film)
+        .status();
+    assert!(made.unwrap().success());
+    film
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_is_told_which_quality_has_the_subtitles() {
+    let folder = tempfile::tempdir().unwrap();
+    let others = vec![
+        ("movie/1", short_film(folder.path(), 1920, "SDH")),
+        ("movie/2", short_film(folder.path(), 3840, "European")),
+    ];
+    let house = house_of("http://127.0.0.1:1".into(), Provider { others, ..first() }).await;
+    let film = json!({"profile": 2, "title": house.id("voyage dans la lune"), "screen": "fhd"});
+    let phone = house.play(film.clone()).await.unwrap().0;
+    assert_eq!(phone["subtitles"][0]["purpose"], "hearing");
+    assert_eq!(phone["subtitles_in"], "uhd");
+    let opened = house.connections.counts().total;
+
+    let mut choice = film.clone();
+    choice["quality"] = phone["subtitles_in"].clone();
+    let other = house.play(choice).await.unwrap().0;
+    assert_eq!((&other["quality"], &other["subtitles"][0]["purpose"]), (&json!("uhd"), &json!("everything")));
+    assert_eq!(other["subtitles_in"], Value::Null, "it has them itself");
+
+    let again = house.play(film).await.unwrap().0;
+    assert_eq!(again["subtitles_in"], "uhd");
+    let counts = house.connections.counts();
+    assert!(counts.total <= opened + 4, "the other one is opened once: {counts:?} after {opened}");
+    assert_eq!(counts.refused, 0, "one connection at a time");
+}

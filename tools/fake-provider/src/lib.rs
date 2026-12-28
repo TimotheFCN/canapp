@@ -31,6 +31,8 @@ pub struct Provider {
     pub slowness: Duration,
     /// What it plays, whatever is asked: see `film`.
     pub film: Option<PathBuf>,
+    /// What it plays instead for some of them, such as "movie/1".
+    pub others: Vec<(&'static str, PathBuf)>,
     /// Without one, each stream counts from zero.
     pub clock: Option<Broadcast>,
     pub connections: Connections,
@@ -367,6 +369,7 @@ async fn stream(State(p): State<Arc<Provider>>, uri: Uri, headers: HeaderMap) ->
     let place: Vec<&str> = uri.path().split(['/', '.']).filter(|p| !p.is_empty()).collect();
     let replay = place[0] == "timeshift";
     let name = format!("{}/{}", place[0], place[if replay { 5 } else { 3 }]);
+    let film = p.others.iter().find(|(other, _)| *other == name).map_or(film, |(_, other)| other);
     let fault = p.connections.fault(&name);
     if fault == Some(Fault::Gone) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();

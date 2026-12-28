@@ -917,6 +917,7 @@ export interface components {
              *     a name.
              */
             subtitles: components["schemas"]["Track"][];
+            subtitles_in?: components["schemas"]["Quality"] | null;
             subtitles_suggested?: number | null;
             /** Format: int64 */
             version: number;
@@ -1172,6 +1173,8 @@ export interface components {
             quality_from?: components["schemas"]["Evidence"] | null;
             source: string;
             subtitled: boolean;
+            /** @description Those of the subtitles that say everything, once the file was opened. */
+            subtitles?: string[] | null;
             video_codec?: string | null;
         };
         /** @description How far a profile got. Films are season 0, number 0. */

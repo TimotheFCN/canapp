@@ -80,6 +80,9 @@ pub struct Version {
     /// Those of the sound, once it was played.
     #[serde(default)]
     pub languages: Vec<String>,
+    /// Those of the subtitles that say everything, once the file was opened.
+    #[serde(default)]
+    pub subtitles: Option<Vec<String>>,
     pub catchup_days: u16,
     pub doubt: Option<Doubt>,
 }

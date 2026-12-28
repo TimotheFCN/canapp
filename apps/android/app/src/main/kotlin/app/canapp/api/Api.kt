@@ -448,6 +448,7 @@ data class Playing(
      * a name.
      */
     val subtitles: List<Track>,
+    @SerialName("subtitles_in") val subtitlesIn: Quality? = null,
     @SerialName("subtitles_suggested") val subtitlesSuggested: Int? = null,
     val version: Long,
     /**
@@ -756,6 +757,8 @@ data class Version(
     @SerialName("quality_from") val qualityFrom: Evidence? = null,
     val source: String,
     val subtitled: Boolean,
+    /** Those of the subtitles that say everything, once the file was opened. */
+    val subtitles: List<String>? = null,
     @SerialName("video_codec") val videoCodec: String? = null,
 )
 

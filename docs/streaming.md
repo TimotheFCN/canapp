@@ -126,6 +126,13 @@ source ── relay (one connection, closed before the next) ── FFmpeg ─�
 - By default: the sound of the person's language and country, without audio
   description. With it, the subtitles for only the foreign parts, if there are
   any; with a sound in another language, the complete ones.
+- Versions of one film differ: the Full HD file can have only the "forced" subtitles
+  when the 4K one has them all. A source does not say so, and may not allow a second
+  stream to look. So when someone hears another language and this version has no
+  complete subtitles in theirs, the files of the other qualities are opened before it
+  starts, once, for 3 s at most. What they have is remembered for the title, for all
+  the episodes of a series. `Playing::subtitles_in` names the quality, and the
+  subtitles menu of the Apple apps offers it.
 - Who prefers the original sound hears the language the film was made in, which the
   metadata service knows; without it, English among several. If the file has
   neither, what the person understands. Never just the first track, which is

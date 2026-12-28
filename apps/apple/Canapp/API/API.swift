@@ -598,6 +598,7 @@ nonisolated struct Playing: Decodable, Hashable, Sendable {
     /// too, is for players that show them by themselves: each has its number for
     /// a name.
     var subtitles: [Track]
+    var subtitlesIn: Quality?
     var subtitlesSuggested: Int?
     var version: Int
     /// This version and those a person would not tell from it: the same language
@@ -616,6 +617,7 @@ nonisolated struct Playing: Decodable, Hashable, Sendable {
         case qualities
         case quality
         case subtitles
+        case subtitlesIn = "subtitles_in"
         case subtitlesSuggested = "subtitles_suggested"
         case version
         case versions
@@ -961,6 +963,8 @@ nonisolated struct Version: Decodable, Hashable, Sendable {
     var qualityFrom: Evidence?
     var source: String
     var subtitled: Bool
+    /// Those of the subtitles that say everything, once the file was opened.
+    var subtitles: [String]?
     var videoCodec: String?
 
     enum CodingKeys: String, CodingKey {
@@ -981,6 +985,7 @@ nonisolated struct Version: Decodable, Hashable, Sendable {
         case qualityFrom = "quality_from"
         case source
         case subtitled
+        case subtitles
         case videoCodec = "video_codec"
     }
 }
@@ -1005,6 +1010,7 @@ nonisolated extension Version {
         qualityFrom = try all.decodeIfPresent(Evidence.self, forKey: .qualityFrom)
         source = try all.decode(String.self, forKey: .source)
         subtitled = try all.decode(Bool.self, forKey: .subtitled)
+        subtitles = try all.decodeIfPresent([String].self, forKey: .subtitles)
         videoCodec = try all.decodeIfPresent(String.self, forKey: .videoCodec)
     }
 }

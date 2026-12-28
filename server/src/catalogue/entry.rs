@@ -139,4 +139,6 @@ pub struct Technical {
     pub kbps: Option<u32>,
     /// Those of the sound. Only known once it was played.
     pub languages: Vec<String>,
+    /// Those of the subtitles that say everything, once the file was opened.
+    pub subtitles: Option<Vec<String>>,
 }
