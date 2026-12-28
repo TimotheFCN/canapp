@@ -177,12 +177,13 @@ fn cookie(token: &str, headers: &HeaderMap) -> HeaderValue {
     text.parse().expect("only letters and digits")
 }
 
-/// "Firefox, Windows". Only names, which are the same in every language.
+/// "Firefox, Windows" or "Canapp, Android TV". Only names, which are the same in every language.
 fn device_name(headers: &HeaderMap) -> String {
     let agent = headers.get(header::USER_AGENT).and_then(|a| a.to_str().ok()).unwrap_or("");
     // The first match counts: browsers also name those they resemble.
     let first = |names: &[(&str, &'static str)]| names.iter().find(|(sign, _)| agent.contains(sign)).map(|(_, n)| *n);
     let browser = first(&[
+        ("Canapp/", "Canapp"),
         ("SamsungBrowser", "Samsung Internet"),
         ("Edg", "Edge"),
         ("OPR/", "Opera"),
@@ -197,6 +198,7 @@ fn device_name(headers: &HeaderMap) -> String {
         ("Web0S", "LG TV"),
         ("iPhone", "iPhone"),
         ("iPad", "iPad"),
+        ("Android TV", "Android TV"),
         ("Android", "Android"),
         ("Windows", "Windows"),
         ("Macintosh", "Mac"),

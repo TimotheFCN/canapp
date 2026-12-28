@@ -1,7 +1,9 @@
 * text=auto eol=lf
 *.png binary
+*.bat text eol=crlf
 
 packages/api/openapi.json linguist-generated
 packages/api/src/schema.ts linguist-generated
+apps/android/app/src/main/kotlin/app/canapp/api/Api.kt linguist-generated
 pnpm-lock.yaml linguist-generated
 Cargo.lock linguist-generated

@@ -24,7 +24,8 @@ Each step must be useful on its own before the next one starts.
 | Going back on a channel, for days if the source keeps it: one timeline across programmes, with the exact time of the picture | Built, tried with a real source    |
 | Quality choice in the player                                                                                                 | Built, tried with a real source    |
 | Recordings                                                                                                                   | Missing                            |
-| Xtream-compatible output, Android, Samsung, Apple, downloads                                                                 | Missing                            |
+| Android phone, tablet and TV                                                                                                 | Built, tried on emulators          |
+| Xtream-compatible output, Samsung, Apple, downloads                                                                          | Missing                            |
 
 ## Order
 

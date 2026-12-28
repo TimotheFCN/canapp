@@ -1,0 +1,12 @@
+# Compiled when the app is installed, rather than while it is first used: all of Canapp, which is small, and what it
+# needs of the libraries that do not come with a list of their own.
+Lapp/canapp/**;
+HSPLapp/canapp/**->**(**)**
+HSPLandroidx/navigation3/**->**(**)**
+HSPLandroidx/navigationevent/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
+HSPLkotlinx/serialization/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLandroidx/media3/exoplayer/**->**(**)**
+HSPLandroidx/media3/extractor/mp4/**->**(**)**

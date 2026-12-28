@@ -52,7 +52,7 @@ video hardware.
 
 The server describes its HTTP API with OpenAPI, generated from its own types.
 `pnpm api` writes that description to `packages/api`, with the TypeScript types
-the web app uses; native apps generate their client from the same file. The API
+of the web app and the Kotlin client of the Android app. The API
 is the only contract between the server and the apps.
 
 Every address needs a signed-in device, except signing in. Streams are HLS

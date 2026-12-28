@@ -53,3 +53,17 @@ For everyone at home, including people who do not like computers.
   received asks for another stream. iOS pauses twice while it closes: who watched
   goes on watching.
 - Dark only for now, like a room where one watches television.
+
+## With a remote
+
+- Yellow is where one is, and nothing else but progress. The main button only
+  begins with it.
+- Every page begins on what one most likely came for, and is found again as it was
+  left. A row stops at its ends.
+- Back goes from the page to the bar at the top, then to the home page, then out.
+- The picture is the player: left and right jump, up and down change channel, OK
+  shows the buttons and pauses a film. What lies over the picture leaves after 4 s,
+  unless it is paused.
+- A channel is named as soon as its key is pressed. Its stream is asked for once
+  the keys rest, so that going through ten channels does not open ten.
+- Text is typed as little as possible: a television signs in with a code.

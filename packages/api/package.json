@@ -1,7 +1,7 @@
 {
   "name": "@canapp/api",
   "private": true,
-  "description": "The Canapp HTTP API: its OpenAPI description and a typed TypeScript client.",
+  "description": "The Canapp HTTP API: its OpenAPI description and typed clients.",
   "license": "MPL-2.0",
   "type": "module",
   "exports": {
@@ -9,12 +9,13 @@
     "./openapi.json": "./openapi.json"
   },
   "scripts": {
-    "generate": "cargo run -q -p canapp -- api > openapi.json && openapi-typescript openapi.json -o src/schema.ts"
+    "generate": "cargo run -q -p canapp -- api > openapi.json && openapi-typescript openapi.json -o src/schema.ts && node generate-kotlin.ts openapi.json ../../apps/android/app/src/main/kotlin/app/canapp/api/Api.kt"
   },
   "dependencies": {
     "openapi-fetch": "^0.17.0"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "openapi-typescript": "^7.13.0",
     "typescript": "catalog:"
   }

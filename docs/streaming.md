@@ -13,7 +13,9 @@ A slot is permission to hold one connection open on one login.
   cannot take the last one.
 - A slot belongs to the provider connection, not to the viewer. It is freed only
   when that connection has actually closed.
-- Lost clients: a viewer that stops reporting is dropped after a short delay.
+- Lost clients: a viewer that stops reporting is dropped after a short delay. An app
+  keeps the name of its player on the device: closed while it played, it takes its own
+  stream back instead of finding every slot taken.
 - After a server restart, wait for old connections to expire before trusting
   the count.
 - Catalogue and guide refreshes run one at a time per login.

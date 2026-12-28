@@ -6,6 +6,7 @@
     "dev": "tools/dev.sh",
     "build": "pnpm --filter @canapp/web build && cargo build --release -p canapp",
     "check": "vp check && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "check:android": "apps/android/gradlew -p apps/android ktfmtCheck lintDebug testDebugUnitTest",
     "fix": "vp check --fix && cargo fmt --all",
     "test": "cargo test --workspace",
     "api": "pnpm --filter @canapp/api generate"

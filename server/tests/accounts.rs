@@ -278,3 +278,24 @@ async fn a_pin_keeps_a_child_out_of_the_other_profiles() {
     assert_eq!(send(&parent, Method::DELETE, profile(adult, "/pin"), json!({})).await, 204);
     assert_eq!(home(&tablet, adult).await, 200);
 }
+
+#[tokio::test]
+async fn devices_have_a_name_one_recognises() {
+    let house = server().await;
+    let known = [
+        ("Canapp/0.1.0 (Android TV; Living Room TV)", "Canapp, Android TV"),
+        ("Canapp/0.1.0 (Android; Phone 7)", "Canapp, Android"),
+        ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Firefox, Linux"),
+        ("something else", "?"),
+    ];
+    for (agent, name) in known {
+        let answer = Client::new()
+            .post(format!("{house}/api/door"))
+            .header("user-agent", agent)
+            .json(&json!({"name": "Ana", "password": SECRET}));
+        let who = home::device(&answer.send().await.unwrap());
+        let devices = get(&who, format!("{house}/api/devices")).await;
+        let here = devices.as_array().unwrap().iter().find(|d| d["here"] == true).unwrap();
+        assert_eq!(here["name"], name, "{agent}");
+    }
+}

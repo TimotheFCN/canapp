@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 pub const SECRET: &str = "quiet orchard";
 
 /// A device, with the cookie it was given.
-fn device(answer: &Response) -> Client {
+pub fn device(answer: &Response) -> Client {
     let cookie = answer.headers()[SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
     let headers = HeaderMap::from_iter([(COOKIE, cookie.parse().unwrap())]);
     Client::builder().default_headers(headers).build().unwrap()
