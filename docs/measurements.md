@@ -1,6 +1,22 @@
 # Measurements
 
-What was measured against a real source. Several decisions in the other pages come from these numbers.
+What was measured, and how. Several decisions in the other pages come from these numbers.
+
+## The server alone
+
+The Docker image, limited to two cores of a laptop (Intel Core Ultra 7 255U), in December 2026.
+
+- **Import**: 6.5 s for 143,400 entries and 130,000 programmes, until everything can be searched. The
+  source was a pretend one on the same machine, so this leaves out the download.
+- **Browsing**: the median of 15 requests, on a real catalogue of 143,500 entries described by TMDB
+  (62,693 films, 16,395 series, 10,143 channels), without a network. Search 4 to 6 ms, the films of a
+  genre 38 ms, the page of a film under 1 ms, similar titles 0.17 s, home 0.19 s.
+- **Playing**: 2 s of processor time for a film of two minutes, in Full HD at 8 Mbit/s with 5.1 E-AC-3
+  sound made into AAC, FFmpeg included.
+- **Memory**: 30 MB while browsing after a start. Reading a source of this size takes it to about
+  440 MB, and much of that is not given back until the next start.
+
+## With a real source
 
 On a laptop, with a catalogue of about 50,000 entries: import and guide in 23 s,
 channels start in 1.6 s, films in 3 to 4 s, a jump inside a film takes 1 to 1.5 s.
