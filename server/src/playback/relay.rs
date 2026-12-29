@@ -176,7 +176,7 @@ pub struct Relay {
 
 /// Sources need a moment to notice that a connection was closed. Asking again
 /// too early counts as one too many.
-const SETTLE: Duration = Duration::from_millis(150);
+pub const SETTLE: Duration = Duration::from_millis(150);
 const WAITS: [Duration; 4] =
     [Duration::ZERO, Duration::from_millis(400), Duration::from_secs(1), Duration::from_secs(2)];
 /// Recordings are written every few seconds.

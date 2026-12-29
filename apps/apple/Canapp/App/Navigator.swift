@@ -11,6 +11,9 @@ enum Route: Hashable {
     case channel(Title)
     case platform(Platform)
     case browse(Browsing)
+    case downloads
+    /// Of a series, what is on this device.
+    case downloaded(Title)
 }
 
 /// Where one is, and what plays over it.
@@ -28,7 +31,7 @@ final class Navigator {
 
     func open(_ route: Route) {
         theatre.shown = false
-        paths[place, default: []].append(route)
+        if paths[place]?.last != route { paths[place, default: []].append(route) }
     }
 
     /// What a card leads to.

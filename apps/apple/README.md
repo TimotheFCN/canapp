@@ -25,7 +25,9 @@ device needs both.
 - `App/`: who is signed in, and moving between pages
 - `Pages/`, `UI/`: what is shown
 - `Player/`: `Theatre` is what is on, `Playback` one title, `Reel` one stream
-- `Data/`, `API/`: what the server says, and in which words
+- `Data/`, `API/`: what the server says, and in which words. `Downloads` is what is on
+  the device, `Courier` has the system bring it
 
 [How it looks and behaves](../../docs/web-app.md) ·
-[How it plays](../../docs/streaming.md#how-a-stream-reaches-the-apple-apps)
+[How it plays](../../docs/streaming.md#how-a-stream-reaches-the-apple-apps) ·
+[How it downloads](../../docs/streaming.md#downloads)

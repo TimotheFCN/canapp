@@ -155,7 +155,7 @@ function declaration([name, s]: [string, Schema]) {
   return `${about}nonisolated enum ${name}: String, Codable, CaseIterable, Sendable {\n${words.join('')}}\n`
 }
 
-/** What the app sends, and what that is made of. The rest is only read. */
+/** What the app sends or writes on the device, and what that is made of. The rest is only read. */
 const sent = new Set<string>()
 function sends(s: Schema | undefined) {
   if (!s) return
@@ -201,6 +201,8 @@ ${comment(o.description, '    ')}    static func ${camel(o.operationId)}(${takes
 for (const o of Object.values(paths).flatMap((methods) => Object.values(methods))) {
   sends(answerOf(o.requestBody?.content))
 }
+// Known without the server, for what is downloaded.
+for (const name of ['Account', 'EpisodeCard', 'Profile', 'Title']) sends({ $ref: name })
 
 const operations = Object.entries(paths).flatMap(([path, methods]) =>
   Object.entries(methods)

@@ -26,7 +26,8 @@ Each step must be useful on its own before the next one starts.
 | Recordings                                                                                                                   | Missing                            |
 | Android phone, tablet and TV                                                                                                 | Built, tried on emulators          |
 | iPhone, iPad and Apple TV                                                                                                    | Built, tried on simulators         |
-| Xtream-compatible output, Samsung, downloads                                                                                 | Missing                            |
+| Downloads on iPhone and iPad                                                                                                 | Built, tried on simulators         |
+| Xtream-compatible output, Samsung, downloads on Android                                                                      | Missing                            |
 
 ## Order
 
@@ -66,25 +67,14 @@ before our own apps exist.
 
 ### Offline downloads
 
-Phones and tablets (Android, iPhone, iPad). Not offered in browsers or on TVs.
+Built for iPhone and iPad: films, episodes and seasons, as described in
+[Streams and playback](streaming.md#downloads). Not offered in browsers or on TVs.
+Missing:
 
-- Films, episodes, seasons, recordings. Not live channels.
-- The user picks among existing versions, with the size shown. No conversion, so
-  no smaller size than the sources provide.
-- The server fetches the file once (load-ahead cache), frees the slot, then the
-  device copies it from the server. Interrupted copies resume. If several devices
-  want the same file, it is fetched once.
-- Fetching runs at low priority: it uses a free slot only, and gives way to
-  viewers and recordings. If the source cannot resume, it starts that file again.
-- Server copies are temporary and count against the disk cap.
-- All audio tracks and subtitles are kept, with poster and description.
-- Series option: keep the next N episodes, delete watched ones. Wi-Fi only by
-  default. Storage limit per device.
-- Progress made offline is synchronised on reconnection.
-- Each source has an "allow downloads" switch: on for local files, off by default
-  for remote sources.
-- When a profile loses access to a source, its downloads are removed the next
-  time the device connects.
+- Android phones and tablets.
+- Recordings, once there are some.
+- Series option: keep the next N episodes, delete watched ones.
+- Storage limit per device.
 
 ### Events
 

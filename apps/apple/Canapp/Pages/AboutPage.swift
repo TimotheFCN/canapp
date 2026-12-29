@@ -23,7 +23,7 @@ struct AboutPage: View {
             } else {
                 Sections {
                     Top(title: title, page: page)
-                    if title.kind == .series { EpisodeShelf(title: title, watched: page?.watched) }
+                    if title.kind == .series { EpisodeShelf(title: title, page: page) }
                     if let details = page?.details { People(details: details) }
                     if let platforms = page?.platforms, !platforms.isEmpty { Platforms(platforms: platforms) }
                     if !similar.isEmpty { Posters(heading: t(.similar), titles: similar) }
@@ -145,7 +145,8 @@ private struct Told: View {
             if size == .compact {
                 main(film: film, started: started)
                 if let started { left(of: started) }
-                Flow(spacing: 8) { others(film: film, started: started) }
+                HStack(spacing: 8) { others(film: film, started: started) }
+                    .buttonBorderShape(.roundedRectangle(radius: 18))
             } else {
                 Flow(spacing: space) {
                     main(film: film, started: started)
@@ -175,24 +176,27 @@ private struct Told: View {
     private func others(film: Bool, started: Watch?) -> some View {
         let kept = page?.favourite == true
         SwiftUI.Group {
-            if started != nil {
-                Button {
-                    navigator.watch(Watching(title: title, at: 0))
-                } label: {
-                    Act(t(.fromStart), "arrow.counterclockwise")
-                }
-            }
             Button {
                 session.favourite(title.id, !kept)
             } label: {
-                Act(kept ? t(.inList) : t(.addToList), kept ? "checkmark" : "plus")
+                Side(kept ? t(.inList) : t(.addToList), short: t(.myList), kept ? "checkmark" : "plus")
             }
             .disabled(page == nil)
+            #if os(iOS)
+                DownloadButton(title: title, page: page, tile: size == .compact)
+            #endif
             if film, let page, page.versions.count > 1 {
                 Button {
                     choosing = true
                 } label: {
-                    Act(t(.languageAndQuality), "captions.bubble")
+                    Side(t(.languageAndQuality), short: t(.languageLabel), "captions.bubble")
+                }
+            }
+            if started != nil {
+                Button {
+                    navigator.watch(Watching(title: title, at: 0))
+                } label: {
+                    Side(t(.fromStart), short: t(.start), "arrow.counterclockwise")
                 }
             }
         }
@@ -201,9 +205,47 @@ private struct Told: View {
 
     private func left(of started: Watch) -> some View {
         HStack(spacing: 14) {
-            Bar(share: started.share).frame(width: ThisDevice.isTV ? 420 : 180)
+            let bar = Bar(share: started.share)
+            if ThisDevice.isTV || size == .regular { bar.frame(width: ThisDevice.isTV ? 420 : 180) } else { bar }
             Text(t.capital(t(.left(t.minutes(started.minutesLeft))))).font(.small).foregroundStyle(Tint.quiet)
         }
+    }
+}
+
+/// What else there is to do with a title.
+private struct Side: View {
+    let text: String
+    let short: String
+    let icon: String
+    @Environment(\.horizontalSizeClass) private var size
+
+    init(_ text: String, short: String, _ icon: String) {
+        self.text = text
+        self.short = short
+        self.icon = icon
+    }
+
+    var body: some View {
+        if size == .compact, !ThisDevice.isTV {
+            Tile(text: short) { Image(systemName: icon) }.accessibilityLabel(text)
+        } else {
+            Act(text, icon)
+        }
+    }
+}
+
+/// The label of a button that shares the width of a phone with others: all as wide, however many there are.
+struct Tile<Icon: View>: View {
+    let text: String
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        VStack(spacing: 4) {
+            icon.font(.system(size: 17, weight: .semibold)).frame(height: 20)
+            Text(text).font(.small.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -246,7 +288,7 @@ private struct NextUp: View {
 
 private struct EpisodeShelf: View {
     let title: Title
-    let watched: [Watch]?
+    let page: Page?
     @Environment(Navigator.self) private var navigator
     @Environment(Cache.self) private var cache
     @Environment(Session.self) private var session
@@ -259,16 +301,25 @@ private struct EpisodeShelf: View {
         if asked.failed || (asked.value?.complete == true && all.isEmpty) {
             Failed(title: t(.noEpisodes)) { cache.changed(.episodes) }
         } else if !all.isEmpty {
-            let watched = watched ?? []
+            let watched = page?.watched ?? []
             let numbers = seasons(of: all)
             let next = upNext(all, watched: watched)?.episode
             let season = chosen ?? next?.season ?? numbers[0]
+            let here = all.filter { $0.season == season }
             VStack(alignment: .leading, spacing: ThisDevice.isTV ? 28 : 14) {
+                #if os(iOS)
+                    HStack {
+                        Text(t(.episodes)).font(.heading).lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 12)
+                        SeasonDownload(title: title, episodes: here, page: page)
+                    }
+                    .padding(.horizontal, Space.edge)
+                #endif
                 if numbers.count > 1 {
                     Chips(choices: numbers.map { Choice(id: $0, text: t.season($0)) }, chosen: season) { chosen = $0 }
                 }
                 Shelf(
-                    heading: numbers.count > 1 ? nil : t(.episodes), items: all.filter { $0.season == season },
+                    heading: numbers.count > 1 || !ThisDevice.isTV ? nil : t(.episodes), items: here,
                     width: Space.still, start: next?.season == season ? next?.id : nil
                 ) { episode in
                     let seen = watched.first { $0.place == episode.place }
@@ -284,6 +335,9 @@ private struct EpisodeShelf: View {
                             if let seen { Bar(share: seen.share).padding(Space.round) }
                         }
                     }
+                    #if os(iOS)
+                        .modifier(KeepsEpisode(title: title, episode: episode, page: page))
+                    #endif
                 }
                 .id(season)
             }

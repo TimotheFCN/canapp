@@ -7,7 +7,7 @@ const FILM: Option<u32> = Some(7200);
 
 fn track(index: usize, language: &str, market: &str, purpose: Purpose, facts: Facts) -> Track {
     let known = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-    Track { index, language: known(language), market: known(market), purpose, name: None, facts }
+    Track { index, language: known(language), market: known(market), purpose, facts, ..Default::default() }
 }
 
 fn text(index: usize, language: &str, market: &str, purpose: Purpose, lines: u32, end: u32) -> Track {

@@ -2,7 +2,7 @@ import AVFoundation
 import Observation
 import OSLog
 
-/// One stream of the server, in the player. Times are seconds since the beginning of the stream.
+/// One stream of the server in the player, or a file of this device. Times are seconds since the beginning of the stream.
 ///
 /// The player reads the same list as this, but says little about it, and gives up on one that stays the same: as when
 /// a film is paused. A new item goes on from there in less than a tenth of a second.
@@ -25,15 +25,20 @@ final class Reel {
         case part(length: Double, took: Double)
     }
 
+    enum Source {
+        /// Of all that is in it, and `list` of its picture, which is what counts here.
+        case stream(URL, list: URL, cookies: [HTTPCookie])
+        /// With its sounds and subtitles in the order that this says.
+        case file(URL, Playing)
+    }
+
     /// To find out why a source does not play well: in the Console app, under the ID of this one.
     static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "player")
 
     private(set) var received = Received()
     let live: Bool
     private let player: AVPlayer
-    private let address: URL
-    private let list: URL
-    private let cookies: [HTTPCookie]
+    private let source: Source
     private let http: URLSession
     private let tell: (Event) -> Void
     private var item: AVPlayerItem?
@@ -42,6 +47,8 @@ final class Reel {
     /// Where the player must start, in its own time, until it is there.
     private var wished: Double?
     private var subtitles: Int?
+    /// Only a file has all of them.
+    private var sound: Int?
     private var tasks: [Task<Void, Never>] = []
     /// What to undo when the item goes.
     private var undo: [() -> Void] = []
@@ -67,15 +74,12 @@ final class Reel {
     private var over = false
     private var closed = false
 
-    /// `address`: of all that is in the stream. `list`: of its picture, which is what counts here.
     init(
-        in player: AVPlayer, address: URL, list: URL, cookies: [HTTPCookie], live: Bool, from: Double, subtitles: Int?,
+        in player: AVPlayer, _ source: Source, live: Bool, from: Double, subtitles: Int?,
         tell: @escaping (Event) -> Void
     ) {
         self.player = player
-        self.address = address
-        self.list = list
-        self.cookies = cookies
+        self.source = source
         self.live = live
         self.subtitles = subtitles
         self.tell = tell
@@ -84,10 +88,20 @@ final class Reel {
         settings.timeoutIntervalForRequest = 6
         http = URLSession(configuration: settings)
         player.appliesMediaSelectionCriteriaAutomatically = false
+        switch source {
+        case .file(_, let playing):
+            received = Received(whole: Double(playing.duration ?? 0))
+            sound = playing.audioPlaying
+            play(from: from)
+        case .stream(_, let list, _): follow(list, from: from)
+        }
+    }
+
+    private func follow(_ list: URL, from: Double) {
         tasks.append(
             Task { [weak self] in
                 while let self, !Task.isCancelled {
-                    await read()
+                    await read(list)
                     if item == nil, received.count > 0 {
                         first = first ?? .now
                         if live ? canStart : canStart(at: from) { play(from: live ? nil : from) }
@@ -112,7 +126,7 @@ final class Reel {
 
     // MARK: - What the server has
 
-    private func read() async {
+    private func read(_ list: URL) async {
         do {
             let (data, response) = try await http.data(from: list)
             guard !Task.isCancelled else { return }
@@ -137,7 +151,6 @@ final class Reel {
     private func play(from: Double?) {
         forgetItem()
         base = received.start
-        let asset = AVURLAsset(url: address, options: [AVURLAssetHTTPCookiesKey: cookies])
         let item = AVPlayerItem(asset: asset)
         // It asks for a part at a time, so the list goes on changing.
         item.preferredForwardBufferDuration = Self.leastAhead
@@ -152,8 +165,30 @@ final class Reel {
         if let wished, canJump { jump(item, to: wished) }
         raise()
         listen(to: item)
+        guard file != nil else { return begin(item) }
+        // It would begin with its first sound.
+        let choosing = Task {
+            await choose(sound, .audible, in: item)
+            if !Task.isCancelled { begin(item) }
+        }
+        undo.append(choosing.cancel)
+    }
+
+    private func begin(_ item: AVPlayerItem) {
         player.replaceCurrentItem(with: item)
         if moves { player.playImmediately(atRate: 1) }
+    }
+
+    private var file: Playing? {
+        if case .file(_, let playing) = source { playing } else { nil }
+    }
+
+    private var asset: AVURLAsset {
+        switch source {
+        case .stream(let address, _, let cookies):
+            AVURLAsset(url: address, options: [AVURLAssetHTTPCookiesKey: cookies])
+        case .file(let file, _): AVURLAsset(url: file)
+        }
     }
 
     /// The player reads the list again after the length of a part. With no more than that, it would start at once, and
@@ -379,8 +414,9 @@ final class Reel {
         guard let item else { return }
         still = nil
         // The player reads the list again after the length of a part. Until then, it does not know what else came.
+        // A file has it all.
         let known = item.seekableTimeRanges.last?.timeRangeValue.end.seconds ?? 0
-        if !live, time - base + 2 > known, time + 2 < received.end { return play(from: time) }
+        if file == nil, !live, time - base + 2 > known, time + 2 < received.end { return play(from: time) }
         jump(item, to: max(time - base, 0.01))
     }
 
@@ -406,20 +442,39 @@ final class Reel {
 
     func show(subtitles index: Int?) {
         subtitles = index
-        guard let item, let asset = item.asset as? AVURLAsset else { return }
+        guard let item else { return }
         let choosing = Task {
-            guard let all = try? await asset.loadMediaSelectionGroup(for: .legible) else { return }
-            var option: AVMediaSelectionOption?
-            for one in all.options {
-                for name in one.commonMetadata where index != nil {
-                    if (try? await name.load(.stringValue)) == "\(index!)" { option = one }
-                }
-            }
-            if Task.isCancelled { return }
-            item.select(option, in: all)
+            await choose(index, .legible, in: item)
             // Alone, the player would only read them after all the picture that it already has, many seconds later.
-            if option != nil, item.status == .readyToPlay, wished == nil { await item.seek(to: item.currentTime()) }
+            if index != nil, file == nil, !Task.isCancelled, item.status == .readyToPlay, wished == nil {
+                await item.seek(to: item.currentTime())
+            }
         }
         undo.append(choosing.cancel)
+    }
+
+    /// Only in a file: a stream has one sound.
+    func hear(_ index: Int) {
+        sound = index
+        guard let item else { return }
+        undo.append(Task { await choose(index, .audible, in: item) }.cancel)
+    }
+
+    private func choose(_ index: Int?, _ what: AVMediaCharacteristic, in item: AVPlayerItem) async {
+        guard let all = try? await item.asset.loadMediaSelectionGroup(for: what) else { return }
+        var chosen: AVMediaSelectionOption?
+        if let file {
+            let tracks = what == .audible ? file.audio : file.subtitles
+            // The system offers all subtitles a second time, as those that only translate what is foreign.
+            let options = all.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+            chosen = zip(tracks, options).first { $0.0.index == index }?.1
+        } else if let index {
+            for one in all.options {
+                for name in one.commonMetadata where (try? await name.load(.stringValue)) == "\(index)" {
+                    chosen = one
+                }
+            }
+        }
+        if !Task.isCancelled { item.select(chosen, in: all) }
     }
 }

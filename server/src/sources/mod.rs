@@ -114,7 +114,7 @@ fn one_at_a_time(programmes: &[Programme]) -> Vec<Programme> {
 }
 
 impl Store {
-    fn read_login(&self, source: &str, sealed: Option<Vec<u8>>) -> Result<Option<Login>> {
+    pub(crate) fn read_login(&self, source: &str, sealed: Option<Vec<u8>>) -> Result<Option<Login>> {
         sealed.map(|s| json(&self.safe.read(&place(source), &s)?)).transpose()
     }
 

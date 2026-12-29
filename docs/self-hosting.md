@@ -16,6 +16,8 @@ household, and looking after it.
 - Linux or macOS.
 - Some free space in the temporary folder (`TMPDIR`): video being watched is
   kept there and deleted when it ends.
+- Free space next to the catalogue for the films on their way to a
+  device. The server always leaves 5 GB free.
 
 ## Build
 
@@ -95,6 +97,9 @@ Two files hold everything, next to each other by default:
 - `canapp.db` (with `canapp.db-wal` and `canapp.db-shm` while it runs): the
   catalogue, accounts, profiles, what each person watched.
 - `canapp.db.key`: the key that encrypts subscription logins and the TMDB key.
+
+`canapp.db.downloads`, a folder, only holds films on their way to a device. It needs
+no backup.
 
 Back up the catalogue with `sqlite3 canapp.db ".backup canapp-backup.db"` while
 the server runs. Keep a copy of the key somewhere else and safe: without it,

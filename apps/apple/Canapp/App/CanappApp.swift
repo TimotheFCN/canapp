@@ -32,6 +32,12 @@ struct CanappApp: App {
             _ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?
         ) -> UIInterfaceOrientationMask { Self.allowed }
 
+        /// Downloads arrived while the app was not there.
+        func application(
+            _ application: UIApplication, handleEventsForBackgroundURLSession id: String,
+            completionHandler: @escaping () -> Void
+        ) { Courier.done[id] = completionHandler }
+
         /// Turns the picture if it has to be.
         static func allow(_ orientations: UIInterfaceOrientationMask) {
             guard phone else { return }

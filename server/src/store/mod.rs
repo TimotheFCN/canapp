@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use schema::{STEPS, VIEWS};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -85,6 +85,26 @@ pub struct Version {
     pub subtitles: Option<Vec<String>>,
     pub catchup_days: u16,
     pub doubt: Option<Doubt>,
+    /// About how many kilobits a second of it takes: `kbps` if that is likely,
+    /// otherwise what is usual for such a picture.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub weight: u32,
+}
+
+impl Version {
+    fn weighed(self) -> Version {
+        // Some sources say nothing, zero, or bits.
+        let known = self.kbps.filter(|kbps| (300..100_000).contains(kbps));
+        let usual = match self.quality {
+            Some(Quality::Uhd) => 16_000,
+            Some(Quality::Fhd) => 5_000,
+            Some(Quality::Hd) | None => 3_000,
+            Some(Quality::Sd) => 1_500,
+        };
+        let dense = self.quality != Some(Quality::Uhd) && matches!(self.video_codec.as_deref(), Some("hevc" | "av1"));
+        Version { weight: known.unwrap_or(if dense { usual * 3 / 5 } else { usual }), ..self }
+    }
 }
 
 /// A film, series or channel, as a card shows it.
@@ -186,6 +206,11 @@ impl Store {
             db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", step + 1))?;
         }
         Ok(Store { db, rules, safe, viewer: Arc::default(), folder })
+    }
+
+    /// A folder for files that go with this catalogue, next to it.
+    pub(crate) fn folder_for(&self, what: &str) -> Result<PathBuf> {
+        Ok(format!("{}.{what}", self.db.path().context("the catalogue has no file")?).into())
     }
 
     /// Who the next answers are for: someone, or the server itself.
@@ -399,7 +424,7 @@ impl Store {
     pub fn versions(&self, title_id: &str) -> Result<Vec<Version>> {
         let mut stmt = self.db.prepare_cached("SELECT data FROM version WHERE title_id = ?1 ORDER BY rank")?;
         let rows = stmt.query_map([title_id], |r| r.get::<_, String>(0))?;
-        rows.map(|r| json(&r?)).collect()
+        rows.map(|r| Ok(json::<Version>(&r?)?.weighed())).collect()
     }
 
     pub fn counts(&self) -> Result<Vec<Counts>> {

@@ -12,6 +12,15 @@ struct Shell: View {
         _navigator = State(initialValue: Navigator(theatre: Theatre(session: session)))
     }
 
+    #if os(iOS)
+        /// How often to hear about the downloads: nothing while nobody looks, or nothing can come.
+        private var pace: Duration? {
+            if phase != .active || !session.isConnected { return nil }
+            if session.isAway { return .seconds(10) }
+            return session.downloads.coming(for: session.profile.id) > 0 ? .seconds(3) : .seconds(300)
+        }
+    #endif
+
     var body: some View {
         TabView(selection: $navigator.place) {
             Tab(t(.home), systemImage: "house", value: Place.home) { Pages(place: .home) { HomePage() } }
@@ -37,6 +46,13 @@ struct Shell: View {
         #if os(iOS)
             .tabViewStyle(.sidebarAdaptable)
             .tabBarMinimizeBehavior(.onScrollDown)
+            .task(id: pace) {
+                guard let pace else { return }
+                while !Task.isCancelled {
+                    await session.agree()
+                    try? await Task.sleep(for: pace)
+                }
+            }
         #endif
         .fullScreenCover(isPresented: Bindable(navigator.theatre).shown) { PlayerPage(theatre: navigator.theatre) }
         .environment(navigator)
@@ -71,7 +87,10 @@ private struct Pages<Root: View>: View {
             root
                 #if os(iOS)
                     // It stays in the corner: the page about channels puts its own button before it.
-                    .toolbar { if place != .live { Me() } }
+                    .toolbar {
+                        if place == .home { ToDownloads() }
+                        if place != .live { Me() }
+                    }
                 #endif
                 .navigationDestination(for: Route.self) { route in
                     switch route {
@@ -79,6 +98,14 @@ private struct Pages<Root: View>: View {
                     case .channel(let channel): ChannelPage(channel: channel)
                     case .platform(let platform): PlatformPage(platform: platform)
                     case .browse(let choice): BrowsePage(choice)
+                    case .downloads:
+                        #if os(iOS)
+                            DownloadsPage()
+                        #endif
+                    case .downloaded(let title):
+                        #if os(iOS)
+                            DownloadedSeries(title: title)
+                        #endif
                     }
                 }
         }
@@ -86,6 +113,20 @@ private struct Pages<Root: View>: View {
 }
 
 #if os(iOS)
+    /// To what is on this device, with how much is still on its way.
+    private struct ToDownloads: ToolbarContent {
+        @Environment(Navigator.self) private var navigator
+        @Environment(Session.self) private var session
+        @Environment(\.words) private var t
+
+        var body: some ToolbarContent {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(t(.downloads), systemImage: "arrow.down.circle") { navigator.open(.downloads) }.tint(.white)
+                    .badge(session.downloads.coming(for: session.profile.id))
+            }
+        }
+    }
+
     /// Who watches, which leads to what they prefer.
     struct Me: ToolbarContent {
         @State private var open = false

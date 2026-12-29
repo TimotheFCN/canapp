@@ -1,3 +1,5 @@
+import Foundation
+
 /// Something to choose, and what to say about it.
 struct Choice<ID: Hashable>: Identifiable {
     let id: ID
@@ -43,6 +45,9 @@ enum Wish: Equatable {
 }
 
 extension Playing {
+    /// On this device, and not a stream of the server.
+    var file: URL? { URL(string: address).flatMap { $0.isFileURL ? $0 : nil } }
+
     /// The track most like the one a person chose, perhaps in another version.
     func subtitles(for wish: Wish) -> Int? {
         switch wish {

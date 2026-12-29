@@ -5,6 +5,7 @@ use crate::accounts::AccountKind;
 use crate::accounts::auth::{Door, Visitor};
 use crate::catalogue::Shared;
 use crate::catalogue::entry::Kind;
+use crate::downloads::copies::Copies;
 use crate::metadata::Metadata;
 use crate::playback::Players;
 use crate::sources::refresh::Refresher;
@@ -25,6 +26,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 mod admin;
 mod browse;
+mod downloads;
 mod playback;
 mod profiles;
 mod sign_in;
@@ -35,6 +37,7 @@ pub struct App {
     refresher: Refresher,
     metadata: Metadata,
     players: Arc<Players>,
+    copies: Arc<Copies>,
     pictures: reqwest::Client,
     door: Arc<Door>,
 }
@@ -43,10 +46,12 @@ impl App {
     /// `metadata` is the address of the metadata service.
     pub async fn new(store: Shared, metadata: &str) -> anyhow::Result<App> {
         let metadata = Metadata::new(store.clone(), metadata)?;
+        let players = Players::new(store.clone()).await?;
         Ok(App {
             refresher: Refresher::new(store.clone(), metadata.clone()),
             metadata,
-            players: Players::new(store.clone()).await?,
+            copies: Copies::new(store.clone(), players.clone())?,
+            players,
             // Pictures do not compress, and their size must be known.
             pictures: reqwest::Client::builder().no_gzip().timeout(Duration::from_secs(10)).build()?,
             door: Arc::new(Door::new(store.clone())?),
@@ -203,6 +208,9 @@ fn inside() -> OpenApiRouter<App> {
         .routes(routes!(profiles::progress, profiles::forget))
         .routes(routes!(playback::play))
         .routes(routes!(playback::stop))
+        .routes(routes!(downloads::download))
+        .routes(routes!(downloads::kept))
+        .routes(routes!(downloads::remove_download))
         .routes(routes!(sign_in::trust))
         .routes(routes!(sign_in::devices))
         .routes(routes!(sign_in::dismiss))
@@ -246,8 +254,12 @@ pub fn router(app: App, pages: Option<&std::path::Path>) -> axum::Router {
     let router = router.route("/api/{*rest}", axum::routing::any(|| async { StatusCode::NOT_FOUND }));
     // Pictures do not compress, so the streams stay outside this layer.
     let router = router.layer(CompressionLayer::new());
-    let part = axum::routing::get(playback::part).route_layer(signed_in);
-    let router = router.route("/api/stream/{id}/{name}", part).with_state(app);
+    let files = axum::Router::new()
+        .route("/api/stream/{id}/{name}", axum::routing::get(playback::part))
+        .route("/api/downloads/{id}/film.mp4", axum::routing::get(downloads::film))
+        .route("/api/downloads/{id}/playing.json", axum::routing::get(downloads::playing))
+        .route_layer(signed_in);
+    let router = router.merge(files).with_state(app);
     match pages {
         None => router,
         Some(pages) => {

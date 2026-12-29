@@ -131,7 +131,19 @@ nonisolated struct Words: Equatable, Sendable {
         return Calendar.current.isDateInToday(date) ? time : "\(day(date)) \(time)"
     }
 
-    /// Of a file: "9.9 Mbit/s".
+    /// Of a file: "3.21 GB".
+    func size(_ bytes: Int) -> String { size(bytes, digits: 3) }
+
+    /// Of one that nobody has seen yet: "≈ 3.2 GB".
+    func about(_ bytes: Int) -> String { "≈ " + size(bytes, digits: 2) }
+
+    private func size(_ bytes: Int, digits: Double) -> String {
+        let step = pow(10, max(floor(log10(Double(max(bytes, 1)))) + 1 - digits, 0))
+        let round = Int64((Double(bytes) / step).rounded() * step)
+        return round.formatted(.byteCount(style: .file, spellsOutZero: false).locale(locale))
+    }
+
+    /// "9.9 Mbit/s".
     func rate(_ kbps: Int) -> String {
         (Double(kbps) / 1000).formatted(.number.precision(.fractionLength(1)).locale(locale)) + " Mbit/s"
     }

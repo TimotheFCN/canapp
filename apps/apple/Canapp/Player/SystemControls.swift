@@ -66,9 +66,12 @@ final class SystemControls {
     private static func shown(_ theatre: Theatre?) -> Shown {
         guard let theatre, let playback = theatre.playback, let around = theatre.around else { return Shown() }
         let title = playback.wanted.title
+        let profile = theatre.session.profile.id
+        let place = EpisodeCard.Place(season: playback.wanted.season, number: playback.wanted.number)
         let picture =
             playback.channel
-            ? theatre.session.server.logo(title, for: theatre.session.profile.id) : Width.middle.of(title.image)
+            ? theatre.session.server.logo(title, for: profile)
+            : Width.middle.of(theatre.session.downloads.one(profile, title.id, place)?.poster ?? title.image)
         return Shown(
             title: around.name, more: around.more, picture: picture, length: playback.playing?.duration,
             paused: playback.paused, waiting: playback.waiting,

@@ -91,6 +91,11 @@ impl Connections {
         self.1.lock().unwrap().insert(stream.to_owned(), fault);
     }
 
+    /// The next time it is asked for, it is well again.
+    pub fn heal(&self, stream: &str) {
+        self.1.lock().unwrap().remove(stream);
+    }
+
     /// The past programmes delivered: from when, and how many minutes.
     pub fn replays(&self) -> Vec<(i64, i64)> {
         self.2.lock().unwrap().clone()

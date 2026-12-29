@@ -179,6 +179,7 @@ final class Playback {
     }
 
     private func stop(_ playing: Playing) {
+        if playing.file != nil { return }
         // The server notices by itself if this does not reach it.
         let server = session.server
         Task { try? await server.send(.stop(id: playing.id)) }
@@ -190,17 +191,24 @@ final class Playback {
         let at = Int(position)
         guard at >= 15 else { return }
         let session = session
+        let (profile, title) = (session.profile.id, wanted.title.id)
         guard at != saved else {
             if over { session.personalChanged() }
             return
         }
         saved = at
+        let watch = Watch(duration: length, number: wanted.number, position: min(at, length), season: wanted.season)
+        session.downloads.saw(watch, profile, title)
+        // It is told later.
+        if session.isAway, playing.file != nil { return }
         let progress = Progress(
-            duration: length, number: wanted.number, position: min(at, length), season: wanted.season,
-            profile: session.profile.id, title: wanted.title.id, version: playing.version)
+            duration: length, number: watch.number, position: watch.position, season: watch.season,
+            profile: profile, title: title, version: playing.version)
         Task {
             // If it fails, the next one follows.
-            _ = try? await session.server.send(.progress(progress))
+            if (try? await session.server.send(.progress(progress))) != nil {
+                session.downloads.isKnown(watch, profile, title)
+            }
             if over { session.personalChanged() }
         }
     }
@@ -257,6 +265,7 @@ final class Playback {
     private func ask(
         _ at: Double?, countedBack: Double?, audio: Int? = nil, before: Double? = nil
     ) async -> Result<Playing, Failure> {
+        if let mine = downloaded(at) { return .success(mine) }
         Reel.log.info("asks for a stream from \(at ?? 0), without \(self.avoid.count) versions")
         let title = wanted.title
         let request = Request(
@@ -289,6 +298,15 @@ final class Playback {
         let answer = await asked.value
         if Task.isCancelled, let playing = try? answer.get() { stop(playing) }
         return answer
+    }
+
+    /// Nothing if it is not on this device, or does not play there.
+    private func downloaded(_ at: Double?) -> Playing? {
+        guard !channel, var mine = session.downloads.playing(session.profile.id, wanted), !avoid.contains(mine.version)
+        else { return nil }
+        mine.from = at ?? 0
+        if let sound, let same = mine.audio.first(where: { $0.language == sound }) { mine.audioPlaying = same.index }
+        return mine
     }
 
     private struct Failure: Error {
@@ -354,19 +372,23 @@ final class Playback {
         moving = false
         starting = true
         reel?.close()
-        let list = session.server.url(playing.address)
-        let all = playing.subtitles.isEmpty ? list : list.deletingLastPathComponent().appending(path: "main.m3u8")
         var from = playing.from
         // Unless nothing was kept there.
         if let at, let start = playing.at, 0..<Self.mostBefore ~= at - start - from { from = at - start }
         Reel.log.info("version \(playing.version) from \(playing.at ?? 0) + \(from)")
         let reel = Reel(
-            in: player, address: all, list: list, cookies: session.server.cookies, live: live, from: from,
+            in: player, playing.file.map { .file($0, playing) } ?? stream(playing), live: live, from: from,
             subtitles: playing.subtitles(for: habits.subtitles)
         ) { [weak self] in self?.heard($0) }
         reel.lift = lift
         if paused { reel.pause() }
         self.reel = reel
+    }
+
+    private func stream(_ playing: Playing) -> Reel.Source {
+        let list = session.server.url(playing.address)
+        let all = playing.subtitles.isEmpty ? list : list.deletingLastPathComponent().appending(path: "main.m3u8")
+        return .stream(all, list: list, cookies: session.server.cookies)
     }
 
     private static var clock: Double { ProcessInfo.processInfo.systemUptime }
@@ -574,6 +596,10 @@ final class Playback {
     func choose(sound index: Int) {
         guard let playing, index != playing.audioPlaying else { return }
         sound = playing.audio.first { $0.index == index }?.language
+        if playing.file != nil {
+            self.playing?.audioPlaying = index
+            return reel?.hear(index) ?? ()
+        }
         load(from(position), audio: index)
     }
 

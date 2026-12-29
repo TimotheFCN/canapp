@@ -7,6 +7,8 @@ pub mod api;
 /// What the sources offer, understood: names read, entries matched into titles,
 /// and what the screens show.
 pub mod catalogue;
+/// What people keep on their devices to watch without the server.
+pub mod downloads;
 /// What The Movie Database says about our titles: descriptions, platforms and
 /// suggestions.
 pub mod metadata;

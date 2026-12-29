@@ -27,7 +27,8 @@ nonisolated final class Pictures: Sendable {
     @concurrent
     func get(_ url: URL, size: Int) async -> UIImage? {
         if let known = known(url, size: size) { return known }
-        guard let (data, response) = try? await http.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let (data, response) = try? await http.data(from: url),
+            url.isFileURL || (response as? HTTPURLResponse)?.statusCode == 200,
             let source = CGImageSourceCreateWithData(data as CFData, nil)
         else { return nil }
         let options: [CFString: Any] = [

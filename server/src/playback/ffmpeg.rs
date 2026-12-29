@@ -269,6 +269,7 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
                     .unwrap_or_default(),
                 language,
                 name,
+                codec: f.codec_name.clone(),
                 facts: Facts {
                     channels: f.channels,
                     lines: said(f, "NUMBER_OF_FRAMES").and_then(|n| n.parse().ok()),
@@ -368,6 +369,36 @@ pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize
             c.arg(folder.join(format!("subtitles-{}.vtt", track.index)));
         }
     }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
+    c
+}
+
+/// Every device plays these as they are.
+const COMMON_SOUNDS: [&str; 3] = ["aac", "ac3", "eac3"];
+
+/// A film in one file for a device to keep, with all that can be heard and read
+/// in the order of `media`.
+pub fn whole(file: &Path, media: &Media, to: &Path) -> Command {
+    let mut c = Command::new("ffmpeg");
+    c.args(["-nostdin", "-v", "error", "-y", "-fflags", "+genpts", "-i"]).arg(file);
+    c.args(["-map", &format!("0:{}", media.video), "-c:v", "copy"]);
+    if media.codec == "hevc" {
+        c.args(["-tag:v", "hvc1"]);
+    }
+    for (i, track) in media.audio.iter().enumerate() {
+        c.args(["-map", &format!("0:{}", track.index)]);
+        if track.codec.as_deref().is_some_and(|codec| COMMON_SOUNDS.contains(&codec)) {
+            c.args([&format!("-c:a:{i}"), "copy"]);
+        } else {
+            c.args([&format!("-c:a:{i}"), "aac", &format!("-b:a:{i}"), "192k", &format!("-ac:a:{i}"), "2"]);
+        }
+    }
+    for track in &media.subtitles {
+        c.args(["-map", &format!("0:{}", track.index)]);
+    }
+    c.args(["-c:s", "mov_text", "-map_chapters", "-1"]);
+    // The first subtitles can come long after the first picture.
+    c.args(["-max_muxing_queue_size", "9999", "-f", "mp4"]).arg(to);
     c.stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
     c
 }

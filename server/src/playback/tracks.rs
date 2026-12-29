@@ -3,12 +3,12 @@
 //! and forget to say which subtitles are only for the foreign parts.
 
 use crate::catalogue::rules::Purpose;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Track {
     /// Its number in the file.
     pub index: usize,
@@ -19,6 +19,8 @@ pub struct Track {
     pub purpose: Purpose,
     /// As written in the file, often technical.
     pub name: Option<String>,
+    #[serde(skip)]
+    pub codec: Option<String>,
     #[serde(skip)]
     pub facts: Facts,
 }

@@ -15,6 +15,31 @@ enum Settings {
         set { kept.set(newValue, forKey: "profile") }
     }
 
+    /// Who was there last, for when the server is out of reach.
+    static var account: Account? {
+        get { read("account") }
+        set { write(newValue, "account") }
+    }
+
+    static var profiles: [Profile]? {
+        get { read("profiles") }
+        set { write(newValue, "profiles") }
+    }
+
+    /// Of the downloads.
+    static var wifiOnly: Bool {
+        get { kept.object(forKey: "wifiOnly") as? Bool ?? true }
+        set { kept.set(newValue, forKey: "wifiOnly") }
+    }
+
+    private static func read<Value: Decodable>(_ name: String) -> Value? {
+        kept.data(forKey: name).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+    }
+
+    private static func write(_ value: (some Encodable)?, _ name: String) {
+        kept.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: name)
+    }
+
     /// The latest searches, newest first.
     static var searches: [String] {
         get { kept.stringArray(forKey: "searches") ?? [] }

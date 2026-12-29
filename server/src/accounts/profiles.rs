@@ -140,11 +140,15 @@ impl Store {
         Ok(removed > 0)
     }
 
-    pub fn save_watch(&self, profile: i64, title: &str, version: i64, w: Watch) -> Result<()> {
+    /// `seen`: when, if it was not just now. What was watched since then counts more.
+    pub fn save_watch(&self, profile: i64, title: &str, version: i64, w: Watch, seen: Option<i64>) -> Result<()> {
+        let now = now();
+        let seen = seen.unwrap_or(now).min(now);
         self.db.execute(
-            "INSERT OR REPLACE INTO watch (profile_id, title_id, season, number, entry_id, position, duration, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![profile, title, w.season, w.number, version, w.position, w.duration, now()],
+            "INSERT INTO watch (profile_id, title_id, season, number, entry_id, position, duration, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT DO UPDATE SET entry_id = ?5, position = ?6, duration = ?7, updated = ?8 WHERE updated <= ?8",
+            params![profile, title, w.season, w.number, version, w.position, w.duration, seen],
         )?;
         Ok(())
     }

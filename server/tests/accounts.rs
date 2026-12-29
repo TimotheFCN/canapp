@@ -132,6 +132,10 @@ async fn accounts_do_not_reach_each_other_or_the_administration() {
     assert_eq!(send(&parents, Method::PUT, format!("{house}/api/progress"), progress).await, 404);
     let play = json!({"profile": ana, "title": "x", "codecs": ["h264"], "player": "1"});
     assert_eq!(send(&parents, Method::POST, format!("{house}/api/play"), play).await, 404);
+    let download = json!({"profile": ana, "player": "1", "title": "x", "version": 1});
+    assert_eq!(send(&parents, Method::POST, format!("{house}/api/downloads"), download).await, 404);
+    let kept = json!({"profile": ana, "player": "1"});
+    assert_eq!(send(&parents, Method::POST, format!("{house}/api/downloads/kept"), kept).await, 404);
     assert_eq!(send(&parents, Method::PUT, format!("{house}/api/profiles/{ana}"), person("Not Ana")).await, 404);
     assert_eq!(get(&admin, format!("{house}/api/profiles")).await[0]["name"], "Ana");
 

@@ -36,6 +36,11 @@ nonisolated struct Received: Equatable, Sendable {
     private(set) var ended = false
     private var last = -1
 
+    init() {}
+
+    /// All of it is there.
+    init(whole length: Double) { (end, count, ended) = (length, 1, true) }
+
     var range: ClosedRange<Double> { start...max(start, end) }
 
     mutating func read(_ list: PartList) {

@@ -339,6 +339,86 @@
         }
       }
     },
+    "/api/downloads": {
+      "post": {
+        "summary": "Keeps a film or episodes on a device. The answer has those that a source\nallows, perhaps none.",
+        "operationId": "download",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDownload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Download"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/downloads/kept": {
+      "post": {
+        "summary": "What a person may still keep on a device, and how far the server is with it.\nWhat is not in the answer is to be removed.",
+        "operationId": "kept",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Download"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/downloads/{id}": {
+      "delete": {
+        "summary": "A device does not keep it any more.",
+        "operationId": "remove_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {}
+        }
+      }
+    },
     "/api/episodes": {
       "get": {
         "summary": "The episodes of a series: at first those there should be, then those that the\nsources have.",
@@ -1649,6 +1729,86 @@
           "other-length"
         ]
       },
+      "Download": {
+        "type": "object",
+        "description": "A film or an episode that a device keeps, or will. Its files are\n`film.mp4`, `playing.json` (a `Playing`), both at `/api/downloads/<id>/`.\nThey can be asked for at once: the answer comes when they are there.",
+        "required": [
+          "id",
+          "title",
+          "season",
+          "number",
+          "version",
+          "quality",
+          "state",
+          "share"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
+          },
+          "season": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 for a film.",
+            "minimum": 0
+          },
+          "share": {
+            "type": "number",
+            "format": "double",
+            "description": "How much of it the server has got from the source, from 0 to 1."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Of its file in bytes, once it is known.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/DownloadState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "watched": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Watch",
+                "description": "How far this person got."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DownloadState": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "fetching",
+          "preparing",
+          "ready",
+          "received",
+          "full",
+          "unavailable"
+        ]
+      },
       "EpisodeCard": {
         "type": "object",
         "required": [
@@ -1859,6 +2019,51 @@
           }
         }
       },
+      "NewDownload": {
+        "type": "object",
+        "required": [
+          "profile",
+          "player",
+          "title",
+          "version"
+        ],
+        "properties": {
+          "numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Those of the season."
+          },
+          "player": {
+            "type": "string",
+            "description": "The random name that the device also plays under."
+          },
+          "profile": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For episodes.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The one to keep. An episode it does not have comes from one like it."
+          }
+        }
+      },
       "NewMetadata": {
         "type": "object",
         "required": [
@@ -1956,6 +2161,30 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "OnDevice": {
+        "type": "object",
+        "description": "What a device has, told to learn what it may keep.",
+        "required": [
+          "profile",
+          "player"
+        ],
+        "properties": {
+          "player": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "received": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those whose files arrived: the server does not need its own any more."
           }
         }
       },
@@ -2273,6 +2502,14 @@
               "profile": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "seen": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "When, in Unix seconds, for what was watched without the server. Now by\ndefault."
               },
               "title": {
                 "type": "string"
@@ -2909,7 +3146,8 @@
           "name",
           "subtitled",
           "multi_audio",
-          "catchup_days"
+          "catchup_days",
+          "weight"
         ],
         "properties": {
           "audio_channels": {
@@ -3033,6 +3271,12 @@
               "string",
               "null"
             ]
+          },
+          "weight": {
+            "type": "integer",
+            "format": "int32",
+            "description": "About how many kilobits a second of it takes: `kbps` if that is likely,\notherwise what is usual for such a picture.",
+            "minimum": 0
           }
         }
       },

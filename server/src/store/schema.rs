@@ -3,7 +3,7 @@
 
 /// What makes a catalogue, step by step. A step that was published never
 /// changes: new ones bring older catalogues up to date.
-pub(super) const STEPS: [&str; 2] = [FIRST, SECOND];
+pub(super) const STEPS: [&str; 3] = [FIRST, SECOND, THIRD];
 
 const FIRST: &str = "
 CREATE TABLE source (
@@ -210,6 +210,29 @@ CREATE TABLE offer (
 ALTER TABLE profile ADD COLUMN platforms TEXT NOT NULL DEFAULT '[]';
 CREATE INDEX offer_title ON offer (title_id, region);
 CREATE INDEX title_votes ON title (kind, event, votes DESC);
+";
+
+const THIRD: &str = "
+-- What people keep on their devices. The file is written down here, because it
+-- can leave the catalogue meanwhile.
+CREATE TABLE download (
+    id         TEXT PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
+    player     TEXT NOT NULL,        -- the device: playback::Request::player
+    source_id  INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+    entry_id   INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    remote_id  TEXT NOT NULL,
+    extension  TEXT,
+    quality    TEXT NOT NULL,
+    title_id   TEXT NOT NULL,
+    season     INTEGER NOT NULL,     -- 0 for a film
+    number     INTEGER NOT NULL,
+    added      INTEGER NOT NULL,
+    seen       INTEGER NOT NULL,     -- when the device last asked about it
+    received   INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (player, profile_id, title_id, season, number)
+) WITHOUT ROWID;
 ";
 
 /// On the connection that reads, these names stand for what the viewer may see,

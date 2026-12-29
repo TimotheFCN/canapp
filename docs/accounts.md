@@ -19,6 +19,8 @@
   types it on a signed-in device; the administrator can do it for any account.
 - The password is asked again, if it was not given in the last 15 minutes, to
   connect or sign out another device, change the password, or administer.
+- Signing out a phone or a tablet deletes what it downloaded, at once or the next time
+  it reaches the server.
 - After 5 wrong passwords an account waits 5 seconds, then up to 80. A new password
   from the administrator signs out all devices of that account.
 

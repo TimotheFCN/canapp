@@ -169,11 +169,35 @@ enum Reserved {
     Busy(Vec<String>),
 }
 
+/// One of a source's streams, lent to fetch a file. It ends when it is dropped:
+/// by then, the connection must be closed.
+pub struct Loan {
+    /// Someone wants to watch.
+    pub stop: CancellationToken,
+    closed: CancellationToken,
+}
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        self.closed.cancel();
+    }
+}
+
+struct Lent {
+    source: String,
+    stop: CancellationToken,
+    closed: CancellationToken,
+}
+
 #[derive(Default)]
 struct State {
     viewers: HashMap<String, Spectator>,
     /// Every stream that may still have a connection to its source.
     streams: Vec<Arc<Stream>>,
+    /// The same for what is fetched.
+    loans: Vec<Lent>,
+    /// When someone last stopped watching from a source.
+    left: HashMap<String, Instant>,
     /// The latest request of each player. The numbers never go back.
     requests: HashMap<String, u64>,
     asked: u64,
@@ -185,6 +209,16 @@ struct State {
     failures: HashMap<i64, Instant>,
     /// Versions opened only to know their subtitles.
     looked_at: HashSet<i64>,
+}
+
+impl State {
+    /// How many streams of a source may still be connected to it.
+    fn used(&mut self, source: &str) -> usize {
+        self.streams.retain(|s| !s.closed.is_cancelled());
+        self.loans.retain(|l| !l.closed.is_cancelled());
+        self.streams.iter().filter(|s| s.source == source).count()
+            + self.loans.iter().filter(|l| l.source == source).count()
+    }
 }
 
 pub struct Players {
@@ -222,12 +256,15 @@ const FAILURE_COUNTS: Duration = Duration::from_secs(10 * 60);
 /// length of its parts. By then, the picture stands still.
 const SILENT_AFTER: Duration = Duration::from_secs(6);
 const AHEAD_SECONDS: f64 = 120.0;
+/// Who stops often starts something else at once.
+const LENT_AFTER: Duration = Duration::from_secs(5);
+
 fn new_id() -> String {
     Alphanumeric.sample_string(&mut rand::rng(), 24)
 }
 
 /// Versions a person understands come first.
-fn suits(v: &Version, market: &str, original: bool) -> impl Ord + use<> {
+pub fn suits(v: &Version, market: &str, original: bool) -> impl Ord + use<> {
     (
         v.doubt.is_some(),
         v.market.as_deref().is_some_and(|m| m != market),
@@ -236,7 +273,7 @@ fn suits(v: &Version, market: &str, original: bool) -> impl Ord + use<> {
     )
 }
 
-fn quality(v: &Version) -> Quality {
+pub fn quality(v: &Version) -> Quality {
     v.quality.unwrap_or(Quality::Sd)
 }
 
@@ -700,18 +737,22 @@ impl Players {
     /// channel.
     fn reserve(&self, origin: &Origin, version: i64, start: Start) -> Reserved {
         let mut state = self.state.lock().unwrap();
-        state.streams.retain(|s| !s.closed.is_cancelled());
         let joins = |s: &&Arc<Stream>| {
             s.version == version && matches!((s.start, start), (Start::Live, Start::Live)) && !s.stop.is_cancelled()
         };
-        let shared = state.streams.iter().find(joins);
+        let shared = state.streams.iter().filter(|s| !s.closed.is_cancelled()).find(joins);
         if let Some(stream) = shared {
             return Reserved::Shared(stream.clone());
         }
-        let using: Vec<_> = state.streams.iter().filter(|s| s.source == origin.source).collect();
-        if using.len() >= usize::from(origin.streams) {
-            if let Some(ending) = using.iter().find(|s| s.stop.is_cancelled()) {
-                return Reserved::Soon(ending.closed.clone());
+        if state.used(&origin.source) >= usize::from(origin.streams) {
+            let using = state.streams.iter().filter(|s| s.source == origin.source).map(|s| (&s.stop, &s.closed));
+            let lent = || state.loans.iter().filter(|l| l.source == origin.source).map(|l| (&l.stop, &l.closed));
+            if let Some((_, closed)) = using.chain(lent()).find(|(stop, _)| stop.is_cancelled()) {
+                return Reserved::Soon(closed.clone());
+            }
+            if let Some((stop, closed)) = lent().next() {
+                stop.cancel();
+                return Reserved::Soon(closed.clone());
             }
             let viewers = state.viewers.values().filter(|v| v.stream.source == origin.source);
             return Reserved::Busy(viewers.map(|v| v.name.clone()).collect());
@@ -732,6 +773,19 @@ impl Players {
         });
         state.streams.push(stream.clone());
         Reserved::New(stream)
+    }
+
+    /// A stream that nobody needs now, until someone does.
+    pub fn lend(&self, origin: &Origin) -> Option<Loan> {
+        let mut state = self.state.lock().unwrap();
+        let lately = state.left.get(&origin.source).is_some_and(|left| left.elapsed() < LENT_AFTER);
+        if lately || state.used(&origin.source) >= usize::from(origin.streams) {
+            return None;
+        }
+        let loan = Loan { stop: CancellationToken::new(), closed: CancellationToken::new() };
+        let (stop, closed) = (loan.stop.clone(), loan.closed.clone());
+        state.loans.push(Lent { source: origin.source.clone(), stop, closed });
+        Some(loan)
     }
 
     /// Nothing if the device cannot show it.
@@ -1029,6 +1083,7 @@ impl Players {
     async fn end(&self, stream: &Stream) {
         stream.stop.cancel();
         stream.closed.cancelled().await;
+        self.state.lock().unwrap().left.insert(stream.source.clone(), Instant::now());
         let _ = tokio::fs::remove_dir_all(&stream.folder).await;
     }
 }

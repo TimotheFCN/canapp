@@ -326,7 +326,7 @@ async fn series_continue_with_the_next_episode() {
 
     let resume = async |position| {
         let (series, watch) = (series.clone(), Watch { season: 1, number: 2, position, duration: 120 });
-        house.store.write(move |store| store.save_watch(1, &series, version, watch)).await.unwrap();
+        house.store.write(move |store| store.save_watch(1, &series, version, watch, None)).await.unwrap();
         house
             .store
             .read()
@@ -505,7 +505,7 @@ async fn a_past_moment_is_told_by_the_clock_of_the_channel() {
     // So close to the present, it can start a little early.
     let at = playing.moment();
     assert!((moment as f64 - 145.0..moment as f64 - 98.0).contains(&at), "{at} at {moment}");
-    assert_near(playing.0["delay"].as_f64().unwrap(), 90.0);
+    assert_delay(&playing);
     let replays = house.connections.replays().len();
     let playing = house.play(ask(Some(moment - 400), playing.0["delay"].as_f64())).await.unwrap();
     assert_near(playing.moment(), moment as f64 - 400.0);
@@ -522,7 +522,7 @@ async fn a_past_moment_is_told_by_the_clock_of_the_channel() {
     let playing = house.play(ask(Some(hour + 300), None)).await.unwrap();
     assert_near(playing.moment(), hour as f64 + 300.0);
     let live = house.play(ask(None, None)).await.unwrap();
-    assert_near(live.0["delay"].as_f64().unwrap(), 90.0);
+    assert_delay(&live);
     assert_eq!(house.connections.counts().refused, 0);
 }
 
@@ -626,6 +626,12 @@ fn file_of(content: &[u8]) -> tempfile::NamedTempFile {
 
 /// Without an index, a file is cut at the next picture that can start.
 #[track_caller]
+/// The pretend source only counts in whole seconds.
+fn assert_delay(playing: &Playing) {
+    let delay = playing.0["delay"].as_f64().unwrap();
+    assert!((89.0..92.1).contains(&delay), "{delay} instead of 90");
+}
+
 fn assert_near(at: f64, asked: f64) {
     let gap = at - asked;
     assert!((-0.2..2.1).contains(&gap), "{at} instead of {asked}");

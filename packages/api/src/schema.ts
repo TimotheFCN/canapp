@@ -179,6 +179,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps a film or episodes on a device. The answer has those that a source
+         *     allows, perhaps none.
+         */
+        post: operations["download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a person may still keep on a device, and how far the server is with it.
+         *     What is not in the answer is to be removed.
+         */
+        post: operations["kept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** A device does not keep it any more. */
+        delete: operations["remove_download"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/episodes": {
         parameters: {
             query?: never;
@@ -741,6 +798,39 @@ export interface components {
          * @enum {string}
          */
         Doubt: "wrong-id" | "other-title" | "other-length";
+        /**
+         * @description A film or an episode that a device keeps, or will. Its files are
+         *     `film.mp4`, `playing.json` (a `Playing`), both at `/api/downloads/<id>/`.
+         *     They can be asked for at once: the answer comes when they are there.
+         */
+        Download: {
+            id: string;
+            /** Format: int32 */
+            number: number;
+            quality: components["schemas"]["Quality"];
+            /**
+             * Format: int32
+             * @description 0 for a film.
+             */
+            season: number;
+            /**
+             * Format: double
+             * @description How much of it the server has got from the source, from 0 to 1.
+             */
+            share: number;
+            /**
+             * Format: int64
+             * @description Of its file in bytes, once it is known.
+             */
+            size?: number | null;
+            state: components["schemas"]["DownloadState"];
+            title: string;
+            /** Format: int64 */
+            version: number;
+            watched?: components["schemas"]["Watch"] | null;
+        };
+        /** @enum {string} */
+        DownloadState: "waiting" | "fetching" | "preparing" | "ready" | "received" | "full" | "unavailable";
         EpisodeCard: {
             image?: string | null;
             /** Format: int32 */
@@ -801,6 +891,25 @@ export interface components {
             /** @description For several people, each with their profile. */
             shared: boolean;
         };
+        NewDownload: {
+            /** @description Those of the season. */
+            numbers?: number[];
+            /** @description The random name that the device also plays under. */
+            player: string;
+            /** Format: int64 */
+            profile: number;
+            /**
+             * Format: int32
+             * @description For episodes.
+             */
+            season?: number | null;
+            title: string;
+            /**
+             * Format: int64
+             * @description The one to keep. An episode it does not have comes from one like it.
+             */
+            version: number;
+        };
         NewMetadata: {
             /** @description Language of titles and descriptions, such as "fr". */
             language: string;
@@ -843,6 +952,14 @@ export interface components {
             streams: number;
             url: string;
             username: string;
+        };
+        /** @description What a device has, told to learn what it may keep. */
+        OnDevice: {
+            player: string;
+            /** Format: int64 */
+            profile: number;
+            /** @description Those whose files arrived: the server does not need its own any more. */
+            received?: string[];
         };
         Page: {
             /** @description Whether the sources said everything they know. Otherwise, ask again soon. */
@@ -950,6 +1067,12 @@ export interface components {
         Progress: components["schemas"]["Watch"] & {
             /** Format: int64 */
             profile: number;
+            /**
+             * Format: int64
+             * @description When, in Unix seconds, for what was watched without the server. Now by
+             *     default.
+             */
+            seen?: number | null;
             title: string;
             /** Format: int64 */
             version: number;
@@ -1176,6 +1299,12 @@ export interface components {
             /** @description Those of the subtitles that say everything, once the file was opened. */
             subtitles?: string[] | null;
             video_codec?: string | null;
+            /**
+             * Format: int32
+             * @description About how many kilobits a second of it takes: `kbps` if that is likely,
+             *     otherwise what is usual for such a picture.
+             */
+            weight: number;
         };
         /** @description How far a profile got. Films are season 0, number 0. */
         Watch: {
@@ -1551,6 +1680,77 @@ export interface operations {
                 content?: never;
             };
             /** @description The code is too old */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDownload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Download"][];
+                };
+            };
+        };
+    };
+    kept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnDevice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Download"][];
+                };
+            };
+        };
+    };
+    remove_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: {
                 headers: {
                     [name: string]: unknown;

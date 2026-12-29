@@ -3,7 +3,7 @@ import SwiftUI
 /// What this person prefers, and who this device belongs to. The rest is managed in the web app.
 struct SettingsPage: View {
     @Environment(Session.self) private var session
-    @Environment(Cache.self) private var cache
+    @Environment(Navigator.self) private var navigator
     @Environment(\.words) private var t
     @Environment(\.dismiss) private var dismiss
     @State private var leaving = false
@@ -14,6 +14,7 @@ struct SettingsPage: View {
                 Section { who.listRowBackground(Color.clear) }
                 if shared { Section { change } }
                 Section { choices }
+                Section { downloads }
                 Section { NavigationLink(t(.connectDevice)) { ConnectDevice() } }
                 Section {
                     leave
@@ -96,6 +97,22 @@ struct SettingsPage: View {
             })
     }
 
+    #if os(iOS)
+        private var downloads: some View {
+            Button {
+                dismiss()
+                navigator.open(.downloads)
+            } label: {
+                let size = session.downloads.size(session.downloads.ready(session.profile.id), t)
+                HStack(spacing: 10) {
+                    Setting(t(.downloads), size)
+                    Image(systemName: "chevron.right").font(.small.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .foregroundStyle(Tint.text)
+        }
+    #endif
+
     private var leave: some View {
         Button(role: .destructive) {
             leaving = true
@@ -103,10 +120,15 @@ struct SettingsPage: View {
             Setting(t(.signOut), session.server.address.host())
         }
         .confirmationDialog(t(.signOut), isPresented: $leaving, titleVisibility: .visible) {
-            Button(t(.signOut), role: .destructive) { session.signOut() }
+            if session.isAway {
+                // It cannot be asked to forget this device, and may never answer again.
+                Button(t(.changeServer), role: .destructive) { session.changeServer() }
+            } else {
+                Button(t(.signOut), role: .destructive) { session.signOut() }
+            }
             Button(t(.cancel), role: .cancel) {}
         } message: {
-            Text(t(.signOutSure))
+            Text(session.downloads.isEmpty ? t(.signOutSure) : t(.signOutDownloads))
         }
     }
 

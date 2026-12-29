@@ -34,6 +34,7 @@ Canapp has one goal: **you press play, and the right thing plays.**
 - **A space for each person.** Accounts and profiles, children's profiles that
   only show what is rated for them, PINs, preferred audio and subtitle languages,
   and continue watching on every device. A new TV signs in with a short code.
+- **Films for the train.** Keep films, episodes or whole seasons on an iPhone or iPad.
 - **Several sources, one catalogue.** Sources fill each other's gaps and back
   each other up. A subscription can be for the whole household or one account.
 - **No surprise cut-offs.** Canapp counts the streams each subscription allows,

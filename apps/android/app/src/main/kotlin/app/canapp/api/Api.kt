@@ -49,6 +49,15 @@ abstract class Api : Transport() {
     suspend fun collectCode(secret: String): Int =
         status("POST", "/api/door/code/${segment(secret)}")
 
+    suspend fun download(body: NewDownload): List<Download> =
+        ask("POST", "/api/downloads", body = encode(body))
+
+    suspend fun kept(body: OnDevice): List<Download> =
+        ask("POST", "/api/downloads/kept", body = encode(body))
+
+    suspend fun removeDownload(id: String) =
+        send("DELETE", "/api/downloads/${segment(id)}")
+
     suspend fun episodes(profile: Long, id: String): Episodes =
         ask("GET", "/api/episodes", query = listOf("profile" to profile, "id" to id))
 
@@ -251,6 +260,39 @@ enum class Doubt(val word: String) {
     @SerialName("other-length") OtherLength("other-length"),
 }
 
+/**
+ * A film or an episode that a device keeps, or will. Its files are
+ * `film.mp4`, `playing.json` (a `Playing`), both at `/api/downloads/<id>/`.
+ * They can be asked for at once: the answer comes when they are there.
+ */
+@Serializable
+data class Download(
+    val id: String,
+    val number: Int,
+    val quality: Quality,
+    /** 0 for a film. */
+    val season: Int,
+    /** How much of it the server has got from the source, from 0 to 1. */
+    val share: Double,
+    /** Of its file in bytes, once it is known. */
+    val size: Long? = null,
+    val state: DownloadState,
+    val title: String,
+    val version: Long,
+    val watched: Watch? = null,
+)
+
+@Serializable
+enum class DownloadState(val word: String) {
+    @SerialName("waiting") Waiting("waiting"),
+    @SerialName("fetching") Fetching("fetching"),
+    @SerialName("preparing") Preparing("preparing"),
+    @SerialName("ready") Ready("ready"),
+    @SerialName("received") Received("received"),
+    @SerialName("full") Full("full"),
+    @SerialName("unavailable") Unavailable("unavailable"),
+}
+
 @Serializable
 data class EpisodeCard(
     val image: String? = null,
@@ -333,6 +375,20 @@ data class NewAccount(
 )
 
 @Serializable
+data class NewDownload(
+    /** Those of the season. */
+    val numbers: List<Int> = emptyList(),
+    /** The random name that the device also plays under. */
+    val player: String,
+    val profile: Long,
+    /** For episodes. */
+    val season: Int? = null,
+    val title: String,
+    /** The one to keep. An episode it does not have comes from one like it. */
+    val version: Long,
+)
+
+@Serializable
 data class NewMetadata(
     /** Language of titles and descriptions, such as "fr". */
     val language: String,
@@ -370,6 +426,15 @@ data class NewSource(
     val streams: Int,
     val url: String,
     val username: String,
+)
+
+/** What a device has, told to learn what it may keep. */
+@Serializable
+data class OnDevice(
+    val player: String,
+    val profile: Long,
+    /** Those whose files arrived: the server does not need its own any more. */
+    val received: List<String> = emptyList(),
 )
 
 @Serializable
@@ -498,6 +563,11 @@ data class Progress(
     val position: Int,
     val season: Int,
     val profile: Long,
+    /**
+     * When, in Unix seconds, for what was watched without the server. Now by
+     * default.
+     */
+    val seen: Long? = null,
     val title: String,
     val version: Long,
 )
@@ -760,6 +830,11 @@ data class Version(
     /** Those of the subtitles that say everything, once the file was opened. */
     val subtitles: List<String>? = null,
     @SerialName("video_codec") val videoCodec: String? = null,
+    /**
+     * About how many kilobits a second of it takes: `kbps` if that is likely,
+     * otherwise what is usual for such a picture.
+     */
+    val weight: Int,
 )
 
 /** How far a profile got. Films are season 0, number 0. */

@@ -50,6 +50,41 @@ private func heard(in version: Version, home: String, _ t: Words) -> String {
 
 /// Two questions that anyone can answer: which language, then which quality. A film often has several files for the same
 /// answer: the best one stands for them, and the others are there for when it does not work.
+struct Offer {
+    let languages: [String]
+    /// They come from one place, which then says nothing.
+    let alone: Bool
+    private let versions: [(heard: String, version: Version)]
+    private let t: Words
+
+    init(_ all: [Version], home: String, _ t: Words) {
+        self.t = t
+        alone = Set(all.map(\.source)).count == 1
+        versions = sure(of: all).map { (heard(in: $0, home: home, t), $0) }
+        let known = versions.map(\.heard).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let first = [t.tongue(home), t(.original)]
+        languages = first.filter(known.contains) + known.filter { !first.contains($0) }
+    }
+
+    func language(of id: Int) -> String? { versions.first { $0.version.id == id }?.heard }
+
+    /// Best first.
+    func versions(in language: String) -> [Version] { versions.filter { $0.heard == language }.map(\.version) }
+
+    func qualities(in language: String) -> [Quality?] {
+        versions(in: language).map(\.quality).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// For who asks what is behind a name.
+    func detail(_ v: Version, rate: Bool) -> String {
+        [
+            v.hdr?.name, v.multiAudio || v.languages.count > 1 ? t(.severalLanguages) : nil,
+            v.audioChannels.map { channels($0, t) }, v.videoCodec.map { codecs[$0] ?? $0.uppercased() },
+            rate ? v.kbps.map(t.rate) : nil, alone ? nil : v.source,
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
 struct VersionSheet: View {
     let title: Title
     let versions: [Version]
@@ -63,30 +98,24 @@ struct VersionSheet: View {
     @State private var open: Quality??
 
     var body: some View {
-        let home = session.profile.market
-        let alone = Set(versions.map(\.source)).count == 1
-        let sure = sure(of: versions)
-        let languages = languages(of: sure, home)
-        let language = chosen ?? languages.first ?? ""
-        let mine = sure.filter { heard(in: $0, home: home, t) == language }
-        let qualities = mine.map(\.quality).reduce(into: [Quality?]()) { if !$0.contains($1) { $0.append($1) } }
+        let offer = Offer(versions, home: session.profile.market, t)
+        let language = chosen ?? offer.languages.first ?? ""
+        let qualities = offer.qualities(in: language)
         Panel(title: t(.languageAndQuality)) {
-            if languages.count > 1 {
-                Chips(choices: languages.map { Choice(id: $0, text: $0) }, chosen: language) {
+            if offer.languages.count > 1 {
+                Chips(choices: offer.languages.map { Choice(id: $0, text: $0) }, chosen: language) {
                     chosen = $0
                     open = nil
                 }
                 .padding(.bottom, 8)
             }
             ForEach(qualities, id: \.self) { quality in
-                let same = mine.filter { $0.quality == quality }
+                let same = offer.versions(in: language).filter { $0.quality == quality }
                 let opened = open == .some(quality)
                 let name = quality.map(t.quality) ?? (qualities.count > 1 ? t(.otherVersion) : t(.watch))
                 ForEach(Array(same.prefix(opened ? same.count : 1).enumerated()), id: \.element.id) { i, version in
-                    Line(
-                        text: i > 0 ? "\(name), \(t(.nthVersion(i + 1)))" : name,
-                        more: detail(version, alone: alone)
-                    ) {
+                    let text = i > 0 ? "\(name), \(t(.nthVersion(i + 1)))" : name
+                    Line(text: text, more: offer.detail(version, rate: true)) {
                         dismiss()
                         navigator.watch(Watching(title: title, at: at, version: version.id))
                     }
@@ -97,28 +126,12 @@ struct VersionSheet: View {
             }
         }
     }
-
-    private func languages(of versions: [Version], _ home: String) -> [String] {
-        let all = versions.map { heard(in: $0, home: home, t) }.reduce(into: [String]()) {
-            if !$0.contains($1) { $0.append($1) }
-        }
-        let first = [t.tongue(home), t(.original)]
-        return first.filter(all.contains) + all.filter { !first.contains($0) }
-    }
-
-    /// For who asks what is behind a name.
-    private func detail(_ v: Version, alone: Bool) -> String {
-        [
-            v.hdr?.name, v.multiAudio || v.languages.count > 1 ? t(.severalLanguages) : nil,
-            v.audioChannels.map { channels($0, t) }, v.videoCodec.map { codecs[$0] ?? $0.uppercased() },
-            v.kbps.map(t.rate), alone ? nil : v.source,
-        ].compactMap(\.self).joined(separator: ", ")
-    }
 }
 
 /// What opens over a page.
 struct Panel<Content: View>: View {
     let title: String
+    var detents: Set<PresentationDetent> = [.medium, .large]
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
 
@@ -145,7 +158,7 @@ struct Panel<Content: View>: View {
                 }
             #endif
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
     }
 }
 

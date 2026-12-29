@@ -51,6 +51,41 @@ Optional per-profile limit on pool slots, so one person cannot use them all.
 - Films can load ahead to a capped disk cache, which frees the slot early.
   The cache follows the same access rule as the source it came from.
 
+### Downloads
+
+A film, an episode or a season can be kept on a phone or a tablet. Not channels, nor
+in a browser or on a television.
+
+- People choose among the versions there are, by quality and size. The size is a guess
+  until the server has the file: the length, times what the source says a second takes,
+  or what is usual for such a picture if it says nothing likely. Nothing is converted.
+  An episode that the chosen version does not have comes from the one most like it.
+- The server gets the file first, then the device copies it from the server. So the
+  subscription is only used for as long as its source takes, whatever the network of
+  the device, and once if several devices want the same file.
+- It only uses a stream that nobody needs. Who wants to watch gets it at once, and
+  the download goes on from there once it is free again for 5 seconds. A source that
+  cannot resume starts the file again.
+- FFmpeg puts the file in one MP4 that the system's player reads: the picture as it
+  is, every sound (AAC, AC-3 and E-AC-3 as they are, the others as AAC), every
+  subtitle made of text.
+- The server's copy is deleted as soon as the devices have theirs, or after 7 days
+  without a word from a device. It always leaves 5 GB free on the disk.
+- A source that fails is tried again after 20 seconds, 2 minutes, 15 minutes, then
+  every hour.
+- The device regularly says what it has, and hears what it may still keep: what is
+  missing from the answer, because its person lost the source, is deleted there.
+
+On iPhone and iPad, the system does the copying, so it goes on while the app is
+closed, on Wi-Fi only unless someone allows more. A connection that breaks goes on
+from the same byte. What is on the device plays from there, even when the server
+can be reached. A film larger than what is free there waits for room.
+
+The app opens with the person who was there last, without waiting for the server. If
+there is no network, or no answer after 4 seconds, Home shows what can be watched, and
+turns into the usual one when the server answers. How far they got is sent later with
+the time it happened, and does not replace what was watched since on another device.
+
 ## Playback
 
 - Streams go through the server by default. Direct playback is an option.

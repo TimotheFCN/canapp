@@ -32,11 +32,21 @@ extension Message where Actions == EmptyView {
 struct Failed: View {
     var title: String?
     let retry: () -> Void
+    @Environment(Navigator.self) private var navigator
+    @Environment(Session.self) private var session
     @Environment(\.words) private var t
 
     var body: some View {
         Message(title: title ?? t(.wrong), hint: t(.wrongHint)) {
             Button(action: retry) { Act(t(.retry), main: true) }.main()
+            if session.isAway, !session.downloads.ready(session.profile.id).isEmpty {
+                Button {
+                    navigator.open(.downloads)
+                } label: {
+                    Act(t(.downloads), "arrow.down.circle")
+                }
+                .buttonStyle(.glass)
+            }
         }
     }
 }

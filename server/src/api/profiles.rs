@@ -158,6 +158,10 @@ pub(super) struct Progress {
     profile: i64,
     title: String,
     version: i64,
+    /// When, in Unix seconds, for what was watched without the server. Now by
+    /// default.
+    #[serde(default)]
+    seen: Option<i64>,
     #[serde(flatten)]
     watch: Watch,
 }
@@ -169,7 +173,7 @@ pub(super) async fn progress(
     Mine(_, Json(p)): Mine<Json<Progress>>,
 ) -> Result<StatusCode, Failure> {
     let id = p.title.clone();
-    app.store.write(move |store| store.save_watch(p.profile, &p.title, p.version, p.watch)).await?;
+    app.store.write(move |store| store.save_watch(p.profile, &p.title, p.version, p.watch, p.seen)).await?;
     learn_from(app, id);
     Ok(StatusCode::NO_CONTENT)
 }

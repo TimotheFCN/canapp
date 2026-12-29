@@ -25,7 +25,11 @@ struct HomePage: View {
         let home = cache[.home(profile.id)]
         let platforms = cache[.platforms(profile.id)].value ?? []
         SwiftUI.Group {
-            if home.failed {
+            if home.value == nil, session.isAway, !session.downloads.ready(profile.id).isEmpty {
+                #if os(iOS)
+                    ReadyList()
+                #endif
+            } else if home.failed {
                 Failed { cache.changed(.home) }
             } else if let view = home.value {
                 if view.live.isEmpty, view.rows.allSatisfy(\.titles.isEmpty) {

@@ -352,6 +352,7 @@ fn version(row: &Row, doubt: Option<Doubt>) -> Version {
         languages: technical.languages,
         subtitles: technical.subtitles,
         catchup_days: row.entry.catchup_days,
+        weight: 0,
         doubt,
     }
 }

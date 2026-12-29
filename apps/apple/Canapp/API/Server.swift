@@ -42,18 +42,22 @@ nonisolated func segment(_ value: some CustomStringConvertible) -> String {
 /// One Canapp server. A cookie, which the system keeps, signs this device in.
 nonisolated final class Server: Sendable {
     let address: URL
-    /// Told the status of each refusal, whoever asked.
-    private let refused: @MainActor @Sendable (Int) -> Void
+    /// Told the status of each answer, whoever asked, and nothing when none came.
+    private let heard: @MainActor @Sendable (Int?) -> Void
     private let http: URLSession
 
-    init(address: URL, refused: @escaping @MainActor @Sendable (Int) -> Void = { _ in }) {
+    init(
+        address: URL, through protocols: [AnyClass] = [],
+        heard: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }
+    ) {
         self.address = address
-        self.refused = refused
+        self.heard = heard
         let settings = URLSessionConfiguration.default
         // The server itself waits for a source up to half a minute.
         settings.timeoutIntervalForRequest = 40
         // What is worth keeping is in `Cache`.
         settings.urlCache = nil
+        settings.protocolClasses = protocols + (settings.protocolClasses ?? [])
         settings.httpAdditionalHeaders = ["user-agent": ThisDevice.name]
         http = URLSession(configuration: settings)
     }
@@ -79,11 +83,17 @@ nonisolated final class Server: Sendable {
         request.httpMethod = call.method
         request.httpBody = call.body
         if call.body != nil { request.setValue("application/json", forHTTPHeaderField: "content-type") }
-        let (data, response) = try await http.data(for: request)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await http.data(for: request)
+        } catch {
+            if (error as? URLError)?.code != .cancelled, !Task.isCancelled { await heard(nil) }
+            throw error
+        }
         let answer = response as! HTTPURLResponse
+        await heard(answer.statusCode)
         answer.value(forHTTPHeaderField: "date").flatMap(Clock.date).map(Clock.serverSays)
         guard 200..<300 ~= answer.statusCode else {
-            await refused(answer.statusCode)
             let later = answer.value(forHTTPHeaderField: "retry-after").flatMap { Int($0) }
             throw Refused(status: answer.statusCode, body: data, retryAfter: later)
         }

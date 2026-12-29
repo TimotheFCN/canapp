@@ -333,7 +333,7 @@ fn what_someone_watched_decides_what_they_are_shown() {
 
     let watch = |position: u32| Watch { season: 0, number: 0, position, duration: 6000 };
     for (film, position) in [(1, 6000), (2, 6000), (12, 6000)] {
-        store.save_watch(ana, &format!("movie:tmdb:{film}"), film, watch(position)).unwrap();
+        store.save_watch(ana, &format!("movie:tmdb:{film}"), film, watch(position), None).unwrap();
     }
     let (for_you, _) = suggested(&store);
     assert_eq!(for_you[0], "movie:tmdb:20", "both films lead to it");

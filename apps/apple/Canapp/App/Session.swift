@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 
 /// The server this device belongs to, if one was found.
@@ -9,10 +10,24 @@ final class Canapp {
     }
 
     private(set) var connection: Connection?
+    let downloads = Downloads()
+    /// The server did not answer last time.
+    private(set) var away = false
+    /// There is a network, though perhaps not one that leads to the server.
+    private(set) var connected = true
+    private let paths = NWPathMonitor()
     /// Something did not work, and nothing on the screen says so.
     var failed = false
 
     init() {
+        #if os(iOS)
+            downloads.begin()
+            paths.pathUpdateHandler = { [weak self] path in
+                let connected = path.status != .unsatisfied
+                Task { @MainActor in self?.isConnected(connected) }
+            }
+            paths.start(queue: .main)
+        #endif
         if let address = Settings.address { open(address) }
     }
 
@@ -23,19 +38,36 @@ final class Canapp {
         return true
     }
 
+    /// The server takes too long to answer.
+    func isSilent() { away = true }
+
+    /// Without a network, nobody has to wait to know that nothing comes.
+    func isConnected(_ connected: Bool) {
+        if !connected { away = true }
+        if self.connected != connected { self.connected = connected }
+    }
+
     func disconnect() {
+        downloads.clear()
         connection?.server.forget()
         connection = nil
         Settings.address = nil
         Settings.profile = nil
+        Settings.account = nil
+        Settings.profiles = nil
     }
 
     private func open(_ address: URL) {
         let server = Server(address: address) { [weak self] status in
+            guard let self else { return }
+            // What failed meanwhile is asked again.
+            if away, status != nil { connection?.cache.wake() }
+            if away != (status == nil) { away = status == nil }
             // Signed out on another device, or a profile that asks for its PIN again.
-            if status == 401 { self?.connection?.cache.changed(.door) }
-            if status == 423 { self?.connection?.cache.changed(.profiles) }
+            if status == 401 { connection?.cache.changed(.door) }
+            if status == 423 { connection?.cache.changed(.profiles) }
         }
+        downloads.server = server
         connection = Connection(server: server, cache: Cache(server: server))
     }
 }
@@ -116,6 +148,7 @@ final class Session {
     var profile: Profile
     let server: Server
     let cache: Cache
+    let downloads: Downloads
     private let canapp: Canapp
     private let door: Guard
     /// Back to "Who is watching?". Only shared accounts ask.
@@ -129,10 +162,30 @@ final class Session {
         self.profile = profile
         server = connection.server
         cache = connection.cache
+        downloads = canapp.downloads
         self.canapp = canapp
         self.door = door
         self.leave = leave
     }
+
+    /// The server is out of reach.
+    var isAway: Bool { canapp.away }
+    var isConnected: Bool { canapp.connected }
+
+    /// About the downloads. That is also how one knows that the server is there again, or not any more.
+    func agree() async {
+        let late = Task {
+            try await Task.sleep(for: Self.patience)
+            canapp.isSilent()
+        }
+        try? await downloads.agree(for: profile.id)
+        late.cancel()
+    }
+
+    static let patience = Duration.seconds(4)
+
+    /// To another server. What is kept from this one goes with it.
+    func changeServer() { canapp.disconnect() }
 
     func favourite(_ id: String, _ keep: Bool) {
         attempt { [self] in
@@ -148,6 +201,21 @@ final class Session {
             personalChanged()
         }
     }
+
+    func download(_ title: Title, _ episodes: [EpisodeCard], in version: Version, minutes: Int?) {
+        attempt { [self] in
+            // The server is asked for one season at a time.
+            let parts = seasons(of: episodes).map { season in episodes.filter { $0.season == season } }
+            for part in parts.isEmpty ? [[]] : parts {
+                let done = try await downloads.keep(
+                    title, part, version: version.id, weight: version.weight, minutes: minutes, for: profile.id)
+                if !done { canapp.failed = true }
+            }
+        }
+    }
+
+    /// What the server gave up.
+    func downloadAgain(_ one: Saved) { attempt { [self] in try await downloads.again(one) } }
 
     func change(_ change: (inout NewProfile) -> Void) {
         var new = NewProfile(

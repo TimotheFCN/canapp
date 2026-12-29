@@ -8,9 +8,11 @@ nonisolated extension Watch {
 }
 
 nonisolated extension EpisodeCard {
-    struct Place: Hashable {
+    struct Place: Hashable, Comparable {
         var season: Int
         var number: Int
+
+        static func < (a: Self, b: Self) -> Bool { (a.season, a.number) < (b.season, b.number) }
     }
 
     var place: Place { Place(season: season, number: number) }

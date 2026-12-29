@@ -81,6 +81,24 @@ nonisolated extension Call where Answer == Nothing {
     }
 }
 
+nonisolated extension Call where Answer == [Download] {
+    static func download(_ body: NewDownload) -> Self {
+        Self("POST", "/api/downloads", body: body)
+    }
+}
+
+nonisolated extension Call where Answer == [Download] {
+    static func kept(_ body: OnDevice) -> Self {
+        Self("POST", "/api/downloads/kept", body: body)
+    }
+}
+
+nonisolated extension Call where Answer == Nothing {
+    static func removeDownload(id: String) -> Self {
+        Self("DELETE", "/api/downloads/\(segment(id))")
+    }
+}
+
 nonisolated extension Call where Answer == Episodes {
     static func episodes(profile: Int, id: String) -> Self {
         Self("GET", "/api/episodes", query: [("profile", profile), ("id", id)])
@@ -291,7 +309,7 @@ nonisolated extension Call where Answer == Nothing {
     }
 }
 
-nonisolated struct Account: Decodable, Hashable, Sendable {
+nonisolated struct Account: Codable, Hashable, Sendable {
     var id: Int
     var kind: AccountKind
     /// Also typed to sign in.
@@ -409,7 +427,36 @@ nonisolated enum Doubt: String, Codable, CaseIterable, Sendable {
     case otherLength = "other-length"
 }
 
-nonisolated struct EpisodeCard: Decodable, Hashable, Sendable {
+/// A film or an episode that a device keeps, or will. Its files are
+/// `film.mp4`, `playing.json` (a `Playing`), both at `/api/downloads/<id>/`.
+/// They can be asked for at once: the answer comes when they are there.
+nonisolated struct Download: Decodable, Hashable, Sendable {
+    var id: String
+    var number: Int
+    var quality: Quality
+    /// 0 for a film.
+    var season: Int
+    /// How much of it the server has got from the source, from 0 to 1.
+    var share: Double
+    /// Of its file in bytes, once it is known.
+    var size: Int?
+    var state: DownloadState
+    var title: String
+    var version: Int
+    var watched: Watch?
+}
+
+nonisolated enum DownloadState: String, Codable, CaseIterable, Sendable {
+    case waiting
+    case fetching
+    case preparing
+    case ready
+    case received
+    case full
+    case unavailable
+}
+
+nonisolated struct EpisodeCard: Codable, Hashable, Sendable {
     var image: String?
     var minutes: Int?
     var name: String?
@@ -480,6 +527,40 @@ nonisolated struct NewAccount: Codable, Hashable, Sendable {
     var shared: Bool
 }
 
+nonisolated struct NewDownload: Codable, Hashable, Sendable {
+    /// Those of the season.
+    var numbers: [Int] = []
+    /// The random name that the device also plays under.
+    var player: String
+    var profile: Int
+    /// For episodes.
+    var season: Int?
+    var title: String
+    /// The one to keep. An episode it does not have comes from one like it.
+    var version: Int
+
+    enum CodingKeys: String, CodingKey {
+        case numbers
+        case player
+        case profile
+        case season
+        case title
+        case version
+    }
+}
+
+nonisolated extension NewDownload {
+    init(from decoder: any Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        numbers = try all.decodeIfPresent([Int].self, forKey: .numbers) ?? []
+        player = try all.decode(String.self, forKey: .player)
+        profile = try all.decode(Int.self, forKey: .profile)
+        season = try all.decodeIfPresent(Int.self, forKey: .season)
+        title = try all.decode(String.self, forKey: .title)
+        version = try all.decode(Int.self, forKey: .version)
+    }
+}
+
 nonisolated struct NewMetadata: Codable, Hashable, Sendable {
     /// Language of titles and descriptions, such as "fr".
     var language: String
@@ -534,6 +615,29 @@ nonisolated struct NewSource: Codable, Hashable, Sendable {
     var streams: Int
     var url: String
     var username: String
+}
+
+/// What a device has, told to learn what it may keep.
+nonisolated struct OnDevice: Codable, Hashable, Sendable {
+    var player: String
+    var profile: Int
+    /// Those whose files arrived: the server does not need its own any more.
+    var received: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case player
+        case profile
+        case received
+    }
+}
+
+nonisolated extension OnDevice {
+    init(from decoder: any Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        player = try all.decode(String.self, forKey: .player)
+        profile = try all.decode(Int.self, forKey: .profile)
+        received = try all.decodeIfPresent([String].self, forKey: .received) ?? []
+    }
 }
 
 nonisolated struct Page: Decodable, Hashable, Sendable {
@@ -624,7 +728,7 @@ nonisolated struct Playing: Decodable, Hashable, Sendable {
     }
 }
 
-nonisolated struct Profile: Decodable, Hashable, Sendable {
+nonisolated struct Profile: Codable, Hashable, Sendable {
     /// Only sees what is for children.
     var child: Bool = false
     /// Index in the apps' palette.
@@ -688,6 +792,9 @@ nonisolated struct Progress: Codable, Hashable, Sendable {
     var position: Int
     var season: Int
     var profile: Int
+    /// When, in Unix seconds, for what was watched without the server. Now by
+    /// default.
+    var seen: Int?
     var title: String
     var version: Int
 }
@@ -909,7 +1016,7 @@ nonisolated enum Theme: Decodable, Hashable, Sendable {
 }
 
 /// A film, series or channel, as a card shows it.
-nonisolated struct Title: Decodable, Hashable, Sendable {
+nonisolated struct Title: Codable, Hashable, Sendable {
     var event: Bool
     var guide: String?
     var id: String
@@ -966,6 +1073,9 @@ nonisolated struct Version: Decodable, Hashable, Sendable {
     /// Those of the subtitles that say everything, once the file was opened.
     var subtitles: [String]?
     var videoCodec: String?
+    /// About how many kilobits a second of it takes: `kbps` if that is likely,
+    /// otherwise what is usual for such a picture.
+    var weight: Int
 
     enum CodingKeys: String, CodingKey {
         case audioChannels = "audio_channels"
@@ -987,6 +1097,7 @@ nonisolated struct Version: Decodable, Hashable, Sendable {
         case subtitled
         case subtitles
         case videoCodec = "video_codec"
+        case weight
     }
 }
 
@@ -1012,6 +1123,7 @@ nonisolated extension Version {
         subtitled = try all.decode(Bool.self, forKey: .subtitled)
         subtitles = try all.decodeIfPresent([String].self, forKey: .subtitles)
         videoCodec = try all.decodeIfPresent(String.self, forKey: .videoCodec)
+        weight = try all.decode(Int.self, forKey: .weight)
     }
 }
 

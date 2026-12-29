@@ -127,6 +127,15 @@ final class Theatre {
 
     private var channel: Channel? { channels.first { $0.id == playback?.wanted.title.id } }
 
+    /// What plays is on this device, and nothing else can.
+    private var isAlone: Bool { session.isAway && playback?.playing?.file != nil }
+
+    /// Without the server, those that are on this device.
+    func episodes(of title: Title) -> [EpisodeCard] {
+        let known = isAlone ? nil : session.cache[.episodes(session.profile.id, title.id)].value?.episodes
+        return known ?? session.downloads.episodes(of: title.id, session.profile.id)
+    }
+
     /// What is around the moment that is watched: its name, its neighbours.
     var around: Around? {
         guard let playback else { return nil }
@@ -136,14 +145,20 @@ final class Theatre {
             let known = schedule?.programmes ?? [channel?.now, channel?.next].compactMap(\.self)
             return Around(channel: title.name, programmes: known, playback)
         }
-        let all =
-            title.kind == .series ? session.cache[.episodes(session.profile.id, title.id)].value?.episodes ?? [] : []
+        let all = title.kind == .series ? episodes(of: title) : []
         let t = Words(session.profile.language)
         let place = EpisodeCard.Place(season: playback.wanted.season, number: playback.wanted.number)
         guard let index = all.firstIndex(where: { $0.place == place }) else { return Around(name: title.name) }
         let more = [t.place(place), all[index].name].compactMap(\.self).joined(separator: "  ·  ")
         guard index + 1 < all.count else { return Around(name: title.name, more: more) }
-        let next = Watching(title: title, season: all[index + 1].season, number: all[index + 1].number)
+        let after = all[index + 1].place
+        // Nobody wants to skip one because it is not on this device.
+        if isAlone, after != .init(season: place.season, number: place.number + 1),
+            after != .init(season: place.season + 1, number: 1)
+        {
+            return Around(name: title.name, more: more)
+        }
+        let next = Watching(title: title, season: after.season, number: after.number)
         return Around(name: title.name, more: more) { [weak self] in self?.watch(next) }
     }
 

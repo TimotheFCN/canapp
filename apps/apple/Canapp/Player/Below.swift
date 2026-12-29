@@ -72,8 +72,10 @@
 
         var body: some View {
             let (cache, profile) = (theatre.session.cache, theatre.session.profile.id)
-            let all = cache[.episodes(profile, wanted.title.id)].value?.episodes ?? []
-            let watched = cache[.title(profile, wanted.title.id)].value?.watched ?? []
+            let all = theatre.episodes(of: wanted.title)
+            let watched =
+                cache[.title(profile, wanted.title.id)].value?.watched
+                ?? theatre.session.downloads.of(profile).filter { $0.title.id == wanted.title.id }.compactMap(\.watched)
             let numbers = seasons(of: all)
             let season = chosen ?? wanted.season
             let here = EpisodeCard.Place(season: wanted.season, number: wanted.number)
