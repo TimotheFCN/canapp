@@ -14,7 +14,8 @@ The Docker image, limited to two cores of a laptop (Intel Core Ultra 7 255U), in
 - **Playing**: 2 s of processor time for a film of two minutes, in Full HD at 8 Mbit/s with 5.1 E-AC-3
   sound made into AAC, FFmpeg included.
 - **Memory**: 30 MB while browsing after a start. Reading a source of this size takes it to about
-  440 MB, and much of that is not given back until the next start.
+  270 MB, and 215 MB are kept until the next start. Without `MALLOC_ARENA_MAX=2`, which the image
+  sets, it is 440 and 330 MB, in the same time.
 
 ## With a real source
 

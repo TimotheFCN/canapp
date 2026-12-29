@@ -29,6 +29,8 @@ COPY --from=server /src/target/release/canapp /usr/local/bin/canapp
 COPY --from=web /src/apps/web/dist /usr/share/canapp/web
 COPY LICENSE /usr/share/canapp/LICENSE
 ENV CANAPP_DB=/data/canapp.db CANAPP_PAGES=/usr/share/canapp/web
+# By default every thread keeps memory of its own, and an import leaves much of it unused.
+ENV MALLOC_ARENA_MAX=2
 USER 1000:1000
 VOLUME /data
 EXPOSE 8100
