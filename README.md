@@ -7,29 +7,57 @@
 ![Home page](docs/images/home.webp)
 
 Canapp merges one or more subscriptions into a single library and streams it to every device in the
-household. It does not include any channels, films or subscriptions.
+household, with native apps for televisions, phones and tablets. It does not include any channels,
+films or subscriptions.
 
 ## Features
 
+**Library**
+
 - Duplicate entries merged into one title, across qualities, languages and subscriptions
-- Automatic choice of the best version for the device and language, with failover during playback
+- Posters, descriptions, cast and suggestions from TMDB
+- TV guide, with pause, restart and past programmes when the provider keeps them
+
+**Playback**
+
+- Automatic choice of the best version for the device and the preferred language
+- Failover to another version or subscription when a source stops working
 - Stream limits enforced per subscription, with one stream shared by all viewers of a channel
-- TV guide, pause, and rewind across past programmes when the provider keeps them
-- Accounts and profiles with watch progress, suggestions, PIN codes and a kids mode
-- Offline downloads on iPhone and iPad
+
+**Household**
+
+- Personal and shared accounts, with a profile for each person
+- Watch progress that follows each profile from one device to another
+- PIN codes and a kids mode
 - Interface in English and French
 
-## Performance
+Canapp is fast and light. It never transcodes video, needs no graphics card, and handles very large
+catalogues on modest hardware ([measurements](docs/measurements.md)).
 
-Video is never transcoded, so no graphics card is needed. Measured on two laptop cores:
+## Apps
 
-| Operation                                                         | Result                |
-| ----------------------------------------------------------------- | --------------------- |
-| Import of 143,000 entries and 130,000 programmes, once downloaded | 6.5 s                 |
-| Search in 89,000 titles                                           | 4 to 6 ms             |
-| Full HD playback                                                  | under 2 % of one core |
+### Android TV and Google TV
 
-See [measurements](docs/measurements.md) for the method.
+Designed for the remote, with quick channel changes and sign-in by code instead of a password.
+
+![Home and live TV on Android TV](docs/images/tv.webp)
+
+### iPhone and iPad
+
+Offline downloads, picture in picture, AirPlay and HDR.
+
+![Home, live TV, the film library and a film on iPhone](docs/images/iphone.webp)
+
+### Supported platforms
+
+| Platform                                               | Requires          | Availability             |
+| ------------------------------------------------------ | ----------------- | ------------------------ |
+| Web                                                    | A recent browser  | Included with the server |
+| [Android TV, Google TV, phones, tablets](apps/android) | Android 8         | Build from source        |
+| [iPhone, iPad, Apple TV](apps/apple)                   | iOS 26 or tvOS 26 | Build from source        |
+| Samsung TV                                             |                   | Planned                  |
+
+The native apps are not in the app stores yet. On a phone, the web app can be added to the home screen.
 
 ## Installation
 
@@ -46,14 +74,7 @@ and remote access are covered in [self-hosting](docs/self-hosting.md).
 
 Canapp is designed for a home network or a VPN. Do not expose it to the internet.
 
-## Clients
-
-| Platform                                       | Status                   |
-| ---------------------------------------------- | ------------------------ |
-| Web browsers                                   | Included with the server |
-| [Android, Android TV, Google TV](apps/android) | Build from source        |
-| [iPhone, iPad, Apple TV](apps/apple)           | Build from source        |
-| Samsung TV                                     | Planned                  |
+## Limitations
 
 Recordings, M3U playlists, TV tuners and local files are not supported.
 
