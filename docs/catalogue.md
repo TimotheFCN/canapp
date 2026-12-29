@@ -4,9 +4,8 @@ How entries from many sources become one clean catalogue of titles and channels,
 
 ## Sources and ownership
 
-A **source** is one place content comes from (Xtream account, network tuner,
-local files). A **login** is one set of credentials on a source, with its own
-stream limit. A source is for everyone, or for one account:
+A **source** is an Xtream-compatible service: an address, a login, and the number of
+streams it allows. A source is for everyone, or for one account:
 
 | For         | Added by          | Usable by                            |
 | ----------- | ----------------- | ------------------------------------ |
@@ -27,29 +26,27 @@ profile what is not for children.
 - Availability is stored per source. A person sees a title or channel only if
   a source of their account, or one for everyone, has it.
 - Versions from every usable source are merged under one title.
-- Progress, favourites and language choices belong to the profile and the
-  title, not to the source. Changing subscription does not lose them.
+- Progress and favourites belong to the profile and the title, not to the source.
+  Changing subscription does not lose them.
 
 ## From source entries to titles
 
 Search never queries a source. It searches our own catalogue, so results look
 the same whatever the source's format.
 
-1. **Import**: the connector stores each source entry unchanged.
-2. **Read**: extract facts (title, year, language, quality, ID, guide ID) from
-   fields, categories and names. Every fact records where it came from.
-3. **Identify**: link the entry to one film, series or channel, with a
-   confidence level.
+1. **Import**: each source entry is stored unchanged.
+2. **Read**: facts (title, year, language, quality, ID, guide ID) are taken from
+   fields, categories and names.
+3. **Identify**: the entry is linked to one film, series or channel, with a doubt
+   when something does not agree.
 4. **Group**: entries with the same identity become versions of one title.
 
 Identification of films and series:
 
-- Never trust a supplied ID alone. Accept it when title or alternative title and
-  year agree with the metadata.
-- On disagreement, search by title and year. If still unclear, keep the entry as
-  its own title rather than merge it wrongly.
-- Manual corrections are kept across refreshes.
-
+- An ID given by a source is never trusted alone: it is compared with the title and
+  the year. When they disagree, the title and the year are searched instead. If that
+  finds nothing sure, the entry stays a title of its own rather than being merged
+  wrongly.
 - An ID that is only close (same year but another name, or a year apart) loses
   against the one title with exactly this name and year.
 - An ID the metadata service does not have is no ID.
@@ -61,27 +58,20 @@ Identification of films and series:
 
 Identification of channels: same normalised name in the same country. Guide IDs
 are too often wrong to merge channels; they only attach a guide.
-Separators ("--- SPORTS ---") are not channels. Event-only channels are kept
-apart and hidden when nothing is on. Time-shifted (+1) channels stay distinct.
+Separators ("--- SPORTS ---") are not channels. Time-shifted (+1) channels stay
+distinct.
 
 Quality and language facts, strongest first:
 
-1. measured by us when the stream was played;
+1. measured by the server when the stream was played;
 2. technical details declared by the source;
 3. category or name label ("4K", "VOST").
 
-Languages and subtitles are often unknown until a file is opened. The app says
-"unknown" rather than guessing.
-
-Categories are split by meaning: genre, quality, language, or collection. Only
-collections may appear as rows; genres come from the metadata.
-
 ## All countries
 
-Nothing about a country is written in code.
-
 - Prefixes, quality and language words, genres, channel topics, event patterns
-  and adult categories are data (`server/src/catalogue/rules.toml`). A country is a line.
+  and adult categories are data (`server/src/catalogue/rules.toml`), not code. A country
+  is a line. `canapp --rules` uses another file.
 - Each profile has an interface language and a home country. Home channels come
   first; another country is one menu away.
 - Names are compared in any alphabet. Accents are ignored only in scripts where
@@ -91,8 +81,6 @@ Nothing about a country is written in code.
 - They use the words of streaming apps ("Profile", "Audio and subtitles",
   "Loading…"), each written in its own language rather than translated. No sentence
   explains what is clear without it, and the app does not speak of itself.
-- Later: right-to-left languages, titles and descriptions in each profile's
-  language.
 - No channel numbers. They are only the same for everybody for some thirty free
   channels in a few countries; each operator has its own for the rest, and the only
   complete lists found are paid and may not be used by an app like this one.
@@ -101,14 +89,13 @@ Nothing about a country is written in code.
   with the other countries, the last of the list.
 - No channel is named in the code. One without programmes that has the name of a
   programme of another channel of its country carries only that show: it goes with
-  the non-stop channels. On a real source this finds 16 channels of 11,000, all of
-  one show. In every list, channels without programmes come after the others.
+  the non-stop channels. Channels without programmes are listed after the others.
 
 ## Adult content
 
 Titles from adult categories are never shown or found. Some sources also put such
 titles in ordinary categories: those are hidden once the metadata service has marked
-them as adult or erotic. A title it does not know stays visible.
+them as adult. A title it does not know stays visible.
 
 ## Children
 
@@ -120,7 +107,7 @@ them as adult or erotic. A title it does not know stays visible.
 - It has no channels. Sources file cartoons for adults and evening channels under
   "kids", so nothing reliable says which are for children.
 - On a shared account, a profile can have a 4-digit code. The server keeps the
-  profile closed to a device until the code is given, for an hour. Once the account
+  profile closed to a device until the code is given, and again after an hour without use. Once the account
   has a child's profile or a code, changing its profiles asks for the password.
 
 ## The metadata service
@@ -148,61 +135,37 @@ them as adult or erotic. A title it does not know stays visible.
 
 ## Several sources at once
 
-Any number of sources, of any kind, feed one catalogue. The merge happens per
-title and per channel, and is computed for what each profile may use.
+Any number of sources feed one catalogue. The merge happens per title and per channel,
+and each person sees the part they may use.
 
 - Text, posters and cast come from the metadata service, so sources cannot
   conflict on them. Source data is only used when nothing else exists.
-- Choosing a version: playable on the device, then language, then quality, then
-  a source with a free slot, then reliability, then the admin's source order.
-  A small quality gain never justifies taking the last free slot.
-- Reliability is measured per source: start time, failures, interruptions.
-- Series are merged per episode, so one source can fill gaps in another. Keep the
-  same source and language from one episode to the next when possible. Unusual
-  numbering that does not match the metadata is kept separate, not guessed.
-- A channel has one guide, taken from the best available source. Catch-up belongs
-  to a source: use the one that has the programme, even if live comes from another.
-- If a live stream fails, switch to another source. Sources are not in sync, so a
-  jump of some seconds is expected and shown honestly.
-- Each source refreshes on its own. One that is down keeps its last known entries,
-  marked unavailable after repeated failures.
+- Which version plays: one in the person's language, that did not fail in the last 10
+  minutes, from a source of their own first, then the best picture for the screen. A
+  source without a free stream is passed over.
+- Series are merged per episode, so one source can fill gaps in another.
+- A channel has one guide. Going back in time belongs to a source: the one that has
+  the programme is used, even if live comes from another.
+- If a stream fails, another source takes over. Sources are not in sync, so a channel
+  can jump by some seconds.
+- A source that is down keeps its last known entries. Its catalogue is not replaced by
+  a much smaller one either.
 - Removing a source removes its versions only. Titles nobody can play any more
   disappear from browsing, but progress and favourites are kept.
-- Merges can be undone by hand, and the choice survives refreshes.
-
-Source shapes to support:
-
-| Shape                                           | Handling                                 |
-| ----------------------------------------------- | ---------------------------------------- |
-| One entry per quality                           | Group as versions                        |
-| One entry per language                          | Group as versions, language as a fact    |
-| One file with several audio tracks              | One version, several languages           |
-| Adaptive stream (several qualities in one link) | One version, quality range               |
-| No IDs or technical details                     | Title and year matching, measure on play |
-
-Naming habits (prefixes, separators, tags) are described by rules stored as data,
-suggested automatically at import and editable. No provider is named in the code.
 
 ## Event channels
 
 Channels such as "LIVE 1" or "EVENTS 3" carry something only during an event.
 
-- Recognised at import by naming rules, and correctable by the admin.
-- Qualities and sources of the same numbered channel are merged as usual.
-- Kept out of the normal channel list, in an "Events" section grouped by
-  broadcaster and sorted by number. Still searchable, and can be favourites.
-- The app does not say what is on. Users open a channel to check.
+- They are recognised at import by naming rules, and are in a group of their own, so
+  that they do not hide the others. Search finds them too.
 - A guide shared by several numbered channels is ignored: showing nothing is
   better than showing the wrong match.
-- A channel with nothing on shows "nothing on right now", not an error, and its
-  slot is freed at once.
 
 ## Privacy
 
 - Credentials are encrypted at rest, never returned by the API, never logged. The
   key is in its own file, so that a copy of the database alone reveals nothing.
-- The admin can see that a personal source exists, its health and its slot use,
-  and can remove it. The admin cannot read its credentials in the app.
-  (Someone with full access to the machine could still recover them.)
-- "Who is watching" shows pool streams. Personal streams appear only as
-  bandwidth use.
+- The administrator adds the personal sources too, sees whether they work, and can
+  remove them, but the app does not show their login again. Someone with full access to
+  the machine could still recover it.

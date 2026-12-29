@@ -1,7 +1,7 @@
 # Security
 
 Canapp holds subscription logins and decides who may watch what, so security
-problems matter even in early development.
+problems matter.
 
 ## Reporting a vulnerability
 

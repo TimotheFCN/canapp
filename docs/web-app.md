@@ -1,6 +1,7 @@
 # The web app
 
-The principles the web app follows. New screens and the TV and mobile apps follow them too.
+The principles behind the interface, first written for the web app. The TV and mobile
+apps follow them, except where the habits of their system are stronger.
 
 For everyone at home, including people who do not like computers.
 
@@ -12,15 +13,15 @@ For everyone at home, including people who do not like computers.
   or shows how far something is. What is chosen is white: a white pill among a
   few, a mark in a list.
 - What is on the screen lights the room: a film, a channel or a platform colours
-  the whole page, and a person their own pages. It is one picture of 48 points,
-  painted once and made as large as the screen.
+  the whole page, and a person their own pages. It is one small picture, painted once
+  and made as large as the screen.
 - Surfaces are quiet: no rims, shine, glow or gradients on buttons and panels.
   The pictures are what shines. What stays while the page moves under it (the bar
   at the top, the places at the bottom of a phone, a menu) is dark glass: one
   tint and one blur, with straight edges and without a fade.
 - iPhones come first when it is about speed, and Safari draws differently from
-  Chrome: measure there. No blur, mask or filter on what scrolls, at most the two bars and
-  one menu of glass at a time, and movements only of `transform` and `opacity`.
+  Chrome: measure there. No blur or filter on what scrolls, at most the two bars and
+  one menu of glass at a time, and movements of `transform` and `opacity`.
   WebKit for Linux does not draw glass at all: look at it on a simulator.
 - The place where one is stays marked inside it: a film is among the films.
 - One kind of menu for every choice: it grows from its button on a large screen,
@@ -28,7 +29,8 @@ For everyone at home, including people who do not like computers.
   a phone held sideways. The names are short, without a sentence under them.
 - Settings are lines in groups. A line shows its value and opens its choice, which
   is saved at once.
-- Words before icons. Text of 17 px or more, targets of 44 px or more.
+- Words before icons. Text of 17 px or more, except what is second, and targets of
+  44 px or more.
 - Technical words only where someone asked for them, and second. For the versions
   of a film, the questions are which language, then which quality. Several files
   that answer the same are one line, with the others behind it.

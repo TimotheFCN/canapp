@@ -1,23 +1,19 @@
 # Architecture
 
-A self-hosted live TV, film and series service with a simple, polished
-experience on every screen. It ships with no content, no playlists and no
-provider names: people add their own sources and are responsible for them.
-
-## Overview
+How the parts of Canapp fit together, and why.
 
 ```
-   Subscription A   Subscription B   TV tuner   Your files
-          └───────────────┴──────┬──────┴───────────┘
-                                 │
-                          Canapp server
-              ┌──────────────────┼──────────────────┐
-          Catalogue           Streams            Profiles
-        match, merge,      count, share,      progress, languages,
-          guide           rewind, record        suggestions
-              └──────────────────┼──────────────────┘
-                                 │  HTTP API (packages/api/openapi.json)
-         Browser · Samsung · Android · Apple · other players
+       Subscription A   Subscription B   Subscription C
+              └────────────────┼────────────────┘
+                               │
+                         Canapp server
+             ┌─────────────────┼─────────────────┐
+         Catalogue          Streams           Profiles
+       match, merge,     count, share,    progress, languages,
+           guide             rewind           suggestions
+             └─────────────────┼─────────────────┘
+                               │  HTTP API (packages/api/openapi.json)
+                   Browser  ·  Android  ·  Apple
 ```
 
 **The server makes the decisions and the apps stay thin.** It imports what the
@@ -37,16 +33,12 @@ version does not play on that device.
 
 ## Stack
 
-| Part                   | Choice                                                      |
-| ---------------------- | ----------------------------------------------------------- |
-| Server                 | Rust, axum, SQLite, FFmpeg                                  |
-| Web app                | TypeScript, React, hls.js                                   |
-| Android phone and TV   | Kotlin, Compose, Media3                                     |
-| iPhone, iPad, Apple TV | Swift, SwiftUI, AVPlayer                                    |
-| Samsung TV             | TypeScript, React, AVPlay; its own interface for the remote |
-
-Target: a server with 2 cores and 4 GB of memory, Intel, AMD or ARM, without
-video hardware.
+| Part                   | Choice                     |
+| ---------------------- | -------------------------- |
+| Server                 | Rust, axum, SQLite, FFmpeg |
+| Web app                | TypeScript, React, hls.js  |
+| Android phone and TV   | Kotlin, Compose, Media3    |
+| iPhone, iPad, Apple TV | Swift, SwiftUI, AVPlayer   |
 
 ## The API
 
@@ -60,7 +52,7 @@ playlists that the server writes as the video arrives.
 
 ## Data
 
-Everything is in one SQLite file. Entries are stored as sources give them; titles
+The catalogue, accounts and what each person watched are in one SQLite file. Entries are stored as sources give them; titles
 and versions are computed from them and can be rebuilt at any time, so a better
 matching rule applies to the whole catalogue at once. The schema is upgraded
 step by step when the server starts.

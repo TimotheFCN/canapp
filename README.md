@@ -1,131 +1,140 @@
-# Canapp
+<div align="center">
+  <img src="apps/web/public/icon-192.png" width="88" alt="">
+  <h1>Canapp</h1>
+  <p><strong>Your live TV, films and series in one place, on every screen.</strong></p>
+  <p>
+    <a href="docs/quick-start.md">Quick start</a> ·
+    <a href="#what-you-get">What you get</a> ·
+    <a href="#questions">Questions</a> ·
+    <a href="#for-developers">For developers</a>
+  </p>
+</div>
 
-**Your live TV, films and series in one place, on every screen.**
+![The home page of Canapp: a film to watch, and what was started](docs/images/home.webp)
 
-Canapp is a free, open-source home media service. You connect the sources you
-have: a TV subscription, an aerial tuner, your own films. Canapp turns them into
-one clean catalogue, with a TV guide, a profile for each person and apps that
-simply play what you choose.
+You pay for a TV subscription, and you get a list of 50,000 entries: the same film eight
+times, channels with names like `FR | 4K | HEVC`, and an app per device that knows nothing of
+the others.
 
-> **Status: early development.** The server and the web app work, but few people
-> have tried them: keep them on your home network or a private one. The
-> [roadmap](docs/roadmap.md) says what exists today and what comes next.
+Canapp is a free, open-source server that you run at home. Give it your subscriptions, and
+everyone in the house gets a streaming service that looks and works like one. **You press
+play, and the right thing plays.**
 
-## Why
+## What you get
 
-Media servers are great for files you own, but struggle with live TV and very
-large online catalogues. TV player apps are fast, but each device is on its own.
-Neither deals well with the same film listed eight times.
+- **One film, one poster.** Eight copies in four qualities and three languages become one
+  title. Canapp plays the best one for your screen and your language, and switches to another
+  if it fails.
+- **Live TV that feels like TV.** What is on now, what is on tonight, a full guide. Pause,
+  start the programme again, or go back days when your provider keeps them.
+- **Something to watch tonight.** Suggestions from what you watch, what is popular this week,
+  and films and series by the platform they come from.
+- **A place for each person.** Profiles with their own list, languages and suggestions. Start
+  in the living room, carry on in bed.
+- **Safe for children.** A kids profile only shows what is rated for them, and a PIN keeps
+  them in it.
+- **Several subscriptions, one library.** They complete each other and back each other up.
+  Canapp never opens more streams than you pay for, and people watching the same channel share
+  one.
+- **Films for the train.** Keep films, episodes or whole seasons on your iPhone or iPad.
+- **Yours.** It runs on your machine: no account with us, no ads, no tracking.
 
-Canapp has one goal: **you press play, and the right thing plays.**
+| Live TV, with what is on                                                  | Every version, behind one poster                                                       |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| ![Channels with their programme and how far it is](docs/images/live.webp) | ![The languages and qualities of a film, in one short menu](docs/images/versions.webp) |
 
-## What it does
-
-- **One title, one card.** The same film from three sources in four qualities is
-  one card. Canapp picks the version that suits your screen, your language and
-  your connection, and tries the next one if it fails. You can still choose
-  yourself.
-- **Something to watch tonight.** Suggestions computed on your server from what
-  each person watches, what is popular now, and films and series by the platform
-  they come from (Netflix, Disney+, Canal+…) in your country.
-- **Live TV that feels like TV.** A full guide, programmes found by name, pause
-  and drag back to any moment across programmes, for days when the source keeps
-  them.
-- **A space for each person.** Accounts and profiles, children's profiles that
-  only show what is rated for them, PINs, preferred audio and subtitle languages,
-  and continue watching on every device. A new TV signs in with a short code.
-- **Films for the train.** Keep films, episodes or whole seasons on an iPhone or iPad.
-- **Several sources, one catalogue.** Sources fill each other's gaps and back
-  each other up. A subscription can be for the whole household or one account.
-- **No surprise cut-offs.** Canapp counts the streams each subscription allows,
-  shares a channel between everyone watching it, and never interrupts someone to
-  make room.
-
-Canapp includes no channels, no films and no subscriptions, and does not
-recommend any. It reads Xtream-compatible services today; network tuners
-(HDHomeRun) and your own folders are planned.
-
-## Screens
-
-| Screen                                       | App                                 | State                   |
-| -------------------------------------------- | ----------------------------------- | ----------------------- |
-| Any web browser                              | Web app, served by the server       | Available               |
-| Android phone, tablet, Android TV, Google TV | [Native app](apps/android)          | Built, not released yet |
-| iPhone, iPad, Apple TV                       | [Native app](apps/apple)            | Built, not released yet |
-| Samsung TV                                   | TV app                              | Planned                 |
-| Other TV players                             | Through an Xtream-compatible output | Planned                 |
+<div align="center">
+  <img src="docs/images/phone.webp" width="720" alt="Canapp on a phone: films, a film, live TV">
+</div>
 
 ## Get started
 
-You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 24 with
-pnpm (`corepack enable`), and [FFmpeg](https://ffmpeg.org).
+You need a subscription to an **Xtream-compatible** service (a server address, a username and a
+password), and a machine that stays on with [Docker](https://docs.docker.com/get-started/get-docker/):
+a NAS, a mini PC, an old laptop or a Raspberry Pi 4. It needs no graphics card, as Canapp
+never converts video.
+
+```sh
+mkdir canapp && cd canapp
+curl -O https://raw.githubusercontent.com/TimotheFCN/canapp/main/compose.yaml
+docker compose up -d
+```
+
+Open `http://<address of the machine>:8100`, create your account, and add your subscription.
+The **[quick start](docs/quick-start.md)** goes through it step by step, up to the television.
+
+## On your screens
+
+| Screen                                       | How                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| Computer, phone, tablet                      | In the browser. On a phone, add it to the home screen and it opens like an app |
+| Android phone, tablet, Android TV, Google TV | [Native app](apps/android), not in the store yet: build it yourself            |
+| iPhone, iPad, Apple TV                       | [Native app](apps/apple), not in the store yet: build it yourself, on a Mac    |
+
+Next: Samsung TV, recordings, downloads on Android, TV tuners and your own files, and the use
+of Canapp from other TV players.
+
+## Questions
+
+**Does Canapp come with channels or films?**
+No. It includes none, sells none and recommends none. You bring your own subscription, and you
+are responsible for having the right to watch what you connect.
+
+**Can I watch Netflix or Disney+ in it?**
+No, protected services only play in their own apps. Canapp tells you which of _your_ films and
+series are also on them, which is a good way to find something to watch.
+
+**I have an M3U link. Does it work?**
+Often. If it looks like `http://server/get.php?username=…&password=…`, it holds the three things
+Canapp asks for. Plain playlists are not supported.
+
+**How is it different from Jellyfin or Plex?**
+They are made for files you own, and they are great at it. Canapp is made for subscriptions: live
+TV, very large catalogues, many copies of the same thing, and a limited number of streams.
+
+**Can I use it away from home?**
+Yes, through a private network such as Tailscale or WireGuard.
+[Self-hosting](docs/self-hosting.md#away-from-home) says how. Do not put it on the open internet.
+
+**What leaves my server?**
+Requests to your provider, and to [TMDB](https://www.themoviedb.org) for posters and descriptions
+if you connect it. TMDB sees which titles are asked about, and your devices load the posters from
+it, but it gets no profile and no history. Subscription logins are encrypted.
+
+**Which languages does it speak?**
+English and French.
+
+**Something is wrong. Where do I say so?**
+In the [issues](https://github.com/TimotheFCN/canapp/issues). For a security problem, see
+[SECURITY.md](SECURITY.md).
+
+## For developers
+
+A Rust server turns the sources into one catalogue and relays the streams; thin apps in React,
+Kotlin and Swift show what it returns. You can work on it without any subscription: a pretend one
+is included.
 
 ```sh
 git clone https://github.com/TimotheFCN/canapp.git && cd canapp
 pnpm install
-pnpm build
-target/release/canapp serve --pages apps/web/dist
+pnpm dev      # pretend provider, server and web app on http://127.0.0.1:5180
 ```
 
-Open http://127.0.0.1:8100. The first account you create administers the
-server; add your subscription in **Settings → Administration**. Posters and
-descriptions need a free [TMDB](https://www.themoviedb.org/settings/api) key,
-given in the administration too.
+This needs Rust, Node.js 24 with pnpm, and FFmpeg. [CONTRIBUTING.md](CONTRIBUTING.md) has the
+commands and the conventions. How it works, and why:
 
-[Self-hosting](docs/self-hosting.md) covers running Canapp as a service,
-backups, the command line and updates.
-
-## Contributing
-
-Contributions are welcome. To work on Canapp without a subscription:
-
-```sh
-pnpm install
-pnpm dev
-```
-
-This starts a fake provider, the server and the web app with hot reload on
-http://127.0.0.1:5180. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the layout of
-the repository, the commands and the conventions.
-
-## Documentation
-
-- [Self-hosting](docs/self-hosting.md)
-- [Architecture](docs/architecture.md): how the parts fit together
-- [Sources and catalogue](docs/catalogue.md): from source entries to titles
+- [Architecture](docs/architecture.md)
+- [Sources and catalogue](docs/catalogue.md): from 50,000 entries to clean titles
 - [Streams and playback](docs/streaming.md): stream limits, version choice, the path to the player
 - [Accounts and profiles](docs/accounts.md)
-- [The web app](docs/web-app.md): interface principles
+- [Interface](docs/web-app.md): the principles of every screen
 - [Measurements](docs/measurements.md) with a real source
-- [Roadmap](docs/roadmap.md)
 
-## Privacy
+## Licence and credits
 
-- Everything stays on your server. No account with us, no tracking.
-- Subscription logins are encrypted and never shown again in the app. The key is
-  in a file next to the catalogue (`canapp.db.key`): keep it out of the copies you
-  make of the catalogue, and safe, because logins cannot be read without it.
-- Posters and descriptions come from TMDB, using your own free key. TMDB then
-  sees which titles your server asks about, but not who watches what.
+The server and the development tools are under the [AGPL-3.0](LICENSE). The apps and the packages
+they share (`apps/`, `packages/`) are under the [MPL-2.0](apps/web/LICENSE).
 
-## What Canapp is not
-
-- **Not a source of content.** You bring your own.
-- **Not a replacement for DRM-protected apps.** Services such as Netflix or
-  Canal+ cannot play inside Canapp.
-- **Not a music, photo or book library.** Jellyfin does that well.
-
-## Legal
-
-Canapp is a player and organiser. You are responsible for having the right to
-watch, record or download what you connect to it.
-
-This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's
-free key is for non-commercial use. Where titles can be streamed comes from
-JustWatch, through TMDB.
-
-## Licence
-
-The server and the development tools are under the [AGPL-3.0](LICENSE). The apps
-and the shared packages they use (`apps/`, `packages/`) are under the
-[MPL-2.0](apps/web/LICENSE).
+This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's free key is for
+non-commercial use. Where titles can be streamed comes from JustWatch, through TMDB. The pictures
+on this page show films in the public domain and invented channels.

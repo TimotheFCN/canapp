@@ -19,7 +19,7 @@
   types it on a signed-in device; the administrator can do it for any account.
 - The password is asked again, if it was not given in the last 15 minutes, to
   connect or sign out another device, change the password, or administer.
-- Signing out a phone or a tablet deletes what it downloaded, at once or the next time
+- Signing out an iPhone or iPad deletes what it downloaded, at once or the next time
   it reaches the server.
 - After 5 wrong passwords an account waits 5 seconds, then up to 80. A new password
   from the administrator signs out all devices of that account.
@@ -28,20 +28,12 @@
 
 Stored on the server, per profile and per title or episode.
 
-- Apps report the position regularly, and on pause, stop and app switch.
-- Started: after 2 minutes. Finished: when the credits start if known, otherwise
-  at 92 % for films and episodes. Values are settings, not constants.
+- Apps report the position every 10 seconds and when the player closes. A title is
+  kept from 15 seconds in, and finished at 93 %, about when the credits start.
 - One row, most recent first, one card per film or series. After a finished
-  episode, the card shows the next one. Finished films leave the row.
-- When a new episode arrives for a series the profile was up to date with, the
-  series comes back into the row.
-- The user can remove a card, and mark anything watched or unwatched, including a
-  whole season.
-- Store position and duration. Versions can differ in length (other cut, other
-  frame rate): scale the position when the lengths are close, otherwise resume a
-  little earlier and say so.
-- Recordings are resumable too. Channels are not, live or in the past: the row is
-  for what one means to finish.
-- Conflicts between devices: the most recent viewing wins, not the furthest
+  episode, the card shows the next one, and comes back when there is a new one.
+  Finished films leave the row, and any card can be removed.
+- Channels are not in it, live or in the past: the row is for what one means to
+  finish.
+- When two devices disagree, the most recent viewing wins, not the furthest
   position. Offline viewing is sent with the time it happened.
-- Import of watched history from Jellyfin, matched by metadata ID.

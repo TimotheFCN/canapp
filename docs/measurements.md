@@ -29,14 +29,8 @@ channels start in 1.6 s, films in 3 to 4 s, a jump inside a film takes 1 to 1.5 
 - A browser's hardware decoder can crash. hls.js does not report it, so the player
   listens to the video element and starts again.
 
-With the metadata service, asked 20 times a second:
-
-- About 39,600 films and series are described in 35 minutes. The app can be used
-  meanwhile, and a title that someone opens is asked about at once (0.1 to 0.2 s).
-- Films shown twice, with the same name and year, went from 136 to 37, and series
-  from 14 to 7. Those looked at are different works that share a name.
-- Two adult films filed under ordinary categories are now hidden. The service's
-  "softcore" mark is not used: it also hides ordinary films and series.
-- Matching everything again takes 7 s and 350 MB of memory. Reading has its own
-  connection to the database, so meanwhile the home page still answers in 0.2 s.
-  Saving something waits until the end, without holding up other requests.
+The metadata service is asked 20 times a second: some 40,000 films and series are
+described in 35 minutes. The app can be used meanwhile, and a title that someone opens is
+asked about at once (0.1 to 0.2 s). Matching everything again takes 7 s and 350 MB of
+memory. Reading has its own connection to the database, so meanwhile the home page still
+answers in 0.2 s.

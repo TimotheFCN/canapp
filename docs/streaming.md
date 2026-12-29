@@ -4,57 +4,27 @@ How the server opens streams without exceeding what a subscription allows, choos
 
 ## Slots
 
-A slot is permission to hold one connection open on one login.
+A slot is permission to hold one connection open on one source.
 
-- The limit is read from the login (`max_connections`). The admin or owner can
-  set a lower one, never a higher one. If the limit is unknown, assume 1.
-- Slots are counted per login, then added up for a pool.
+- The administrator says how many screens a subscription allows; without that, it is
+  one. The server never opens more.
 - A slot is reserved before connecting, in one atomic step, so two requests
   cannot take the last one.
-- A slot belongs to the provider connection, not to the viewer. It is freed only
+- A slot belongs to the connection to the source, not to the viewer. It is freed only
   when that connection has actually closed.
-- Lost clients: a viewer that stops reporting is dropped after a short delay. An app
-  keeps the name of its player on the device: closed while it played, it takes its own
-  stream back instead of finding every slot taken.
-- After a server restart, wait for old connections to expire before trusting
-  the count.
-- Catalogue and guide refreshes run one at a time per login.
-
-### Use outside the server
-
-A login may also be used in another app. The count can then be wrong, so:
-
-- compare with the active connection count the source reports, when available;
-- if the source refuses a stream, mark that slot busy for a while and try the
-  next login;
-- never retry in a tight loop.
-
-### Priority
-
-1. Someone watching now.
-2. Recordings (protected: a viewer cannot take one over without confirming).
-3. Loading ahead the film someone is watching.
-4. Offline downloads.
-5. Preloading the next channel.
-
-Lower priorities give way to higher ones. Someone watching is never cut off
-automatically. When the pool is full, the app offers: join a channel already
-playing, watch something loaded or local, take over a stream if the profile is
-allowed to, or be told when a slot is free.
-
-Optional per-profile limit on pool slots, so one person cannot use them all.
-
-### Sharing
-
-- One live channel on one pool login uses one slot, however many people watch.
-- Streams from personal sources are not shared between profiles.
-- Films can load ahead to a capped disk cache, which frees the slot early.
-  The cache follows the same access rule as the source it came from.
+- A viewer that stops reporting is dropped after 100 seconds. The Android and Apple apps
+  keep the name of their player on the device: closed while it played, the app takes its
+  own stream back instead of finding every slot taken.
+- One version of a channel uses one slot, however many people watch it.
+- Someone watching is never cut off to make room for someone else. When every slot is
+  taken, the app says who is watching. Downloads give way at once.
+- A login may also be used in another app, which the server cannot count. If the source
+  refuses a stream, another version is tried and that one is set aside for 10 minutes.
 
 ### Downloads
 
-A film, an episode or a season can be kept on a phone or a tablet. Not channels, nor
-in a browser or on a television.
+A film, an episode or a season can be kept on an iPhone or iPad. Not channels, nor in a
+browser or on a television.
 
 - People choose among the versions there are, by quality and size. The size is a guess
   until the server has the file: the length, times what the source says a second takes,
@@ -71,8 +41,8 @@ in a browser or on a television.
   subtitle made of text.
 - The server's copy is deleted as soon as the devices have theirs, or after 7 days
   without a word from a device. It always leaves 5 GB free on the disk.
-- A source that fails is tried again after 20 seconds, 2 minutes, 15 minutes, then
-  every hour.
+- A source that fails is tried again after 20 seconds, 2 minutes, 15 minutes and an
+  hour, then only if someone asks.
 - The device regularly says what it has, and hears what it may still keep: what is
   missing from the answer, because its person lost the source, is deleted there.
 
@@ -88,10 +58,9 @@ the time it happened, and does not replace what was watched since on another dev
 
 ## Playback
 
-- Streams go through the server by default. Direct playback is an option.
+- Every stream goes through the server.
 - Version choice: drop what the device cannot play, apply the profile's language
-  rules, then take the best quality the connection can sustain. On failure, try
-  the next version.
+  rules, then take the best quality for the screen. On failure, try the next version.
 - A stream has failed when the source refuses three times in a row, when a channel
   sends nothing for three times the length of its parts (at least 6 s), or when
   a film ends well before its length. The server then stops giving the playlist.
@@ -110,8 +79,6 @@ the time it happened, and does not replace what was watched since on another dev
   that failed in the last 10 minutes after them, and other languages last. When
   nothing works, the person is told after about 15 s, or up to 25 s if the only
   source stays silent.
-- With a pretend source, the picture stands still for 1.4 s in a film, 3 s when a
-  channel breaks and 7 s when it goes silent.
 - Rewind: server disk buffer first, then the source's catch-up.
 - One idea of position: seconds from the start of a film, the time of day on a
   channel. The guide keeps the past of the channels that can be replayed.
@@ -122,7 +89,6 @@ the time it happened, and does not replace what was watched since on another dev
 - Where the source kept nothing, who goes back gets what is before, and the others
   what follows. Close to live, the player says so and stays live.
 - Close to live is not live: only "back to live" leads there.
-- Each source can have its own outgoing network route (for example a proxy).
 
 ### How a stream reaches the browser
 

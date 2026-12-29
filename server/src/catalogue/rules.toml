@@ -1,4 +1,4 @@
-# How sources write names, as data. A source can replace this file with its own.
+# How sources write names, as data. `canapp --rules` uses another file instead.
 # No provider is named here. Add a country by adding a line, not code.
 
 # Prefix in front of a name ("FR | ...") -> market. A market is a country, or a
@@ -131,7 +131,7 @@ pt = ["PT", "EUROPEAN", "EUROPE", "EUROPEU", "PORTUGAL"]
 [events]
 patterns = ["LIVE #", "EVENT", "EVENTS", "EVENT #", "EVENTS #", "PPV", "PPV #", "ONLY ON LIVE", "ONLY DURING LIVE MATCHES", "ONLY DURING LIVE EVENTS"]
 
-# Kept away from everyone until an administrator allows them.
+# Never shown.
 [adult]
 words = ["ADULT", "ADULTS", "ADULTE", "ADULTES", "ADULTOS", "ERWACHSENE", "XXX", "18+", "+18", "EROTIC", "EROTIQUE", "EROTIK", "PORN", "PORNO"]
 
