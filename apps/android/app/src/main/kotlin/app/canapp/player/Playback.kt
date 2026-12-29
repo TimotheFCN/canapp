@@ -318,13 +318,13 @@ class Playback(
             saved = at
             val progress =
                 Progress(
-                    length,
-                    wanted.number,
-                    at.coerceAtMost(length),
-                    wanted.season,
-                    session.profile.id,
-                    wanted.title.id,
-                    playing.version,
+                    profile = session.profile.id,
+                    title = wanted.title.id,
+                    version = playing.version,
+                    season = wanted.season,
+                    number = wanted.number,
+                    position = at.coerceAtMost(length),
+                    duration = length,
                 )
             after.launch {
                 try {
