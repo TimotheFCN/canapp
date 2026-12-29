@@ -144,6 +144,20 @@ struct PlatformLogo: View {
     }
 }
 
+/// The sofa and the name, as in the web app.
+struct Brand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            // A bar only says the name of the picture, whatever else is said here.
+            Image("Sofa", label: Text(verbatim: "Canapp")).resizable().scaledToFit().frame(height: 22)
+                .foregroundStyle(Tint.lamp)
+            Text(verbatim: "Canapp").font(.custom("Onest", fixedSize: 25).weight(.heavy)).tracking(-1)
+                .foregroundStyle(Tint.text).accessibilityHidden(true)
+        }
+        .fixedSize()
+    }
+}
+
 struct Avatar: View {
     let name: String
     let colour: Int

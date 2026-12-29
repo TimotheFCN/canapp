@@ -19,6 +19,9 @@ struct HomePage: View {
     @Environment(\.words) private var t
     /// What the picture at the top is about.
     @State private var shown: Featured?
+    #if os(iOS)
+        @State private var atTop = true
+    #endif
 
     var body: some View {
         let profile = session.profile
@@ -46,7 +49,22 @@ struct HomePage: View {
             }
         }
         .room(Width.small.of((shown ?? home.value?.featured.first)?.details.backdrop), or: profile.colour)
-        .pageName(t(.home))
+        #if os(iOS)
+            .onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.contentInsets.top < 24
+            } action: {
+                atTop = $1
+            }
+            // The places already say that this is home: the name is only for the way back to it.
+            .navigationTitle(t(.home))
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar(removing: .title)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Brand() }.sharedBackgroundVisibility(.hidden)
+                if !session.downloads.of(profile.id).isEmpty { ToDownloads(shown: atTop) }
+                Me()
+            }
+        #endif
         .looks(at: .home(profile.id))
         .looks(at: .platforms(profile.id))
     }
@@ -56,6 +74,48 @@ struct HomePage: View {
         return session.account.kind == .admin ? t(.emptyHomeHint) : t(.emptyHomeOthers)
     }
 }
+
+#if os(iOS)
+    /// To what is on this device, with how much is still on its way. Out of sight it keeps its place, and it has no
+    /// glass: the system would change the shape of the whole bar each time.
+    private struct ToDownloads: ToolbarContent {
+        let shown: Bool
+        @Environment(Navigator.self) private var navigator
+        @Environment(Session.self) private var session
+        @Environment(\.words) private var t
+
+        var body: some ToolbarContent {
+            ToolbarItem(placement: .topBarTrailing) {
+                let coming = session.downloads.coming(for: session.profile.id)
+                Button {
+                    navigator.open(.downloads)
+                } label: {
+                    Image(systemName: "arrow.down.circle").font(.system(size: 25))
+                        .overlay(alignment: .topTrailing) { if coming > 0 { count(coming) } }
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t(.downloads))
+                .accessibilityValue(coming > 0 ? "\(coming)" : "")
+                .opacity(shown ? 1 : 0)
+                .animation(.easeOut(duration: 0.2), value: shown)
+                .allowsHitTesting(shown)
+                .accessibilityHidden(!shown)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+
+        private func count(_ coming: Int) -> some View {
+            Text("\(coming)").font(.custom("Onest", fixedSize: 11).weight(.bold)).monospacedDigit()
+                .foregroundStyle(Tint.onLamp)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(Tint.lamp, in: .capsule)
+                .offset(x: 6, y: -4)
+        }
+    }
+#endif
 
 private struct Rows: View {
     let home: Home

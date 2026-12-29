@@ -8,15 +8,18 @@
         let theatre: Theatre
         let playback: Playback
         let around: Around
+        let pull: Pull
         @State private var awake = true
-        /// Whoever touches anything is still there.
-        @State private var touched = 0
+        @State private var rest = Rest()
         @State private var aim = Aim()
         @State private var guide = false
         @State private var full = FullScreen()
-        @State private var pulled = 0.0
+        @GestureState private var pulling = false
+        /// On the way to the page of what is watched, once the phone is upright.
+        @State private var leads = false
         /// A double tap that just moved the picture.
         @State private var leap: Leap?
+        @Environment(Navigator.self) private var navigator
         @Environment(\.words) private var t
 
         /// How long the buttons stay after the last touch.
@@ -29,9 +32,10 @@
             var id = UUID()
         }
 
-        private struct Awake: Equatable {
-            let touched: Int
-            let waits: Bool
+        /// Whoever touches anything is still there. Nothing is drawn again for it: a finger that moves does it all the
+        /// time.
+        private final class Rest {
+            var since = ContinuousClock.now
         }
 
         var body: some View {
@@ -42,7 +46,7 @@
                     screen(tall).frame(maxHeight: tall ? place.size.width * 9 / 16 : .infinity)
                     if tall {
                         controls
-                        Below(theatre: theatre, playback: playback, around: around)
+                        Below(theatre: theatre, playback: playback, start: around.programme?.start)
                             .frame(maxWidth: Self.widest, maxHeight: .infinity)
                     }
                 }
@@ -51,22 +55,31 @@
                 .statusBarHidden(!tall)
                 .onChange(of: tall) {
                     awake = true
-                    touched += 1
+                    rest.since = .now
+                    if tall, leads { navigator.open(playback.wanted.title) }
+                    leads = false
                 }
+                .task(id: tall || waits) { if !tall, !waits { await fall() } }
             }
             .room(Width.small.of(playback.wanted.title.wide ?? playback.wanted.title.image), or: colour)
-            .offset(y: pulled)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0).onChanged { _ in if awake { touched += 1 } }
-            )
-            .task(id: Awake(touched: touched, waits: !awake || playback.paused || !playback.begun || guide)) {
-                if !awake || playback.paused || !playback.begun || guide { return }
-                try? await Task.sleep(for: Self.staying)
-                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.26)) { awake = false } }
-            }
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in rest.since = .now })
+            // Also when the system takes the finger away.
+            .onChange(of: pulling) { if !pulling { pull.back() } }
             .sheet(isPresented: $guide) { GuidePanel(playback: playback) }
             .onAppear { full.start() }
             .onDisappear { full.stop() }
+        }
+
+        private var waits: Bool { !awake || playback.paused || !playback.begun || guide }
+
+        /// The buttons leave once nothing was touched for a while.
+        private func fall() async {
+            rest.since = .now
+            while !Task.isCancelled {
+                let left = Self.staying - rest.since.duration(to: .now)
+                if left <= .zero { return withAnimation(.easeOut(duration: 0.26)) { awake = false } }
+                try? await Task.sleep(for: left)
+            }
         }
 
         private var colour: Int { theatre.session.profile.colour }
@@ -82,7 +95,7 @@
                 Color.black
                 Screen(theatre: theatre)
                 if trouble == nil { Waiting(theatre: theatre, playback: playback) }
-                Color.clear.contentShape(.rect).gesture(taps(tall)).simultaneousGesture(pull(tall))
+                Color.clear.contentShape(.rect).gesture(taps(tall)).simultaneousGesture(pulls(tall))
                     .accessibilityHidden(true)
                 if let leap { LeapMark(way: leap.way).id(leap.id) }
                 if !tall {
@@ -118,18 +131,17 @@
                     })
         }
 
-        /// Pulled down, the picture gets smaller, and then leaves.
-        private func pull(_ tall: Bool) -> some Gesture {
-            DragGesture(minimumDistance: 20, coordinateSpace: .global)
-                .onChanged {
-                    if tall, $0.translation.height > abs($0.translation.width) { pulled = $0.translation.height }
-                }
+        /// Upright, the page follows the finger down, and leaves. On its side, the picture gets smaller first.
+        private func pulls(_ tall: Bool) -> some Gesture {
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .updating($pulling) { _, pulling, _ in pulling = true }
+                .onChanged { if tall { pull.follow($0) } }
                 .onEnded { drag in
+                    if tall { return pull.end(drag, leave: leave) }
                     let down = drag.predictedEndTranslation.height
                     if down > 200, down > abs(drag.predictedEndTranslation.width) {
-                        if tall { leave() } else if full.isPossible { full.change(false) } else { leave() }
+                        if full.isPossible { full.change(false) } else { leave() }
                     }
-                    if !tall || down <= 200 { withAnimation(.snappy) { pulled = 0 } }
                 }
         }
 
@@ -139,7 +151,7 @@
         private var head: some View {
             HStack(spacing: 4) {
                 round("chevron.down", t(.back), leave)
-                names(.button)
+                names(.button) { navigator.open(playback.wanted.title) }
                 extras
                 if full.isPossible {
                     round("arrow.up.left.and.arrow.down.right", t(.fullscreen)) { full.change(true) }
@@ -147,17 +159,38 @@
             }
             .padding(.horizontal, 8)
             .frame(height: 56)
+            .contentShape(.rect)
+            // Before the buttons: one that moves with the finger is not pressed.
+            .highPriorityGesture(pulls(true))
         }
 
-        private func names(_ font: Font) -> some View {
+        /// What is watched, which leads to its page. A channel has all of its own under the picture.
+        @ViewBuilder private func names(_ font: Font, open: @escaping () -> Void) -> some View {
+            if playback.channel || theatre.session.isAway {
+                named(font, opens: false)
+            } else {
+                Button(action: open) { named(font, opens: true) }
+                    .buttonStyle(RoundStyle())
+                    .accessibilityHint(t(.more))
+            }
+        }
+
+        private func named(_ font: Font, opens: Bool) -> some View {
             VStack(alignment: .leading, spacing: 1) {
-                Text(theatre.passing?.title.name ?? around.name).font(font).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(theatre.passing?.title.name ?? around.name).font(font).lineLimit(1)
+                    if opens {
+                        Image(systemName: "chevron.right").font(.small.weight(.semibold))
+                            .foregroundStyle(Tint.quiet)
+                    }
+                }
                 if theatre.passing == nil, let more = around.more {
                     Text(more).font(.small).foregroundStyle(Tint.quiet).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
+            .contentShape(.rect)
             .accessibilityElement(children: .combine)
         }
 
@@ -221,7 +254,15 @@
                         round(full.isPossible ? "arrow.down.right.and.arrow.up.left" : "chevron.down", t(.back)) {
                             if full.isPossible { full.change(false) } else { leave() }
                         }
-                        names(.heading)
+                        names(.heading) {
+                            // The pages of a phone are only made to be held upright.
+                            if full.isPossible {
+                                leads = true
+                                full.change(false)
+                            } else {
+                                navigator.open(playback.wanted.title)
+                            }
+                        }
                         if playback.channel, playback.wanted.title.guide != nil {
                             round("calendar", t(.guide)) { guide = true }
                         }

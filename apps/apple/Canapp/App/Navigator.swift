@@ -38,7 +38,12 @@ final class Navigator {
     func open(_ title: Title) {
         if title.kind == .live { return watch(Watching(title: title)) }
         theatre.session.expect(title)
-        open(.about(title))
+        // The player may know it a little differently than the page it was opened from.
+        if case .about(let last) = paths[place]?.last, last.id == title.id {
+            theatre.shown = false
+        } else {
+            open(.about(title))
+        }
     }
 
     func watch(_ wanted: Watching) { theatre.watch(wanted) }

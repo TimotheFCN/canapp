@@ -3,6 +3,9 @@ import SwiftUI
 /// Plays until someone leaves.
 struct PlayerPage: View {
     let theatre: Theatre
+    #if os(iOS)
+        @State private var pull = Pull()
+    #endif
 
     var body: some View {
         ZStack {
@@ -11,10 +14,13 @@ struct PlayerPage: View {
                 #if os(tvOS)
                     Television(theatre: theatre, playback: playback, around: around)
                 #else
-                    Touch(theatre: theatre, playback: playback, around: around)
+                    Touch(theatre: theatre, playback: playback, around: around, pull: pull)
                 #endif
             }
         }
+        #if os(iOS)
+            .pulled(by: pull)
+        #endif
         .foregroundStyle(Tint.text)
         .font(.plain)
         .tint(Tint.act)

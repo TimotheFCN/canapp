@@ -5,7 +5,8 @@
     struct Below: View {
         let theatre: Theatre
         let playback: Playback
-        let around: Around
+        /// Where what is watched begins. Not all that is around it, which is new four times a second.
+        let start: Int?
         /// It stays from one channel to the next.
         @State private var zapping = false
         @Environment(\.words) private var t
@@ -18,7 +19,7 @@
                     channels
                 } else {
                     PlayedProgrammes(
-                        playback: playback, at: around.programme.map { Double($0.start) } ?? playback.time,
+                        playback: playback, at: start.map(Double.init) ?? playback.time,
                         other: theatre.beside.count > 1 ? t(.channels) : nil, showsOther: $zapping
                     ) { channels }
                     .id(title.id)

@@ -54,7 +54,9 @@ struct Shell: View {
                 }
             }
         #endif
-        .fullScreenCover(isPresented: Bindable(navigator.theatre).shown) { PlayerPage(theatre: navigator.theatre) }
+        .fullScreenCover(isPresented: Bindable(navigator.theatre).shown, onDismiss: navigator.theatre.gone) {
+            PlayerPage(theatre: navigator.theatre)
+        }
         .environment(navigator)
         .environment(session)
         .environment(session.cache)
@@ -86,11 +88,8 @@ private struct Pages<Root: View>: View {
         NavigationStack(path: path) {
             root
                 #if os(iOS)
-                    // It stays in the corner: the page about channels puts its own button before it.
-                    .toolbar {
-                        if place == .home { ToDownloads() }
-                        if place != .live { Me() }
-                    }
+                    // It stays in the corner: these two pages put a button of their own before it.
+                    .toolbar { if place != .home, place != .live { Me() } }
                 #endif
                 .navigationDestination(for: Route.self) { route in
                     switch route {
@@ -113,20 +112,6 @@ private struct Pages<Root: View>: View {
 }
 
 #if os(iOS)
-    /// To what is on this device, with how much is still on its way.
-    private struct ToDownloads: ToolbarContent {
-        @Environment(Navigator.self) private var navigator
-        @Environment(Session.self) private var session
-        @Environment(\.words) private var t
-
-        var body: some ToolbarContent {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(t(.downloads), systemImage: "arrow.down.circle") { navigator.open(.downloads) }.tint(.white)
-                    .badge(session.downloads.coming(for: session.profile.id))
-            }
-        }
-    }
-
     /// Who watches, which leads to what they prefer.
     struct Me: ToolbarContent {
         @State private var open = false

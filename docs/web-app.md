@@ -6,6 +6,8 @@ For everyone at home, including people who do not like computers.
 
 - Four places, always visible, always named: home, live, films, series. Search
   and the profile are apart.
+- The sofa and the name are at the top of home, and stay there while it moves. On a
+  phone they are in the place of its title, which the places below already say.
 - One main button per screen, in the only bright colour. Yellow means "act here"
   or shows how far something is. What is chosen is white: a white pill among a
   few, a mark in a list.
@@ -47,7 +49,9 @@ For everyone at home, including people who do not like computers.
   over it, the controls under it on as few lines as possible, always there. The rest
   of the screen is for what else there is to watch: the programmes of the channel or
   the channels beside it, the episodes, or what a film is about. What does not play
-  says so in place of the picture, and the rest stays.
+  says so in place of the picture, and the rest stays. In the Apple app, the page
+  follows a finger down with the one it was opened from under it, and the title of a
+  film or an episode leads to its page.
 - On its side the controls are over the picture, and leave like everywhere else.
 - Full screen on an iPhone is the phone's own player, the same in every browser. It
   only knows the video element, so that one tells the truth: its time is that of

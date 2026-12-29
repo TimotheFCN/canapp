@@ -13,9 +13,7 @@ final class Theatre {
     /// Already named, while the keys that change channel are still being pressed.
     private(set) var passing: Channel?
     /// Its page is there.
-    var shown = false {
-        didSet { if !shown, !isSmall { close() } }
-    }
+    var shown = false
     @ObservationIgnored private var stays: Task<Void, Never>?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var controls: SystemControls?
@@ -52,6 +50,11 @@ final class Theatre {
         playback = Playback(wanted, in: player, session: session, habits: habits)
         look(wanted)
         shown = true
+    }
+
+    /// Its page has left the screen. Until then it shows what it did.
+    func gone() {
+        if !shown, !isSmall { close() }
     }
 
     func close() {
@@ -117,8 +120,7 @@ final class Theatre {
                         #if os(iOS)
                             small.stop()
                         #endif
-                        shown = false
-                        if playback != nil { close() }
+                        if shown { shown = false } else { close() }
                     }
                     return
                 }

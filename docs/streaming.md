@@ -77,7 +77,7 @@ in a browser or on a television.
   missing from the answer, because its person lost the source, is deleted there.
 
 On iPhone and iPad, the system does the copying, so it goes on while the app is
-closed, on Wi-Fi only unless someone allows more. A connection that breaks goes on
+closed, on Wi-Fi only unless someone allows more in the settings. A connection that breaks goes on
 from the same byte. What is on the device plays from there, even when the server
 can be reached. A film larger than what is free there waits for room.
 

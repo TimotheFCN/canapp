@@ -29,7 +29,6 @@
     struct DownloadsPage: View {
         @Environment(Session.self) private var session
         @Environment(\.words) private var t
-        @State private var wifiOnly = Settings.wifiOnly
         /// Titles.
         @State private var chosen: Set<String> = []
         @State private var clearing = false
@@ -64,8 +63,8 @@
                         if !coming.isEmpty { SavedHeading(text: t(.onThisDevice)) }
                     }
                 }
-                Section {
-                    if !watched.isEmpty {
+                if !watched.isEmpty {
+                    Section {
                         Button(role: .destructive) {
                             clearing = true
                         } label: {
@@ -80,21 +79,16 @@
                             Button(t(.cancel), role: .cancel) {}
                         }
                     }
-                    Toggle(t(.wifiOnly), isOn: $wifiOnly).tint(Tint.lamp)
+                    .font(.plain)
+                    .listRowBackground(Tint.fill)
+                    .selectionDisabled()
                 }
-                .font(.plain)
-                .listRowBackground(Tint.fill)
-                .selectionDisabled()
             }
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 10, for: .scrollContent)
             .manages(all.filter { chosen.contains($0.title.id) }, $chosen, of: Set(titles.map(\.[0].title.id)))
             .room(.lamp(Tint.of(session.profile.colour)))
             .pageName(t(.downloads))
-            .onChange(of: wifiOnly) {
-                Settings.wifiOnly = wifiOnly
-                downloads.changeNetworks()
-            }
         }
     }
 

@@ -7,6 +7,9 @@ struct SettingsPage: View {
     @Environment(\.words) private var t
     @Environment(\.dismiss) private var dismiss
     @State private var leaving = false
+    #if os(iOS)
+        @State private var wifiOnly = Settings.wifiOnly
+    #endif
 
     var body: some View {
         #if os(iOS)
@@ -98,7 +101,7 @@ struct SettingsPage: View {
     }
 
     #if os(iOS)
-        private var downloads: some View {
+        @ViewBuilder private var downloads: some View {
             Button {
                 dismiss()
                 navigator.open(.downloads)
@@ -110,6 +113,11 @@ struct SettingsPage: View {
                 }
             }
             .foregroundStyle(Tint.text)
+            Toggle(t(.wifiOnly), isOn: $wifiOnly).tint(Tint.lamp)
+                .onChange(of: wifiOnly) {
+                    Settings.wifiOnly = wifiOnly
+                    session.downloads.changeNetworks()
+                }
         }
     #endif
 

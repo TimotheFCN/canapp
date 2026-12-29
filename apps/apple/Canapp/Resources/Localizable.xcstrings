@@ -4421,13 +4421,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi only"
+            "value" : "Download on Wi-Fi only"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi uniquement"
+            "value" : "Télécharger en Wi-Fi uniquement"
           }
         }
       }

@@ -38,11 +38,12 @@ struct TimeLine: View {
     }
 }
 
-extension GraphicsContext {
-    fileprivate func handle(_ x: Double, _ y: Double, _ near: Double) {
-        let r = (ThisDevice.isTV ? 9 : 7) + 4 * near
-        fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(.white))
-    }
+// Both lines are made of shapes. A canvas would have a surface of its own, and the system waits for it when a phone is
+// turned: a third of a second in which nothing moves, and then the picture jumps.
+
+private func handle(_ x: Double, _ y: Double, _ near: Double) -> Path {
+    let r = (ThisDevice.isTV ? 9 : 7) + 4 * near
+    return Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
 }
 
 private func thick(_ near: Double) -> Double { (ThisDevice.isTV ? 7 : 4) + (ThisDevice.isTV ? 5 : 3) * near }
@@ -57,7 +58,7 @@ private struct FilmLine: View {
         let length = Double(playback.playing?.duration ?? 0)
         let share = length > 0 ? min(max(aim.moment(playback) / length, 0), 1) : 0
         GeometryReader { place in
-            Drawn(share: share, near: lively ? 1 : 0)
+            Drawn(size: place.size, share: share, near: lively ? 1 : 0)
                 .animation(.snappy(duration: 0.16), value: lively)
                 .contentShape(.rect)
                 #if os(iOS)
@@ -74,28 +75,25 @@ private struct FilmLine: View {
     }
 
     private struct Drawn: View, Animatable {
+        let size: CGSize
         let share: Double
         var near: Double
-        /// Half of the handle is beside the line at its ends.
-        private static let beside = 14.0
         var animatableData: Double {
             get { near }
             set { near = newValue }
         }
 
         var body: some View {
-            Canvas { context, size in
-                let (y, h) = (size.height / 2, thick(near))
-                func line(_ width: Double) -> Path {
-                    Path(roundedRect: CGRect(x: 0, y: y - h / 2, width: width, height: h), cornerRadius: h / 2)
-                }
-                let width = size.width - 2 * Self.beside
-                context.translateBy(x: Self.beside, y: 0)
-                context.fill(line(width), with: .color(.white.opacity(0.32)))
-                context.fill(line(width * share), with: .color(Tint.lamp))
-                context.handle(width * share, y, near)
+            let (y, h) = (size.height / 2, thick(near))
+            ZStack {
+                line(size.width, y, h).fill(.white.opacity(0.32))
+                line(size.width * share, y, h).fill(Tint.lamp)
+                handle(size.width * share, y, near).fill(.white)
             }
-            .padding(.horizontal, -Self.beside)
+        }
+
+        private func line(_ width: Double, _ y: Double, _ h: Double) -> Path {
+            Path(roundedRect: CGRect(x: 0, y: y - h / 2, width: width, height: h), cornerRadius: h / 2)
         }
     }
 }
@@ -124,7 +122,8 @@ private struct BroadcastLine: View {
             let span = width * scale
             let from = left ?? playback.time - span * 0.7
             Drawn(
-                from: from, near: lively ? 1 : 0, scale: scale, moment: aim.moment(playback), oldest: playback.oldest,
+                size: place.size, from: from, near: lively ? 1 : 0, scale: scale, moment: aim.moment(playback),
+                oldest: playback.oldest,
                 now: playback.now, programmes: programmes
             )
             .animation(.snappy(duration: 0.16), value: lively)
@@ -168,6 +167,7 @@ private struct BroadcastLine: View {
     }
 
     private struct Drawn: View, Animatable {
+        let size: CGSize
         var from: Double
         var near: Double
         let scale: Double
@@ -183,40 +183,49 @@ private struct BroadcastLine: View {
         private static let halfHour = 1800.0
 
         var body: some View {
-            Canvas { context, size in
-                let h = thick(near)
-                let gap = ThisDevice.isTV ? 5.0 : 3
-                let span = size.width * scale
-                func place(_ at: Double) -> Double { (at - from) / scale }
-                func block(_ start: Double, _ stop: Double) {
-                    let end = min(place(stop) - gap, size.width)
-                    func part(_ a: Double, _ b: Double, _ colour: Color) {
-                        let x = max(place(max(a, start)), 0)
-                        let to = min(place(min(b, stop)), end)
-                        guard to > x else { return }
-                        let line = CGRect(x: x, y: (size.height - h) / 2, width: to - x, height: h)
-                        context.fill(Path(line), with: .color(colour))
-                    }
-                    let seen = moment >= start && moment < stop ? moment : start
-                    part(start, seen, Tint.lamp)
-                    part(seen, oldest, .white.opacity(0.2))
-                    part(max(oldest, seen), now, .white.opacity(0.5))
-                    part(max(now, seen), stop, .white.opacity(0.2))
-                }
-                if programmes.isEmpty {
-                    // Without a guide, the hours themselves.
-                    var start = (from / Self.halfHour).rounded(.down) * Self.halfHour
-                    while start < from + span {
-                        block(start, start + Self.halfHour)
-                        start += Self.halfHour
-                    }
-                } else {
-                    for one in programmes where Double(one.stop) > from && Double(one.start) < from + span {
-                        block(Double(one.start), Double(one.stop))
-                    }
-                }
-                context.handle(place(moment), size.height / 2, near)
+            let (watched, received, rest) = parts
+            ZStack {
+                rest.fill(.white.opacity(0.2))
+                received.fill(.white.opacity(0.5))
+                watched.fill(Tint.lamp)
+                handle((moment - from) / scale, size.height / 2, near).fill(.white)
             }
+        }
+
+        /// What was watched, what can be, and what cannot any more or not yet.
+        private var parts: (watched: Path, received: Path, rest: Path) {
+            var (watched, received, rest) = (Path(), Path(), Path())
+            let h = thick(near)
+            let gap = ThisDevice.isTV ? 5.0 : 3
+            let span = size.width * scale
+            func place(_ at: Double) -> Double { (at - from) / scale }
+            func block(_ start: Double, _ stop: Double) {
+                let end = min(place(stop) - gap, size.width)
+                func part(_ a: Double, _ b: Double, of path: inout Path) {
+                    let x = max(place(max(a, start)), 0)
+                    let to = min(place(min(b, stop)), end)
+                    guard to > x else { return }
+                    path.addRect(CGRect(x: x, y: (size.height - h) / 2, width: to - x, height: h))
+                }
+                let seen = moment >= start && moment < stop ? moment : start
+                part(start, seen, of: &watched)
+                part(seen, oldest, of: &rest)
+                part(max(oldest, seen), now, of: &received)
+                part(max(now, seen), stop, of: &rest)
+            }
+            if programmes.isEmpty {
+                // Without a guide, the hours themselves.
+                var start = (from / Self.halfHour).rounded(.down) * Self.halfHour
+                while start < from + span {
+                    block(start, start + Self.halfHour)
+                    start += Self.halfHour
+                }
+            } else {
+                for one in programmes where Double(one.stop) > from && Double(one.start) < from + span {
+                    block(Double(one.start), Double(one.stop))
+                }
+            }
+            return (watched, received, rest)
         }
     }
 }
