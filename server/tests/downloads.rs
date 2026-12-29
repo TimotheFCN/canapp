@@ -144,7 +144,8 @@ async fn a_device_gets_a_film_with_all_that_can_be_heard_and_read() {
         .output()
         .unwrap();
     assert_eq!(
-        String::from_utf8(probe.stdout).unwrap().lines().collect::<Vec<_>>(),
+        // Some versions of ffprobe end the line of a sound with a comma.
+        String::from_utf8(probe.stdout).unwrap().lines().map(|l| l.trim_end_matches(',')).collect::<Vec<_>>(),
         ["h264,und", "ac3,fre", "ac3,fre", "ac3,eng", "mov_text,fre", "mov_text,fre", "mov_text,fre"]
     );
 

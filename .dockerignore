@@ -1,0 +1,17 @@
+# Only what the image is made of. Anything else in the folder, such as a
+# catalogue and its key, never reaches it.
+*
+!Cargo.toml
+!Cargo.lock
+!server
+!tools/fake-provider
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!vite.config.ts
+!packages/api
+!apps/web
+!LICENSE
+**/node_modules
+**/dist

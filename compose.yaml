@@ -1,0 +1,11 @@
+services:
+  canapp:
+    image: ghcr.io/timothefcn/canapp:latest
+    ports:
+      - 8100:8100
+    volumes:
+      - canapp:/data
+    restart: unless-stopped
+
+volumes:
+  canapp:
