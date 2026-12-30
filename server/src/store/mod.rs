@@ -43,6 +43,8 @@ pub struct Store {
     pub(crate) safe: Safe,
     /// On the connection that reads.
     viewer: Arc<Mutex<Option<Viewer>>>,
+    /// Whether accounts may add sources that are in this network.
+    local: bool,
     /// Of a temporary catalogue, deleted after everyone who uses it.
     folder: Option<Arc<TempDir>>,
 }
@@ -62,9 +64,14 @@ pub fn now() -> i64 {
 pub struct Version {
     pub id: i64,
     pub source: String,
-    /// From a source that is only for this account.
+    #[serde(skip)]
+    pub source_id: i64,
+    /// From a source that this account added.
     #[serde(default)]
     pub personal: bool,
+    /// From a source that not everyone may use.
+    #[serde(skip)]
+    pub reserved: bool,
     pub name: String,
     pub category: Option<String>,
     pub market: Option<String>,
@@ -179,7 +186,8 @@ impl Store {
     /// The same catalogue, only to read it.
     pub fn reader(&self) -> Result<Store> {
         let path = self.db.path().context("the catalogue has no file")?;
-        let reader = Self::prepare(Path::new(path), self.rules.clone(), self.safe.clone(), self.folder.clone())?;
+        let mut reader = Self::prepare(Path::new(path), self.rules.clone(), self.safe.clone(), self.folder.clone())?;
+        reader.local = self.local;
         let viewer = reader.viewer.clone();
         let flags = FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS;
         let child = viewer.clone();
@@ -192,12 +200,23 @@ impl Store {
         Ok(reader)
     }
 
+    /// Lets accounts add sources that are in this network, and not only on the
+    /// internet.
+    pub fn allow_local_sources(&mut self) {
+        self.local = true;
+    }
+
+    pub fn allows_local_sources(&self) -> bool {
+        self.local
+    }
+
     fn prepare(path: &Path, rules: Arc<Rules>, safe: Safe, folder: Option<Arc<TempDir>>) -> Result<Store> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(20))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
-        db.pragma_update(None, "foreign_keys", true)?;
+        // A step can replace a table that others refer to.
+        db.pragma_update(None, "foreign_keys", false)?;
         let made: usize = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if made > STEPS.len() {
             bail!("this catalogue was made by a newer version ({made})");
@@ -205,7 +224,13 @@ impl Store {
         for (step, sql) in STEPS.iter().enumerate().skip(made) {
             db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", step + 1))?;
         }
-        Ok(Store { db, rules, safe, viewer: Arc::default(), folder })
+        db.pragma_update(None, "foreign_keys", true)?;
+        if (1..STEPS.len()).contains(&made) {
+            let tx = db.transaction()?;
+            rebuild(&tx, &rules)?;
+            tx.commit()?;
+        }
+        Ok(Store { db, rules, safe, viewer: Arc::default(), local: false, folder })
     }
 
     /// A folder for files that go with this catalogue, next to it.
@@ -218,15 +243,18 @@ impl Store {
         *self.viewer.lock().unwrap() = viewer;
     }
 
+    /// Makes `entries` the content of a source of the administrator, which is
+    /// added if there is none of this name.
+    pub fn import(&mut self, name: &str, market: Option<&str>, entries: &[Entry], allow_drop: bool) -> Result<()> {
+        let source = self.imported_source(name, market)?;
+        self.import_into(source, entries, allow_drop)
+    }
+
     /// Makes `entries` the current content of a source, all or nothing. The
     /// previous content stays if anything goes wrong.
-    pub fn import(&mut self, source: &str, market: Option<&str>, entries: &[Entry], allow_drop: bool) -> Result<()> {
+    pub fn import_into(&mut self, source_id: i64, entries: &[Entry], allow_drop: bool) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute(
-            "INSERT INTO source (name, market) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET market = ?2",
-            params![source, market],
-        )?;
-        let source_id: i64 = tx.query_row("SELECT id FROM source WHERE name = ?1", [source], |r| r.get(0))?;
+        let source: String = tx.query_row("SELECT name FROM source WHERE id = ?1", [source_id], |r| r.get(0))?;
         for kind in Kind::ALL {
             let before: usize = tx.query_row(
                 "SELECT count(*) FROM entry WHERE source_id = ?1 AND kind = ?2",
@@ -326,16 +354,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn remove_source(&mut self, source: &str) -> Result<()> {
-        let tx = self.db.transaction()?;
-        if tx.execute("DELETE FROM source WHERE name = ?1", [source])? == 0 {
-            bail!("no source named {source}");
-        }
-        rebuild(&tx, &self.rules)?;
-        tx.commit()?;
-        Ok(())
-    }
-
     pub fn search(&self, search: Search) -> Result<Vec<Title>> {
         let key = text::key(search.text);
         let query = text::query(&key);
@@ -422,9 +440,19 @@ impl Store {
 
     /// The versions of a title, best first.
     pub fn versions(&self, title_id: &str) -> Result<Vec<Version>> {
-        let mut stmt = self.db.prepare_cached("SELECT data FROM version WHERE title_id = ?1 ORDER BY rank")?;
-        let rows = stmt.query_map([title_id], |r| r.get::<_, String>(0))?;
-        rows.map(|r| Ok(json::<Version>(&r?)?.weighed())).collect()
+        let mut stmt = self.db.prepare_cached(
+            "SELECT v.data, s.id, s.name, s.account_id IS NOT NULL,
+                 NOT EXISTS (SELECT 1 FROM access WHERE account_id = 0 AND source_id = s.id)
+             FROM version v JOIN source s ON s.id = v.source_id WHERE v.title_id = ?1 ORDER BY v.rank",
+        )?;
+        let rows =
+            stmt.query_map([title_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let mut versions = Vec::new();
+        for row in rows {
+            let (data, source_id, source, personal, reserved) = row?;
+            versions.push(Version { source_id, source, personal, reserved, ..json::<Version>(&data)?.weighed() });
+        }
+        Ok(versions)
     }
 
     pub fn counts(&self) -> Result<Vec<Counts>> {
@@ -443,7 +471,7 @@ impl Store {
                 Ok(Counts {
                     kind,
                     entries: one("SELECT count(*) FROM entry WHERE kind = ?1")?,
-                    titles: one("SELECT count(*) FROM title WHERE kind = ?1")?,
+                    titles: one("SELECT count(DISTINCT id) FROM title WHERE kind = ?1")?,
                     separators: one(
                         "SELECT count(*) FROM entry WHERE kind = ?1 AND id NOT IN (SELECT entry_id FROM version)",
                     )?,
@@ -457,4 +485,69 @@ impl Store {
 
 pub(crate) fn kind_of(s: &str) -> Kind {
     Kind::ALL.into_iter().find(|k| k.as_str() == s).expect("kinds are written by us")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::xtream::Login;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_catalogue_keeps_who_could_see_what() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let (path, key) = (folder.path().join("old.db"), folder.path().join("old.key"));
+        let login = |word: &str| Login {
+            url: "http://tv.example".into(),
+            username: "someone".into(),
+            password: word.into(),
+            public: false,
+        };
+        {
+            let safe = Safe::open(&key)?;
+            let db = Connection::open(&path)?;
+            for (step, sql) in STEPS[..3].iter().enumerate() {
+                db.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", step + 1))?;
+            }
+            db.execute_batch(
+                "INSERT INTO account (id, name, key, password, kind)
+                     VALUES (1, 'Ana', 'ana', '', 'admin'), (2, 'Bo', 'bo', '', 'personal');
+                 INSERT INTO profile (id, account_id, name, colour, language, market, child, original)
+                     VALUES (1, 1, 'Ana', 0, 'fr', 'fr', 0, 0), (2, 2, 'Bo', 0, 'fr', 'fr', 0, 0);",
+            )?;
+            for (id, name, account) in [(1, "Common", None), (2, "Reserved", Some(2))] {
+                let sealed = safe.seal(&format!("source {name}"), &serde_json::to_string(&login(name))?)?;
+                db.execute(
+                    "INSERT INTO source (id, name, account_id, login, streams, refreshed) VALUES (?1, ?2, ?3, ?4, 3, 9)",
+                    params![id, name, account, sealed],
+                )?;
+                let film = json!({"kind": "movie", "remote_id": "1", "name": format!("{name} (1927)")});
+                db.execute(
+                    "INSERT INTO entry (id, source_id, kind, remote_id, data) VALUES (?1, ?1, 'movie', '1', ?2)",
+                    params![id, film.to_string()],
+                )?;
+                db.execute(
+                    "INSERT INTO download (id, profile_id, player, source_id, entry_id, kind, remote_id, quality,
+                         title_id, season, number, added, seen)
+                     VALUES (?1, 2, 'phone', ?1, ?1, 'movie', '1', '\"hd\"', ?1, 0, 0, 1, 1)",
+                    params![id],
+                )?;
+            }
+        }
+        let store = Store::open(&path, &key, Rules::default())?;
+        let broken: i64 = store.db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+        assert_eq!(broken, 0);
+        let sources = store.sources(None)?;
+        assert_eq!(sources.iter().map(|s| s.accounts.clone()).collect::<Vec<_>>(), [None, Some(vec![2])]);
+        assert_eq!((sources[1].streams, sources[1].refreshed), (3, Some(9)));
+        assert_eq!(store.login(2)?.expect("it had one").password, "Reserved");
+        assert_eq!(store.downloads(2, "phone")?.len(), 2);
+        assert!(store.accounts()?.iter().all(|a| a.may_add_sources));
+        let reader = store.reader()?;
+        for (account, films) in [(1, 1), (2, 2)] {
+            reader.read_for(Some(Viewer { account, child: false }));
+            assert_eq!(reader.search(Search { limit: 9, ..Default::default() })?.len(), films);
+        }
+        Ok(())
+    }
 }

@@ -142,7 +142,9 @@ fun Sorry(playback: Playback, trouble: Trouble, modifier: Modifier = Modifier, s
         when (why) {
             is Refusal.Busy -> {
                 val people = ListFormatter.getInstance(Locale.forLanguageTag(t.language)).format(why.watching)
-                t(R.string.busy) to t(R.string.busy_by, people)
+                // Nobody of this account: who else is watching stays unsaid.
+                if (why.watching.isEmpty()) t(R.string.all_busy) to t(R.string.unreachable_hint)
+                else t(R.string.busy) to t(R.string.busy_by, people)
             }
             Refusal.Unreachable -> t(R.string.unreachable) to t(R.string.unreachable_hint)
             Refusal.Unsupported -> t(R.string.unsupported) to t(R.string.unsupported_hint)

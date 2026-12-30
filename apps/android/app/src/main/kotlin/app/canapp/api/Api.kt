@@ -22,6 +22,9 @@ abstract class Api : Transport() {
     suspend fun resetAccount(id: Long, body: Password) =
         send("PUT", "/api/accounts/${segment(id)}/password", body = encode(body))
 
+    suspend fun setRights(id: Long, body: Rights) =
+        send("PUT", "/api/accounts/${segment(id)}/rights", body = encode(body))
+
     suspend fun shareAccount(id: Long) =
         send("POST", "/api/accounts/${segment(id)}/share")
 
@@ -148,11 +151,14 @@ abstract class Api : Transport() {
     suspend fun addSource(body: NewSource) =
         send("POST", "/api/sources", body = encode(body))
 
-    suspend fun removeSource(name: String) =
-        send("DELETE", "/api/sources/${segment(name)}")
+    suspend fun changeSource(id: Long, body: NewSource) =
+        send("PUT", "/api/sources/${segment(id)}", body = encode(body))
 
-    suspend fun refreshSource(name: String) =
-        send("POST", "/api/sources/${segment(name)}/refresh")
+    suspend fun removeSource(id: Long) =
+        send("DELETE", "/api/sources/${segment(id)}")
+
+    suspend fun refreshSource(id: Long) =
+        send("POST", "/api/sources/${segment(id)}/refresh")
 
     suspend fun stop(id: String) =
         send("POST", "/api/stop/${segment(id)}")
@@ -168,20 +174,27 @@ abstract class Api : Transport() {
 data class Account(
     val id: Long,
     val kind: AccountKind,
+    /** Whether it may add sources of its own. */
+    @SerialName("may_add_sources") val mayAddSources: Boolean,
     /** Also typed to sign in. */
     val name: String,
 )
 
-/** An account, for the administrator. */
+/** An account, for the administrator. The names of its people stay in it. */
 @Serializable
 data class AccountCard(
     val id: Long,
     val kind: AccountKind,
+    /** Whether it may add sources of its own. */
+    @SerialName("may_add_sources") val mayAddSources: Boolean,
     /** Also typed to sign in. */
     val name: String,
     val devices: Int,
-    /** Names of its profiles. */
-    val people: List<String>,
+    val profiles: Int,
+    /** See `Rights`. */
+    val screens: Int? = null,
+    /** How many sources it added. */
+    val sources: Int,
 )
 
 @Serializable
@@ -416,16 +429,20 @@ data class NewProfile(
 
 @Serializable
 data class NewSource(
-    /** The only account that may use it; everyone if there is none. */
-    val account: Long? = null,
+    /**
+     * The accounts that may use it; everyone if there is none. Only the
+     * administrator chooses: what others add is for their account.
+     */
+    val accounts: List<Long>? = null,
     /** Country of names that do not say. */
     val market: String? = null,
     val name: String,
-    val password: String,
+    val password: String? = null,
     /** Streams the subscription allows at the same time. */
     val streams: Int,
-    val url: String,
-    val username: String,
+    /** The login. To change something else, all three can be left out. */
+    val url: String? = null,
+    val username: String? = null,
 )
 
 /** What a device has, told to learn what it may keep. */
@@ -594,7 +611,11 @@ enum class Quality(val word: String) {
 @Serializable
 @JsonClassDiscriminator("reason")
 sealed interface Refusal {
-    /** Every stream the sources allow is in use. */
+    /**
+     * Every stream the sources allow is in use, or every screen the account has.
+     * `watching` are the people of the same account who use some: nothing is
+     * said of the others, so there can be none.
+     */
     @Serializable
     @SerialName("busy")
     data class Busy(
@@ -682,6 +703,18 @@ data class Resume(
     val watch: Watch,
 )
 
+/** What the administrator allows an account. */
+@Serializable
+data class Rights(
+    /** Its own sources. Those it has already stay. */
+    @SerialName("may_add_sources") val mayAddSources: Boolean,
+    /**
+     * How many screens it may use at once with the sources of the
+     * administrator; as many as they allow if there is none.
+     */
+    val screens: Int? = null,
+)
+
 @Serializable
 data class Row(
     val kind: Kind? = null,
@@ -721,9 +754,10 @@ enum class Sort(val word: String) {
 /** Never contains the login. */
 @Serializable
 data class Source(
-    /** The only account that may use it; everyone if there is none. */
-    val account: Long? = null,
+    /** The accounts that may use it; everyone if there is none. */
+    val accounts: List<Long>? = null,
     val error: String? = null,
+    val id: Long,
     val market: String? = null,
     val name: String,
     /** Imported from a file, it can be browsed but not played. */
@@ -821,7 +855,7 @@ data class Version(
     val market: String? = null,
     @SerialName("multi_audio") val multiAudio: Boolean,
     val name: String,
-    /** From a source that is only for this account. */
+    /** From a source that this account added. */
     val personal: Boolean = false,
     val quality: Quality? = null,
     @SerialName("quality_from") val qualityFrom: Evidence? = null,

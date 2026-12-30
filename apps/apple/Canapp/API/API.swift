@@ -28,6 +28,12 @@ nonisolated extension Call where Answer == Nothing {
 }
 
 nonisolated extension Call where Answer == Nothing {
+    static func setRights(id: Int, _ body: Rights) -> Self {
+        Self("PUT", "/api/accounts/\(segment(id))/rights", body: body)
+    }
+}
+
+nonisolated extension Call where Answer == Nothing {
     static func shareAccount(id: Int) -> Self {
         Self("POST", "/api/accounts/\(segment(id))/share")
     }
@@ -280,14 +286,20 @@ nonisolated extension Call where Answer == Nothing {
 }
 
 nonisolated extension Call where Answer == Nothing {
-    static func removeSource(name: String) -> Self {
-        Self("DELETE", "/api/sources/\(segment(name))")
+    static func changeSource(id: Int, _ body: NewSource) -> Self {
+        Self("PUT", "/api/sources/\(segment(id))", body: body)
     }
 }
 
 nonisolated extension Call where Answer == Nothing {
-    static func refreshSource(name: String) -> Self {
-        Self("POST", "/api/sources/\(segment(name))/refresh")
+    static func removeSource(id: Int) -> Self {
+        Self("DELETE", "/api/sources/\(segment(id))")
+    }
+}
+
+nonisolated extension Call where Answer == Nothing {
+    static func refreshSource(id: Int) -> Self {
+        Self("POST", "/api/sources/\(segment(id))/refresh")
     }
 }
 
@@ -312,19 +324,44 @@ nonisolated extension Call where Answer == Nothing {
 nonisolated struct Account: Codable, Hashable, Sendable {
     var id: Int
     var kind: AccountKind
+    /// Whether it may add sources of its own.
+    var mayAddSources: Bool
     /// Also typed to sign in.
     var name: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case mayAddSources = "may_add_sources"
+        case name
+    }
 }
 
-/// An account, for the administrator.
+/// An account, for the administrator. The names of its people stay in it.
 nonisolated struct AccountCard: Decodable, Hashable, Sendable {
     var id: Int
     var kind: AccountKind
+    /// Whether it may add sources of its own.
+    var mayAddSources: Bool
     /// Also typed to sign in.
     var name: String
     var devices: Int
-    /// Names of its profiles.
-    var people: [String]
+    var profiles: Int
+    /// See `Rights`.
+    var screens: Int?
+    /// How many sources it added.
+    var sources: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case mayAddSources = "may_add_sources"
+        case name
+        case devices
+        case profiles
+        case screens
+        case sources
+    }
 }
 
 nonisolated enum AccountKind: String, Codable, CaseIterable, Sendable {
@@ -605,16 +642,18 @@ nonisolated extension NewProfile {
 }
 
 nonisolated struct NewSource: Codable, Hashable, Sendable {
-    /// The only account that may use it; everyone if there is none.
-    var account: Int?
+    /// The accounts that may use it; everyone if there is none. Only the
+    /// administrator chooses: what others add is for their account.
+    var accounts: [Int]?
     /// Country of names that do not say.
     var market: String?
     var name: String
-    var password: String
+    var password: String?
     /// Streams the subscription allows at the same time.
     var streams: Int
-    var url: String
-    var username: String
+    /// The login. To change something else, all three can be left out.
+    var url: String?
+    var username: String?
 }
 
 /// What a device has, told to learn what it may keep.
@@ -817,7 +856,9 @@ nonisolated enum Quality: String, Codable, CaseIterable, Sendable {
 
 /// Why nothing plays, in terms a person can act on.
 nonisolated enum Refusal: Decodable, Hashable, Sendable {
-    /// Every stream the sources allow is in use.
+    /// Every stream the sources allow is in use, or every screen the account has.
+    /// `watching` are the people of the same account who use some: nothing is
+    /// said of the others, so there can be none.
     case busy(watching: [String])
     /// The sources did not deliver.
     case unreachable
@@ -929,6 +970,20 @@ nonisolated struct Resume: Decodable, Hashable, Sendable {
     var watch: Watch
 }
 
+/// What the administrator allows an account.
+nonisolated struct Rights: Codable, Hashable, Sendable {
+    /// Its own sources. Those it has already stay.
+    var mayAddSources: Bool
+    /// How many screens it may use at once with the sources of the
+    /// administrator; as many as they allow if there is none.
+    var screens: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case mayAddSources = "may_add_sources"
+        case screens
+    }
+}
+
 nonisolated struct Row: Decodable, Hashable, Sendable {
     var kind: Kind?
     var theme: Theme
@@ -973,9 +1028,10 @@ nonisolated enum Sort: String, Codable, CaseIterable, Sendable {
 
 /// Never contains the login.
 nonisolated struct Source: Decodable, Hashable, Sendable {
-    /// The only account that may use it; everyone if there is none.
-    var account: Int?
+    /// The accounts that may use it; everyone if there is none.
+    var accounts: [Int]?
     var error: String?
+    var id: Int
     var market: String?
     var name: String
     /// Imported from a file, it can be browsed but not played.
@@ -1064,7 +1120,7 @@ nonisolated struct Version: Decodable, Hashable, Sendable {
     var market: String?
     var multiAudio: Bool
     var name: String
-    /// From a source that is only for this account.
+    /// From a source that this account added.
     var personal: Bool = false
     var quality: Quality?
     var qualityFrom: Evidence?

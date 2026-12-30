@@ -65,7 +65,7 @@ async fn the_first_account_administers_and_has_one_person() {
     assert_eq!(send(&new, Method::POST, door.clone(), json!({"name": "Ana", "password": "short"})).await, 422);
     assert_eq!(send(&new, Method::POST, door.clone(), json!({"name": " ", "password": SECRET})).await, 422);
     let admin = enter(&house, " Élise ", SECRET).await;
-    let account = json!({"id": 1, "name": "Élise", "kind": "admin"});
+    let account = json!({"id": 1, "name": "Élise", "kind": "admin", "may_add_sources": true});
     assert_eq!(get(&admin, door.clone()).await, json!({"state": "open", "account": account}));
     // Later, a name that does not exist makes no account.
     assert_eq!(send(&new, Method::POST, door, json!({"name": "Bo", "password": SECRET})).await, 403);
@@ -101,8 +101,9 @@ async fn only_shared_accounts_have_several_people() {
     assert_eq!(add_person(&house, &bo, person("Eve")).await.0, 200);
 
     let accounts = get(&admin, format!("{house}/api/accounts")).await;
-    let people: Vec<&Value> = accounts.as_array().unwrap().iter().map(|a| &a["people"]).collect();
-    assert_eq!(people, [&json!([]), &json!(["Bo", "Eve"]), &json!(["Di"])]);
+    let profiles: Vec<&Value> = accounts.as_array().unwrap().iter().map(|a| &a["profiles"]).collect();
+    assert_eq!(profiles, [0, 2, 1]);
+    assert!(!accounts.to_string().contains("Eve"), "names stay in their account: {accounts}");
 }
 
 #[tokio::test]
@@ -139,13 +140,13 @@ async fn accounts_do_not_reach_each_other_or_the_administration() {
     assert_eq!(send(&parents, Method::PUT, format!("{house}/api/profiles/{ana}"), person("Not Ana")).await, 404);
     assert_eq!(get(&admin, format!("{house}/api/profiles")).await[0]["name"], "Ana");
 
-    let private = ["/api/sources", "/api/metadata", "/api/accounts"];
+    let private = ["/api/metadata", "/api/accounts"];
     let mut closed = 0;
     for (method, path) in addresses().into_iter().filter(|(_, p)| private.iter().any(|a| p.starts_with(a))) {
         assert_eq!(send(&parents, method.clone(), format!("{house}{path}"), json!({})).await, 404, "{method} {path}");
         closed += 1;
     }
-    assert_eq!(closed, 12);
+    assert_eq!(closed, 9);
     assert_eq!(get(&admin, format!("{house}/api/sources")).await, json!([]));
 }
 
@@ -190,6 +191,13 @@ async fn wrong_passwords_have_to_wait() {
     assert!(answer.headers().contains_key("retry-after"));
     // The others are not kept out.
     enter(&house, "Ana", SECRET).await;
+    // The same for a name that does not exist: nobody learns who has an account.
+    let guess = json!({"name": "Nobody here", "password": "a wrong one"});
+    for expected in [403, 403, 403, 403, 403, 429] {
+        assert_eq!(send(&Client::new(), Method::POST, door.clone(), guess.clone()).await, expected);
+    }
+    let other = json!({"name": "Someone else", "password": "a wrong one"});
+    assert_eq!(send(&Client::new(), Method::POST, door, other).await, 403);
 }
 
 #[tokio::test]

@@ -46,13 +46,13 @@ async fn slow_house(slowness: Duration) -> House {
         password: PASSWORD.into(),
         market: None,
         streams: 1,
-        account: None,
+        accounts: None,
     };
-    store.save_source(&source).unwrap();
+    store.save_source(None, None, &source).unwrap();
     let store = Catalogue::new(store).unwrap();
     let asked = Asked::default();
     let app = App::new(store.clone(), &metadata::start(asked.clone()).await).await.unwrap();
-    app.refresher().refresh("first").await;
+    app.refresher().refresh(1).await;
     tokio::spawn(app.metadata().keep_learning());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());

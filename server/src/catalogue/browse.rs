@@ -379,17 +379,18 @@ impl Store {
     }
 
     /// The guide of a channel and the first of its days that can be watched
-    /// again, if its programmes are not known that far back.
-    pub fn unknown_past(&self, title_id: &str) -> Result<Option<String>> {
+    /// again, if its programmes are not known that far back. With the source whose
+    /// programmes are shown.
+    pub fn unknown_past(&self, title_id: &str) -> Result<Option<(String, i64)>> {
         let days = self.replay_days(title_id)?;
         let Some(guide) = self.title(title_id)?.and_then(|t| t.guide).filter(|_| days > 0) else { return Ok(None) };
-        let oldest: Option<i64> = self.db.query_row(
-            "SELECT min(start) FROM programme WHERE guide = ?1
+        let (oldest, source): (Option<i64>, Option<i64>) = self.db.query_row(
+            "SELECT min(start), source_id FROM programme WHERE guide = ?1
                AND source_id = (SELECT min(source_id) FROM programme WHERE guide = ?1)",
             [&guide],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        Ok(oldest.is_some_and(|o| o > now() - days * DAY + DAY / 2).then_some(guide))
+        Ok(source.filter(|_| oldest.is_some_and(|o| o > now() - days * DAY + DAY / 2)).map(|source| (guide, source)))
     }
 
     fn channel(&self, profile: i64, title: Title) -> Result<Channel> {

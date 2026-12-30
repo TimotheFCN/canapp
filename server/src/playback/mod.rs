@@ -116,7 +116,9 @@ pub struct Playing {
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
 pub enum Refusal {
-    /// Every stream the sources allow is in use.
+    /// Every stream the sources allow is in use, or every screen the account has.
+    /// `watching` are the people of the same account who use some: nothing is
+    /// said of the others, so there can be none.
     Busy { watching: Vec<String> },
     /// The sources did not deliver.
     Unreachable,
@@ -131,7 +133,12 @@ pub enum Refusal {
 }
 
 struct Stream {
+    /// For messages.
     source: String,
+    /// `Origin::subscription`.
+    subscription: String,
+    /// Of a source that an account added for itself.
+    personal: bool,
     version: i64,
     start: Start,
     folder: PathBuf,
@@ -155,17 +162,28 @@ struct Stream {
 /// Someone in front of a stream.
 struct Spectator {
     stream: Arc<Stream>,
+    account: i64,
     name: String,
     player: String,
     seen: Instant,
 }
 
+/// Someone who wants to watch.
+struct Claim<'a> {
+    account: i64,
+    name: &'a str,
+    player: &'a str,
+    /// `Rights::screens` of their account.
+    screens: Option<u8>,
+}
+
 enum Reserved {
-    New(Arc<Stream>),
-    Shared(Arc<Stream>),
+    /// A stream to start, and the name of its viewer.
+    New(Arc<Stream>, String),
+    Shared(Arc<Stream>, String),
     /// Someone just stopped: when their connection is closed.
     Soon(CancellationToken),
-    /// Who is using every stream.
+    /// Who is using streams, of the same account.
     Busy(Vec<String>),
 }
 
@@ -184,7 +202,7 @@ impl Drop for Loan {
 }
 
 struct Lent {
-    source: String,
+    subscription: String,
     stop: CancellationToken,
     closed: CancellationToken,
 }
@@ -196,7 +214,7 @@ struct State {
     streams: Vec<Arc<Stream>>,
     /// The same for what is fetched.
     loans: Vec<Lent>,
-    /// When someone last stopped watching from a source.
+    /// When someone last stopped watching from a subscription.
     left: HashMap<String, Instant>,
     /// The latest request of each player. The numbers never go back.
     requests: HashMap<String, u64>,
@@ -212,12 +230,12 @@ struct State {
 }
 
 impl State {
-    /// How many streams of a source may still be connected to it.
-    fn used(&mut self, source: &str) -> usize {
+    /// How many streams of a subscription may still be connected.
+    fn used(&mut self, subscription: &str) -> usize {
         self.streams.retain(|s| !s.closed.is_cancelled());
         self.loans.retain(|l| !l.closed.is_cancelled());
-        self.streams.iter().filter(|s| s.source == source).count()
-            + self.loans.iter().filter(|l| l.source == source).count()
+        self.streams.iter().filter(|s| s.subscription == subscription).count()
+            + self.loans.iter().filter(|l| l.subscription == subscription).count()
     }
 }
 
@@ -424,12 +442,13 @@ impl Players {
             refresher.first_answer(viewer, &request.title).await?;
             refresher.every_answer(viewer, &request.title, ALL_VERSIONS_WITHIN).await?;
         }
-        let (profile, channel, versions, episodes, spoken) = {
+        let (profile, channel, versions, episodes, spoken, screens) = {
             let store = self.store.seen_by(viewer);
+            let screens = store.screens_of(viewer.account)?;
             let profile = store.profile(request.profile)?.context("no such profile")?;
             let channel = store.title(&request.title)?.is_some_and(|t| t.kind == Kind::Live);
             let spoken = store.original_language(&request.title)?;
-            (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?, spoken)
+            (profile, channel, store.versions(&request.title)?, store.source_episodes(&request.title)?, spoken, screens)
         };
         if request.season.is_some() && episodes.is_empty() {
             return Ok(Err(Refusal::Unreachable));
@@ -483,19 +502,22 @@ impl Players {
             _ => request.title.clone(),
         };
         // Sources that did not deliver now.
-        let mut troubled: HashSet<String> = HashSet::new();
+        let mut troubled: HashSet<i64> = HashSet::new();
         let began = Instant::now();
 
+        let claim = Claim { account: viewer.account, name: &person.name, player: &request.player, screens };
         let mut watching: Vec<String> = Vec::new();
-        let (mut unsupported, mut unreachable) = (false, 0);
+        let (mut busy, mut unsupported, mut unreachable) = (false, false, 0);
         // The best version that turned out to be another film.
         let mut other_film = None;
         let mut sure = versions.iter().filter(|v| v.doubt.is_none()).count();
         loop {
             let order = |v: &Version| {
-                let trouble = (request.avoid.contains(&v.id), failed.contains(&v.id), troubled.contains(&v.source));
+                let trouble = (request.avoid.contains(&v.id), failed.contains(&v.id), troubled.contains(&v.source_id));
                 let other = request.quality.is_some_and(|q| q != quality(v));
-                (suits(v, &person.market, person.original), trouble, other, !v.personal, picture(v, screen))
+                // What the fewest people may use leaves the most to the others.
+                let common = (!v.personal, !v.reserved);
+                (suits(v, &person.market, person.original), trouble, other, common, picture(v, screen))
             };
             let Some(best) = (0..versions.len()).min_by_key(|i| order(&versions[*i])) else { break };
             let version = versions.remove(best);
@@ -543,22 +565,10 @@ impl Players {
             if replaced() {
                 return Ok(Err(Refusal::Replaced));
             }
-            let (stream, first) = loop {
-                match self.reserve(&origin, version.id, start) {
-                    Reserved::New(stream) => break (Some(stream), true),
-                    Reserved::Shared(stream) => break (Some(stream), false),
-                    Reserved::Soon(ending) => ending.cancelled().await,
-                    Reserved::Busy(people) => {
-                        watching.extend(people);
-                        break (None, false);
-                    }
-                }
-            };
-            let Some(stream) = stream else { continue };
             let mut others = Vec::new();
             if let Start::Film(_) = start {
                 // With the connection that this stream has: another source may have none left.
-                let unknown = |v: &&Version| v.subtitles.is_none() && v.source == version.source;
+                let unknown = |v: &&Version| v.subtitles.is_none() && v.source_id == version.source_id;
                 let mut unknown: Vec<_> = every.iter().filter(unknown).filter(|v| is_other(v, &version)).collect();
                 unknown.sort_by_key(|v| picture(v, screen));
                 for v in unknown {
@@ -568,7 +578,21 @@ impl Players {
                     others.push(Other { version: v.id, remote_id, address });
                 }
             }
+            let (stream, watcher, first) = loop {
+                match self.reserve(&origin, version.id, start, &claim) {
+                    Reserved::New(stream, watcher) => break (Some(stream), watcher, true),
+                    Reserved::Shared(stream, watcher) => break (Some(stream), watcher, false),
+                    Reserved::Soon(ending) => ending.cancelled().await,
+                    Reserved::Busy(people) => {
+                        busy = true;
+                        watching.extend(people);
+                        break (None, String::new(), false);
+                    }
+                }
+            };
+            let Some(stream) = stream else { continue };
             let chosen = Chosen {
+                public: login.public,
                 version: version.id,
                 remote_id,
                 address,
@@ -589,7 +613,7 @@ impl Players {
                 },
             };
             let known = self.state.lock().unwrap().media.keys().any(|(id, _)| *id == version.id);
-            match self.start(&stream, first, chosen, &person.name).await {
+            match self.start(&stream, watcher, first, chosen).await {
                 Ok(Some(playing)) if replaced() => {
                     self.stop(&playing.id).await;
                     return Ok(Err(Refusal::Replaced));
@@ -643,7 +667,7 @@ impl Players {
                     if !past {
                         self.state.lock().unwrap().failures.insert(version.id, Instant::now());
                     }
-                    troubled.insert(origin.source.clone());
+                    troubled.insert(origin.source_id);
                 }
             }
             if first {
@@ -664,7 +688,7 @@ impl Players {
             Refusal::NoReplay
         } else if unreachable > 0 {
             Refusal::Unreachable
-        } else if !watching.is_empty() {
+        } else if busy {
             Refusal::Busy { watching }
         } else if unsupported {
             Refusal::Unsupported
@@ -688,9 +712,16 @@ impl Players {
             }
             let (line, url) = (new_id(), other.address.clone());
             let url: Address = Arc::new(move || url.clone());
-            let address = self.relay.open(&line, url, Sent::Film, Box::new(|| false), Arc::default(), Arc::default());
+            let address = self.relay.open(
+                &line,
+                (url, chosen.public),
+                Sent::Film,
+                Box::new(|| false),
+                Arc::default(),
+                Arc::default(),
+            );
             let found = tokio::select! {
-                found = look_at(&address, Start::Film(0), left, &rules) => found,
+                found = look_at(&address, Start::Film(0), left, &rules, chosen.public) => found,
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             };
             self.relay.close(&line).await;
@@ -734,19 +765,45 @@ impl Players {
     }
 
     /// Takes one of the source's streams, or joins people already watching the
-    /// channel.
-    fn reserve(&self, origin: &Origin, version: i64, start: Start) -> Reserved {
+    /// channel. Whoever asked is watching from then on, so that the stream does
+    /// not end under them, and no other request takes the same screen.
+    fn reserve(&self, origin: &Origin, version: i64, start: Start, who: &Claim) -> Reserved {
         let mut state = self.state.lock().unwrap();
+        let names = |state: &State, uses: &dyn Fn(&Stream) -> bool| -> Vec<String> {
+            let ours = state.viewers.values().filter(|v| v.account == who.account && uses(&v.stream));
+            ours.map(|v| v.name.clone()).collect()
+        };
+        // What an account added is its own business.
+        if let Some(screens) = who.screens.filter(|_| !origin.personal) {
+            let ours = names(&state, &|s| !s.personal && !s.closed.is_cancelled());
+            if ours.len() >= usize::from(screens) {
+                return Reserved::Busy(ours);
+            }
+        }
+        let watch = |state: &mut State, stream: &Arc<Stream>| {
+            let viewer = new_id();
+            let spectator = Spectator {
+                stream: stream.clone(),
+                account: who.account,
+                name: who.name.to_owned(),
+                player: who.player.to_owned(),
+                seen: Instant::now(),
+            };
+            state.viewers.insert(viewer.clone(), spectator);
+            viewer
+        };
         let joins = |s: &&Arc<Stream>| {
             s.version == version && matches!((s.start, start), (Start::Live, Start::Live)) && !s.stop.is_cancelled()
         };
-        let shared = state.streams.iter().filter(|s| !s.closed.is_cancelled()).find(joins);
+        let shared = state.streams.iter().filter(|s| !s.closed.is_cancelled()).find(joins).cloned();
         if let Some(stream) = shared {
-            return Reserved::Shared(stream.clone());
+            let viewer = watch(&mut state, &stream);
+            return Reserved::Shared(stream, viewer);
         }
-        if state.used(&origin.source) >= usize::from(origin.streams) {
-            let using = state.streams.iter().filter(|s| s.source == origin.source).map(|s| (&s.stop, &s.closed));
-            let lent = || state.loans.iter().filter(|l| l.source == origin.source).map(|l| (&l.stop, &l.closed));
+        let subscription = &origin.subscription;
+        if state.used(subscription) >= usize::from(origin.streams) {
+            let using = state.streams.iter().filter(|s| s.subscription == *subscription).map(|s| (&s.stop, &s.closed));
+            let lent = || state.loans.iter().filter(|l| l.subscription == *subscription).map(|l| (&l.stop, &l.closed));
             if let Some((_, closed)) = using.chain(lent()).find(|(stop, _)| stop.is_cancelled()) {
                 return Reserved::Soon(closed.clone());
             }
@@ -754,11 +811,12 @@ impl Players {
                 stop.cancel();
                 return Reserved::Soon(closed.clone());
             }
-            let viewers = state.viewers.values().filter(|v| v.stream.source == origin.source);
-            return Reserved::Busy(viewers.map(|v| v.name.clone()).collect());
+            return Reserved::Busy(names(&state, &|s| s.subscription == *subscription));
         }
         let stream = Arc::new(Stream {
             source: origin.source.clone(),
+            subscription: subscription.clone(),
+            personal: origin.personal,
             version,
             start,
             folder: self.folder.path().join(new_id()),
@@ -772,19 +830,20 @@ impl Players {
             furthest: AtomicU32::new(0),
         });
         state.streams.push(stream.clone());
-        Reserved::New(stream)
+        let viewer = watch(&mut state, &stream);
+        Reserved::New(stream, viewer)
     }
 
     /// A stream that nobody needs now, until someone does.
     pub fn lend(&self, origin: &Origin) -> Option<Loan> {
         let mut state = self.state.lock().unwrap();
-        let lately = state.left.get(&origin.source).is_some_and(|left| left.elapsed() < LENT_AFTER);
-        if lately || state.used(&origin.source) >= usize::from(origin.streams) {
+        let lately = state.left.get(&origin.subscription).is_some_and(|left| left.elapsed() < LENT_AFTER);
+        if lately || state.used(&origin.subscription) >= usize::from(origin.streams) {
             return None;
         }
         let loan = Loan { stop: CancellationToken::new(), closed: CancellationToken::new() };
         let (stop, closed) = (loan.stop.clone(), loan.closed.clone());
-        state.loans.push(Lent { source: origin.source.clone(), stop, closed });
+        state.loans.push(Lent { subscription: origin.subscription.clone(), stop, closed });
         Some(loan)
     }
 
@@ -792,21 +851,10 @@ impl Players {
     async fn start(
         &self,
         stream: &Arc<Stream>,
+        viewer: String,
         first: bool,
         chosen: Chosen<'_>,
-        name: &str,
     ) -> Result<Option<Playing>> {
-        // Watching from now on, so that the stream does not end under us.
-        let viewer = new_id();
-        self.state.lock().unwrap().viewers.insert(
-            viewer.clone(),
-            Spectator {
-                stream: stream.clone(),
-                name: name.to_owned(),
-                player: chosen.request.player.clone(),
-                seen: Instant::now(),
-            },
-        );
         let started = async {
             let media = if first {
                 let media = self.launch(stream, &chosen).await;
@@ -889,7 +937,8 @@ impl Players {
                 self.state.lock().unwrap().clocks.goes_live(chosen.version, clock.clone());
             }
             let from = (chosen.address)(start);
-            let address = self.relay.open(&line, from, sent, stream.enough(), stream.lost.clone(), clock);
+            let address =
+                self.relay.open(&line, (from, chosen.public), sent, stream.enough(), stream.lost.clone(), clock);
             let (Start::Past(cut), Some(asked)) = (start, chosen.request.at) else { return Ok((line, address, start)) };
             let kept = tokio::select! {
                 kept = tokio::time::timeout(LOOK_WITHIN, self.relay.look(&line)) => kept.unwrap_or_else(|_| {
@@ -991,7 +1040,7 @@ impl Players {
         let media = match known {
             Some(media) => Ok(media),
             None => tokio::select! {
-                media = look_at(&address, start, chosen.patience, &rules) => media,
+                media = look_at(&address, start, chosen.patience, &rules, chosen.public) => media,
                 () = stream.stop.cancelled() => Err(anyhow::anyhow!("not wanted any more")),
             },
         };
@@ -1007,7 +1056,7 @@ impl Players {
         let command = match &media {
             Ok(media) if chosen.request.codecs.contains(&media.codec) => {
                 self.state.lock().unwrap().media.insert(key, media.clone());
-                Some(repackage(&address, start, media, chosen.audio(media), &stream.folder))
+                Some(repackage(&address, start, media, chosen.audio(media), &stream.folder, chosen.public))
             }
             _ => None,
         };
@@ -1083,7 +1132,7 @@ impl Players {
     async fn end(&self, stream: &Stream) {
         stream.stop.cancel();
         stream.closed.cancelled().await;
-        self.state.lock().unwrap().left.insert(stream.source.clone(), Instant::now());
+        self.state.lock().unwrap().left.insert(stream.subscription.clone(), Instant::now());
         let _ = tokio::fs::remove_dir_all(&stream.folder).await;
     }
 }
@@ -1096,6 +1145,8 @@ struct Other {
 }
 
 struct Chosen<'a> {
+    /// `Login::public`.
+    public: bool,
     version: i64,
     remote_id: String,
     address: Box<dyn Fn(Start) -> Address + Send + Sync>,

@@ -49,20 +49,24 @@ async fn house_of(metadata: String, provider: Provider) -> House {
     let provider = Provider { film: Some(film), connections: connections.clone(), ..provider };
     let mut store = Store::temporary(Rules::default()).unwrap();
     store
-        .save_source(&NewSource {
-            name: "first".into(),
-            url: start(provider).await,
-            username: USERNAME.into(),
-            password: PASSWORD.into(),
-            market: None,
-            streams: 1,
-            account: None,
-        })
+        .save_source(
+            None,
+            None,
+            &NewSource {
+                name: "first".into(),
+                url: start(provider).await,
+                username: USERNAME.into(),
+                password: PASSWORD.into(),
+                market: None,
+                streams: 1,
+                accounts: None,
+            },
+        )
         .unwrap();
     let store = Catalogue::new(store).unwrap();
     let app = App::new(store.clone(), &metadata).await.unwrap();
-    app.refresher().refresh("first").await;
-    assert_eq!(store.read().sources().unwrap()[0].error, None);
+    app.refresher().refresh(1).await;
+    assert_eq!(store.read().sources(None).unwrap()[0].error, None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router(app, None)).await });

@@ -187,8 +187,14 @@ impl std::fmt::Display for NoPicture {
 
 impl std::error::Error for NoPicture {}
 
-/// Asks ffprobe what a file contains.
-pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Rules) -> Result<Media> {
+/// What a film or a channel is made of. The tools know other formats that only
+/// name addresses, and would open them by themselves: with a source that only
+/// reaches the internet, they could lead back inside.
+const FILES: [&str; 2] = ["-format_whitelist", "mpegts,matroska,webm,mov,mp4,avi,mpeg,flv,asf,ogg"];
+
+/// Asks ffprobe what a file contains. `public`: of a source that only reaches the
+/// internet, here and below.
+pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Rules, public: bool) -> Result<Media> {
     #[derive(Deserialize)]
     struct Report {
         streams: Vec<Found>,
@@ -221,6 +227,7 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     }
     let mut command = Command::new("ffprobe");
     command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]);
+    command.args(FILES.iter().filter(|_| public));
     if let Some(look) = start.look() {
         command.args(look).args(["-seekable", "0"]);
     }
@@ -312,7 +319,14 @@ pub async fn look_at(address: &str, start: Start, patience: Duration, rules: &Ru
     Ok(Media { video: picture.index, codec, audio, technical, subtitles, duration })
 }
 
-pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize>, folder: &Path) -> Command {
+pub fn repackage(
+    address: &str,
+    start: Start,
+    media: &Media,
+    audio: Option<usize>,
+    folder: &Path,
+    public: bool,
+) -> Command {
     let mut c = Command::new("ffmpeg");
     // Joining a channel in the middle of a picture always gives errors.
     let tell = if let Start::Film(_) = start { "error" } else { "fatal" };
@@ -339,6 +353,7 @@ pub fn repackage(address: &str, start: Start, media: &Media, audio: Option<usize
     };
     c.args(start.look().into_iter().flatten());
     let live = matches!(start, Start::Live);
+    c.args(FILES.iter().filter(|_| public));
     c.args(["-i", address, "-map", &format!("0:{}", media.video)]);
     if let Some(audio) = audio {
         c.args(["-map", &format!("0:{audio}"), "-c:a", "aac", "-b:a", "192k", "-ac", "2"]);
@@ -378,9 +393,10 @@ const COMMON_SOUNDS: [&str; 3] = ["aac", "ac3", "eac3"];
 
 /// A film in one file for a device to keep, with all that can be heard and read
 /// in the order of `media`.
-pub fn whole(file: &Path, media: &Media, to: &Path) -> Command {
+pub fn whole(file: &Path, media: &Media, to: &Path, public: bool) -> Command {
     let mut c = Command::new("ffmpeg");
-    c.args(["-nostdin", "-v", "error", "-y", "-fflags", "+genpts", "-i"]).arg(file);
+    c.args(["-nostdin", "-v", "error", "-y", "-fflags", "+genpts"]);
+    c.args(FILES.iter().filter(|_| public)).arg("-i").arg(file);
     c.args(["-map", &format!("0:{}", media.video), "-c:v", "copy"]);
     if media.codec == "hevc" {
         c.args(["-tag:v", "hvc1"]);

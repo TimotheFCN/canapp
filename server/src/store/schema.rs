@@ -3,7 +3,7 @@
 
 /// What makes a catalogue, step by step. A step that was published never
 /// changes: new ones bring older catalogues up to date.
-pub(super) const STEPS: [&str; 3] = [FIRST, SECOND, THIRD];
+pub(super) const STEPS: [&str; 4] = [FIRST, SECOND, THIRD, FOURTH];
 
 const FIRST: &str = "
 CREATE TABLE source (
@@ -235,14 +235,101 @@ CREATE TABLE download (
 ) WITHOUT ROWID;
 ";
 
+const FOURTH: &str = "
+-- Accounts add sources too, and name them as they like. A number is never used
+-- again: what was kept for a source must not serve another.
+CREATE TABLE source_new (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL,
+    account_id INTEGER REFERENCES account(id) ON DELETE CASCADE, -- who added it; NULL: the administrator
+    market    TEXT,                  -- for names that do not say
+    login     BLOB,                  -- xtream::Login, encrypted; NULL: imported from a file
+    streams   INTEGER NOT NULL DEFAULT 1, -- allowed at the same time
+    refreshed INTEGER,
+    error     TEXT                   -- why the last refresh failed
+);
+INSERT INTO source_new SELECT id, name, NULL, market, login, streams, refreshed, error FROM source;
+-- Who may use a source. Account 0 stands for those who are still to come.
+CREATE TABLE access (
+    account_id INTEGER NOT NULL,
+    source_id  INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, source_id)
+) WITHOUT ROWID;
+INSERT INTO access SELECT account_id, id FROM source WHERE account_id IS NOT NULL;
+INSERT INTO access SELECT a.id, s.id FROM source s JOIN (SELECT 0 AS id UNION SELECT id FROM account) a
+    WHERE s.account_id IS NULL;
+DROP TABLE source;
+ALTER TABLE source_new RENAME TO source;
+CREATE UNIQUE INDEX source_name ON source (coalesce(account_id, 0), name);
+
+ALTER TABLE account ADD COLUMN may_add_sources INTEGER NOT NULL DEFAULT 1;
+-- How many screens it may use at once with the administrator's sources; NULL: any.
+ALTER TABLE account ADD COLUMN screens INTEGER;
+
+-- A title is described only by the sources that a person may use: it has a row
+-- for each set of them, and `sight` says whose it is.
+DROP TABLE title_genre;
+DROP TABLE title;
+DROP TABLE version;
+CREATE TABLE title (
+    rowid    INTEGER PRIMARY KEY,
+    id       TEXT NOT NULL,          -- identify::Identity
+    scope    INTEGER NOT NULL,       -- see sight
+    kind     TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    year     INTEGER,
+    market   TEXT,
+    event    INTEGER NOT NULL,
+    adult    INTEGER NOT NULL,
+    guide    TEXT,
+    image    TEXT,
+    added    INTEGER NOT NULL,
+    position INTEGER NOT NULL,       -- the order chosen by the sources
+    details  TEXT NOT NULL,          -- entry::Details
+    children INTEGER NOT NULL,       -- known to be for them; channels never are
+    votes    INTEGER NOT NULL,       -- how well known it is
+    versions INTEGER NOT NULL,
+    UNIQUE (id, scope)
+);
+CREATE INDEX title_recent ON title (kind, event, year DESC, added DESC);
+CREATE INDEX title_name ON title (kind, event, key);
+CREATE INDEX title_guide ON title (guide) WHERE guide IS NOT NULL;
+CREATE INDEX title_votes ON title (kind, event, votes DESC);
+CREATE TABLE title_genre (
+    genre TEXT NOT NULL,
+    title INTEGER NOT NULL REFERENCES title(rowid) ON DELETE CASCADE,
+    PRIMARY KEY (genre, title)
+) WITHOUT ROWID;
+CREATE INDEX genre_title ON title_genre (title);
+CREATE TABLE version (
+    entry_id  INTEGER PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE,
+    title_id  TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    data      TEXT NOT NULL,         -- Version
+    rank      INTEGER NOT NULL
+);
+CREATE INDEX version_title ON version (title_id, rank);
+CREATE TABLE sight (
+    account_id INTEGER NOT NULL,     -- as in access
+    scope      INTEGER NOT NULL,
+    PRIMARY KEY (account_id, scope)
+) WITHOUT ROWID;
+";
+
 /// On the connection that reads, these names stand for what the viewer may see,
 /// so that no question can forget it. The server itself sees everything.
 pub(super) const VIEWS: &str = "
 CREATE TEMP VIEW version AS SELECT * FROM main.version v
-    WHERE (viewer() IS NULL OR owner IS NULL OR owner = viewer())
-        AND (NOT child() OR EXISTS (SELECT 1 FROM main.title t WHERE t.id = v.title_id AND t.children));
+    WHERE (viewer() IS NULL
+            OR EXISTS (SELECT 1 FROM access a WHERE a.account_id = viewer() AND a.source_id = v.source_id))
+        AND (NOT child() OR EXISTS (SELECT 1 FROM main.title t JOIN sight s ON s.scope = t.scope
+            WHERE t.id = v.title_id AND t.children AND s.account_id = viewer()));
 CREATE TEMP VIEW title AS SELECT * FROM main.title t
-    WHERE (viewer() IS NULL OR shared
-        OR EXISTS (SELECT 1 FROM main.version v WHERE v.title_id = t.id AND v.owner = viewer()))
+    WHERE (viewer() IS NULL
+            OR EXISTS (SELECT 1 FROM sight s WHERE s.account_id = viewer() AND s.scope = t.scope))
         AND (NOT child() OR children);
+CREATE TEMP VIEW programme AS SELECT * FROM main.programme p
+    WHERE viewer() IS NULL
+        OR EXISTS (SELECT 1 FROM access a WHERE a.account_id = viewer() AND a.source_id = p.source_id);
 ";

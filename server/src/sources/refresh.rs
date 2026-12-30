@@ -36,15 +36,15 @@ struct Line {
 #[derive(Default)]
 struct Desk {
     /// By source.
-    lines: HashMap<String, Line>,
+    lines: HashMap<i64, Line>,
     asking: HashSet<i64>,
     failed: HashMap<i64, Instant>,
 }
 
 impl Desk {
     /// What to ask a source now. Without anything, whoever asks goes home.
-    fn next(&mut self, source: &str) -> Option<i64> {
-        let line = self.lines.get_mut(source)?;
+    fn next(&mut self, source: i64) -> Option<i64> {
+        let line = self.lines.get_mut(&source)?;
         let version = line.waiting.pop();
         match version {
             Some(version) => self.asking.insert(version),
@@ -65,9 +65,9 @@ impl Desk {
 pub struct Refresher {
     store: Shared,
     metadata: Metadata,
-    running: Arc<Mutex<HashSet<String>>>,
-    /// When the past of a channel was asked for.
-    past: Arc<Mutex<HashMap<String, Instant>>>,
+    running: Arc<Mutex<HashSet<i64>>>,
+    /// When a source was asked for the past of a guide.
+    past: Arc<Mutex<HashMap<(i64, String), Instant>>>,
     desk: Arc<Mutex<Desk>>,
     /// Changes with each answer about a title.
     answers: Arc<watch::Sender<u64>>,
@@ -85,22 +85,22 @@ impl Refresher {
         }
     }
 
-    pub fn is_running(&self, source: &str) -> bool {
-        self.running.lock().unwrap().contains(source)
+    pub fn is_running(&self, source: i64) -> bool {
+        self.running.lock().unwrap().contains(&source)
     }
 
     /// Refreshes a source, unless that is already happening. A failure is
     /// kept with the source, whose previous catalogue stays.
-    pub async fn refresh(&self, source: &str) {
-        if !self.running.lock().unwrap().insert(source.to_owned()) {
+    pub async fn refresh(&self, source: i64) {
+        if !self.running.lock().unwrap().insert(source) {
             return;
         }
         if let Err(e) = refresh(&self.store, source).await {
-            eprintln!("refreshing {source}: {e:#}");
-            let (name, error) = (source.to_owned(), format!("{e:#}"));
-            let _ = self.store.write(move |store| store.source_failed(&name, &error)).await;
+            eprintln!("refreshing source {source}: {e:#}");
+            let error = format!("{e:#}");
+            let _ = self.store.write(move |store| store.source_failed(source, &error)).await;
         }
-        self.running.lock().unwrap().remove(source);
+        self.running.lock().unwrap().remove(&source);
         // A new guide only knows yesterday.
         self.past.lock().unwrap().clear();
         self.metadata.wake();
@@ -108,9 +108,9 @@ impl Refresher {
 
     pub async fn keep_fresh(self) {
         loop {
-            let sources = self.store.read().sources().unwrap_or_default();
-            for s in sources.iter().filter(|s| s.playable && s.refreshed.unwrap_or(0) < now() - EVERY) {
-                self.refresh(&s.name).await;
+            let sources = self.store.read().stale_sources(now() - EVERY).unwrap_or_default();
+            for source in sources {
+                self.refresh(source).await;
             }
             tokio::time::sleep(Duration::from_secs(HOUR as u64)).await;
         }
@@ -129,7 +129,7 @@ impl Refresher {
                 if desk.failed.contains_key(&u.version) || desk.asking.contains(&u.version) {
                     continue;
                 }
-                let line = desk.lines.entry(u.source.clone()).or_default();
+                let line = desk.lines.entry(u.source).or_default();
                 line.waiting.retain(|v| *v != u.version);
                 line.waiting.push(u.version);
                 if line.askers < AT_ONCE {
@@ -144,10 +144,10 @@ impl Refresher {
         Ok(())
     }
 
-    async fn ask_the_waiting(self, source: String) {
+    async fn ask_the_waiting(self, source: i64) {
         loop {
             // Not in the condition of the loop, which would keep the lock.
-            let next = self.desk.lock().unwrap().next(&source);
+            let next = self.desk.lock().unwrap().next(source);
             let Some(version) = next else { return };
             let answered = tokio::time::timeout(ASK_PATIENCE, self.ask(version)).await;
             let answered = answered.unwrap_or_else(|_| Err(anyhow::anyhow!("no answer in time")));
@@ -155,7 +155,7 @@ impl Refresher {
                 let mut desk = self.desk.lock().unwrap();
                 desk.asking.remove(&version);
                 if let Err(e) = answered {
-                    eprintln!("asking {source} about {version}: {e:#}");
+                    eprintln!("asking source {source} about {version}: {e:#}");
                     desk.failed.insert(version, Instant::now());
                 }
             }
@@ -182,8 +182,8 @@ impl Refresher {
 
     /// Waits until something is known about a title, or will not be.
     pub async fn first_answer(&self, viewer: Viewer, title_id: &str) -> Result<()> {
-        self.answers_until(|| Ok(self.store.read().is_answered(title_id)? || !self.is_asking(viewer, title_id, false)?))
-            .await
+        let answered = || self.store.seen_by(viewer).is_answered(title_id);
+        self.answers_until(|| Ok(answered()? || !self.is_asking(viewer, title_id, false)?)).await
     }
 
     /// Waits until every source said something about a title, but not for long.
@@ -202,29 +202,31 @@ impl Refresher {
 
     /// Completes the past programmes of a channel that can be watched again.
     pub async fn ask_past(&self, viewer: Viewer, title_id: &str) -> Result<()> {
-        let Some(guide) = self.store.seen_by(viewer).unknown_past(title_id)? else { return Ok(()) };
+        let unknown = self.store.seen_by(viewer).unknown_past(title_id)?;
+        let Some((guide, source)) = unknown else { return Ok(()) };
         {
             let mut past = self.past.lock().unwrap();
             past.retain(|_, asked| asked.elapsed() < ASK_PAST_AGAIN);
-            if past.insert(guide.clone(), Instant::now()).is_some() {
+            if past.insert((source, guide.clone()), Instant::now()).is_some() {
                 return Ok(());
             }
         }
-        let versions = self.store.seen_by(viewer).versions(title_id)?;
+        let mut versions = self.store.seen_by(viewer).versions(title_id)?;
+        // What a person's own source says is not for those who share another.
+        versions.retain(|v| v.source_id == source || !v.personal);
         let Some(version) = versions.iter().max_by_key(|v| v.catchup_days) else { return Ok(()) };
         let Some(origin) = self.store.read().origin(version.id)? else { return Ok(()) };
         let Some(login) = origin.login else { return Ok(()) };
         let programmes = Client::new(login)?.programmes(&origin.remote_id, &guide).await?;
-        self.store.write(move |store| store.set_past(&guide, &programmes)).await
+        self.store.write(move |store| store.set_past(&guide, source, &programmes)).await
     }
 }
 
-async fn refresh(store: &Shared, source: &str) -> Result<()> {
-    let (login, market) = store.read().login(source)?.context("this source cannot be refreshed")?;
+async fn refresh(store: &Shared, source: i64) -> Result<()> {
+    let login = store.read().login(source)?.context("this source cannot be refreshed")?;
     let client = Client::new(login)?;
     let entries = client.catalogue().await?;
-    let name = source.to_owned();
-    store.write(move |store| store.import(&name, market.as_deref(), &entries, false)).await?;
+    store.write(move |store| store.import_into(source, &entries, false)).await?;
 
     let mut file = tempfile::tempfile()?;
     client.guide(&mut file).await?;
@@ -234,6 +236,5 @@ async fn refresh(store: &Shared, source: &str) -> Result<()> {
         xmltv::read(BufReader::new(file), &wanted, now() - 24 * HOUR)
     };
     let programmes = tokio::task::spawn_blocking(read).await??;
-    let name = source.to_owned();
-    store.write(move |store| store.set_guide(&name, &programmes)).await
+    store.write(move |store| store.set_guide(source, &programmes)).await
 }

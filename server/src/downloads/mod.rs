@@ -106,7 +106,7 @@ fn key(source: i64, kind: Kind, remote_id: &str) -> String {
 
 /// What the rows below are read from: only what its person may still use.
 const ALLOWED: &str = "download d JOIN source s ON s.id = d.source_id JOIN profile p ON p.id = d.profile_id
-    AND (s.account_id IS NULL OR s.account_id = p.account_id)";
+    JOIN access a ON a.source_id = s.id AND a.account_id = p.account_id";
 
 /// A download, with the name of its file.
 fn download(r: &Row) -> rusqlite::Result<(Download, String)> {
@@ -158,7 +158,8 @@ impl Store {
                     .prepare_cached(
                         "SELECT s.id, e.kind, e.remote_id, e.data ->> 'extension' FROM entry e
                          JOIN source s ON s.id = e.source_id
-                         WHERE e.id = ?1 AND s.login IS NOT NULL AND (s.account_id IS NULL OR s.account_id = ?2)",
+                         WHERE e.id = ?1 AND s.login IS NOT NULL
+                             AND EXISTS (SELECT 1 FROM access WHERE source_id = s.id AND account_id = ?2)",
                     )?
                     .query_row([v.id, viewer.account], |r| {
                         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get(3)?))
@@ -262,28 +263,16 @@ impl Store {
     /// The files that devices wait for, those asked for first at the front.
     fn files_wanted(&self) -> Result<Vec<Wanted>> {
         let mut stmt = self.db.prepare_cached(&format!(
-            "SELECT d.*, s.name AS source, s.streams, s.login FROM {ALLOWED}
+            "SELECT d.*, d.kind AS file_kind, s.name AS source, s.account_id AS owner, s.streams, s.login FROM {ALLOWED}
              WHERE NOT d.received AND d.seen > ?1 AND s.login IS NOT NULL ORDER BY d.added, d.season, d.number"
         ))?;
-        let rows = stmt.query_map([now() - WAITS_FOR], |r| {
-            let kind = kind_of(&r.get::<_, String>("kind")?);
-            let origin = Origin {
-                source: r.get("source")?,
-                streams: r.get("streams")?,
-                login: None,
-                kind,
-                remote_id: r.get("remote_id")?,
-                extension: r.get("extension")?,
-            };
-            let key = key(r.get("source_id")?, kind, &origin.remote_id);
-            Ok((Wanted { key, version: r.get("entry_id")?, origin }, r.get("login")?))
-        })?;
+        let mut rows = stmt.query([now() - WAITS_FOR])?;
         let mut all: Vec<Wanted> = Vec::new();
-        for row in rows {
-            let (mut wanted, login) = row?;
-            if !all.iter().any(|other| other.key == wanted.key) {
-                wanted.origin.login = self.read_login(&wanted.origin.source, login)?;
-                all.push(wanted);
+        while let Some(r) = rows.next()? {
+            let kind = kind_of(&r.get::<_, String>("kind")?);
+            let key = key(r.get("source_id")?, kind, &r.get::<_, String>("remote_id")?);
+            if !all.iter().any(|other| other.key == key) {
+                all.push(Wanted { key, version: r.get("entry_id")?, origin: self.origin_of(r)? });
             }
         }
         Ok(all)
@@ -293,24 +282,26 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::{AccountKind, Hashed};
     use crate::catalogue::rules::Rules;
     use crate::sources::NewSource;
 
     #[test]
     fn a_device_that_was_away_for_long_finds_its_downloads() -> Result<()> {
         let mut store = Store::temporary(Rules::default())?;
-        store.save_source(&NewSource {
+        let new = NewSource {
             name: "first".into(),
             url: "http://127.0.0.1:1".into(),
             username: "someone".into(),
             password: "not a secret".into(),
             market: None,
             streams: 1,
-            account: None,
-        })?;
+            accounts: None,
+        };
+        store.save_source(None, None, &new)?;
+        store.add_account("Ana", &Hashed::nobody(), AccountKind::Admin)?;
         store.db.execute_batch(
-            "INSERT INTO account (id, name, key, password, kind) VALUES (1, 'Ana', 'ana', '', 'admin');
-             INSERT INTO profile (id, account_id, name, colour, language, market, child, original)
+            "INSERT INTO profile (id, account_id, name, colour, language, market, child, original)
              VALUES (1, 1, 'Ana', 0, 'fr', 'fr', 0, 0);",
         )?;
         store.db.execute(

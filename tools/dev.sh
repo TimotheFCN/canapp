@@ -20,5 +20,5 @@ if [ ! -e "$db" ]; then
     cargo run -q -p canapp -- --db "$db" add-source
 fi
 
-cargo run -q -p canapp -- --db "$db" serve &
+cargo run -q -p canapp -- --db "$db" serve --local-sources &
 pnpm --filter @canapp/web dev

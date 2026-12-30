@@ -20,6 +20,7 @@ export function Home() {
   const t = useI18n()
   const { account, profile } = useSession()
   const home = useQuery(queries.home(profile.id))
+  const mayAdd = account.kind === 'admin' || account.may_add_sources
   if (home.isError)
     return (
       <div className="page">
@@ -49,9 +50,9 @@ export function Home() {
     return (
       <div className="page">
         <Message icon={<Sofa />} title={t.emptyHome}>
-          {!profile.child && <p className="quiet">{account.kind === 'admin' ? t.emptyHomeHint : t.emptyHomeOthers}</p>}
-          {account.kind === 'admin' && (
-            <Link to="/admin" className="button main">
+          {!profile.child && <p className="quiet">{mayAdd ? t.emptyHomeHint : t.emptyHomeOthers}</p>}
+          {!profile.child && mayAdd && (
+            <Link to={account.kind === 'admin' ? '/admin' : '/settings'} className="button main">
               {t.addSubscription}
             </Link>
           )}

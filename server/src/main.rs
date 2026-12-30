@@ -86,6 +86,10 @@ enum Command {
         /// Folder of the built web app.
         #[arg(long, env = "CANAPP_PAGES")]
         pages: Option<PathBuf>,
+        /// Accept addresses of this network in the subscriptions that people add for
+        /// themselves. Otherwise, only the administrator can use them.
+        #[arg(long, env = "CANAPP_LOCAL_SOURCES")]
+        local_sources: bool,
         /// Address of the metadata service.
         #[arg(long, env = "CANAPP_METADATA", default_value = tmdb::ADDRESS, hide = true)]
         metadata: String,
@@ -135,7 +139,7 @@ async fn main() -> Result<()> {
     let started = Instant::now();
     match cli.command {
         Command::ImportXtream { name, url, username, password, market, allow_drop } => {
-            let entries = Client::new(Login { url, username, password })?.catalogue().await?;
+            let entries = Client::new(Login { url, username, password, public: false })?.catalogue().await?;
             println!("received {} entries in {:.1?}", entries.len(), started.elapsed());
             store.import(&name, market.as_deref(), &entries, allow_drop)?;
         }
@@ -150,15 +154,23 @@ async fn main() -> Result<()> {
                 let input = std::io::BufReader::new(std::fs::File::open(&file)?);
                 canapp::sources::xmltv::read(input, &store.guides()?, canapp::store::now() - 86400)?
             };
-            store.set_guide(&name, &programmes)?;
+            let source = store.source_named(&name)?.with_context(|| format!("no source named {name}"))?;
+            store.set_guide(source, &programmes)?;
         }
         Command::Report => {}
-        Command::RemoveSource { name } => store.remove_source(&name)?,
+        Command::RemoveSource { name } => {
+            let source = store.source_named(&name)?.with_context(|| format!("no source named {name}"))?;
+            store.remove_source(None, source)?;
+        }
         Command::AddSource => {
-            let source: NewSource = serde_json::from_reader(std::io::stdin()).context("reading the source")?;
+            let mut source: NewSource = serde_json::from_reader(std::io::stdin()).context("reading the source")?;
             // Refused here rather than at the next start.
-            Client::new(Login { url: source.url.clone(), username: String::new(), password: String::new() })?;
-            store.save_source(&source)?;
+            let login = source.login().context("the address, the username or the password is missing")?;
+            anyhow::ensure!(login.is_allowed(), "this is not an address: {}", source.url);
+            let known = store.sources(None)?.into_iter().find(|s| s.name == source.name.trim());
+            // Another login does not change who may use it.
+            source.accounts = source.accounts.or(known.as_ref().and_then(|s| s.accounts.clone()));
+            store.save_source(None, known.map(|s| s.id), &source)?;
             println!("added {}", source.name);
             return Ok(());
         }
@@ -176,7 +188,10 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Command::Api => unreachable!("handled before opening the catalogue"),
-        Command::Serve { listen, pages, metadata } => {
+        Command::Serve { listen, pages, local_sources, metadata } => {
+            if local_sources {
+                store.allow_local_sources();
+            }
             let listener = tokio::net::TcpListener::bind(listen).await?;
             println!("listening on http://{}", listener.local_addr()?);
             let app = App::new(Catalogue::new(store)?, &metadata).await?;

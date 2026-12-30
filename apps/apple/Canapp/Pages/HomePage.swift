@@ -71,7 +71,8 @@ struct HomePage: View {
 
     private var hint: String? {
         if session.profile.child { return nil }
-        return session.account.kind == .admin ? t(.emptyHomeHint) : t(.emptyHomeOthers)
+        let mayAdd = session.account.kind == .admin || session.account.mayAddSources
+        return mayAdd ? t(.emptyHomeHint) : t(.emptyHomeOthers)
     }
 }
 

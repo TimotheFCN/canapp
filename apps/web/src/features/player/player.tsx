@@ -695,13 +695,18 @@ function useAwake() {
 }
 
 function Sorry({ trouble, t, retry, toLive }: { trouble: Trouble; t: I18n; retry: () => void; toLive?: () => void }) {
+  const { account } = useSession()
+  const mayAdd = account.kind === 'admin' || account.may_add_sources
+  // Nobody of this account: who else is watching stays unsaid.
   const people = trouble.reason === 'busy' ? new Intl.ListFormat(t.language).format(trouble.watching) : ''
   const [icon, title, hint] = (
     {
-      busy: [<MonitorPlay key="" />, t.busy, t.busyBy(people)],
+      busy: people
+        ? [<MonitorPlay key="" />, t.busy, t.busyBy(people)]
+        : [<MonitorPlay key="" />, t.allBusy, t.unreachableHint],
       unreachable: [<TriangleAlert key="" />, t.unreachable, t.unreachableHint],
       unsupported: [<TriangleAlert key="" />, t.unsupported, t.unsupportedHint],
-      'not-playable': [<TriangleAlert key="" />, t.notPlayable, t.notPlayableHint],
+      'not-playable': [<TriangleAlert key="" />, t.notPlayable, mayAdd ? t.notPlayableHint : undefined],
       'no-replay': [<TriangleAlert key="" />, t.noReplay],
       replaced: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
       wrong: [<TriangleAlert key="" />, t.wrong, t.wrongHint],
@@ -719,8 +724,8 @@ function Sorry({ trouble, t, retry, toLive }: { trouble: Trouble; t: I18n; retry
           </button>
         )}
         {trouble.reason === 'not-playable' ? (
-          <Link to="/settings" className="button main">
-            {t.addSubscription}
+          <Link to={!mayAdd ? '/' : account.kind === 'admin' ? '/admin' : '/settings'} className="button main">
+            {mayAdd ? t.addSubscription : t.toHome}
           </Link>
         ) : (
           <button className={`button ${toLive ? 'clear' : 'main'}`} onClick={retry}>

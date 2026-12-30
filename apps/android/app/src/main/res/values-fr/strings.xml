@@ -27,7 +27,7 @@
     <string name="see_all">Tout voir</string>
     <string name="empty_home">Aucun contenu pour le moment</string>
     <string name="empty_home_hint">Ajoutez votre abonnement TV dans l’application web.</string>
-    <string name="empty_home_others">L’administrateur n’a pas encore ajouté d’abonnement TV.</string>
+    <string name="empty_home_others">Aucun abonnement TV n’est associé à votre compte.</string>
     <string name="all">Tout</string>
     <string name="genre">Genre</string>
     <string name="sort_by">Trier par</string>
@@ -107,6 +107,7 @@
     <string name="is_live">En direct</string>
     <string name="to_live">Retour au direct</string>
     <string name="busy">Tous vos écrans sont utilisés</string>
+    <string name="all_busy">Tous les écrans sont utilisés</string>
     <string name="busy_by">Utilisés par %s. Arrêtez la lecture sur un autre écran pour continuer.</string>
     <string name="unreachable">Indisponible pour le moment</string>
     <string name="unreachable_hint">Réessayez dans quelques instants.</string>

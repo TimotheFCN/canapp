@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/api/accounts": {
@@ -110,6 +110,37 @@
           "204": {},
           "404": {},
           "422": {}
+        }
+      }
+    },
+    "/api/accounts/{id}/rights": {
+      "put": {
+        "summary": "Changes what an account may do.",
+        "operationId": "set_rights",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rights"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {}
         }
       }
     },
@@ -1334,7 +1365,7 @@
         }
       },
       "post": {
-        "summary": "Adds a source or changes its login, and starts reading it.",
+        "summary": "Adds a source, and starts reading it.",
         "operationId": "add_source",
         "requestBody": {
           "content": {
@@ -1347,43 +1378,94 @@
           "required": true
         },
         "responses": {
-          "202": {}
+          "202": {},
+          "403": {},
+          "404": {
+            "description": "This account may not add any"
+          },
+          "409": {
+            "description": "Another one has this name"
+          },
+          "422": {
+            "description": "No name, no login, or an address that is not allowed"
+          }
         }
       }
     },
-    "/api/sources/{name}": {
+    "/api/sources/{id}": {
+      "put": {
+        "summary": "Changes a source. With another login, it is read again.",
+        "operationId": "change_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "Another one has this name"
+          },
+          "422": {
+            "description": "No name, a part of a login, or an address that is not allowed"
+          }
+        }
+      },
       "delete": {
         "operationId": "remove_source",
         "parameters": [
           {
-            "name": "name",
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "403": {},
+          "404": {}
         }
       }
     },
-    "/api/sources/{name}/refresh": {
+    "/api/sources/{id}/refresh": {
       "post": {
         "operationId": "refresh_source",
         "parameters": [
           {
-            "name": "name",
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
         "responses": {
-          "202": {}
+          "202": {},
+          "404": {}
         }
       }
     },
@@ -1477,7 +1559,8 @@
         "required": [
           "id",
           "name",
-          "kind"
+          "kind",
+          "may_add_sources"
         ],
         "properties": {
           "id": {
@@ -1486,6 +1569,10 @@
           },
           "kind": {
             "$ref": "#/components/schemas/AccountKind"
+          },
+          "may_add_sources": {
+            "type": "boolean",
+            "description": "Whether it may add sources of its own."
           },
           "name": {
             "type": "string",
@@ -1501,25 +1588,37 @@
           {
             "type": "object",
             "required": [
-              "people",
-              "devices"
+              "profiles",
+              "devices",
+              "sources"
             ],
             "properties": {
               "devices": {
                 "type": "integer",
                 "minimum": 0
               },
-              "people": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of its profiles."
+              "profiles": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "screens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "See `Rights`.",
+                "minimum": 0
+              },
+              "sources": {
+                "type": "integer",
+                "description": "How many sources it added.",
+                "minimum": 0
               }
             }
           }
         ],
-        "description": "An account, for the administrator."
+        "description": "An account, for the administrator. The names of its people stay in it."
       },
       "AccountKind": {
         "type": "string",
@@ -2123,19 +2222,19 @@
         "type": "object",
         "required": [
           "name",
-          "url",
-          "username",
-          "password",
           "streams"
         ],
         "properties": {
-          "account": {
+          "accounts": {
             "type": [
-              "integer",
+              "array",
               "null"
             ],
-            "format": "int64",
-            "description": "The only account that may use it; everyone if there is none."
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The accounts that may use it; everyone if there is none. Only the\nadministrator chooses: what others add is for their account."
           },
           "market": {
             "type": [
@@ -2157,7 +2256,8 @@
             "minimum": 0
           },
           "url": {
-            "type": "string"
+            "type": "string",
+            "description": "The login. To change something else, all three can be left out."
           },
           "username": {
             "type": "string"
@@ -2546,7 +2646,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Every stream the sources allow is in use.",
+            "description": "Every stream the sources allow is in use, or every screen the account has.\n`watching` are the people of the same account who use some: nothing is\nsaid of the others, so there can be none.",
             "required": [
               "watching",
               "reason"
@@ -2783,6 +2883,28 @@
           }
         }
       },
+      "Rights": {
+        "type": "object",
+        "description": "What the administrator allows an account.",
+        "required": [
+          "may_add_sources"
+        ],
+        "properties": {
+          "may_add_sources": {
+            "type": "boolean",
+            "description": "Its own sources. Those it has already stay."
+          },
+          "screens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many screens it may use at once with the sources of the\nadministrator; as many as they allow if there is none.",
+            "minimum": 0
+          }
+        }
+      },
       "Row": {
         "type": "object",
         "required": [
@@ -2881,25 +3003,33 @@
         "type": "object",
         "description": "Never contains the login.",
         "required": [
+          "id",
           "name",
           "streams",
           "playable",
           "refreshing"
         ],
         "properties": {
-          "account": {
+          "accounts": {
             "type": [
-              "integer",
+              "array",
               "null"
             ],
-            "format": "int64",
-            "description": "The only account that may use it; everyone if there is none."
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The accounts that may use it; everyone if there is none."
           },
           "error": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
           },
           "market": {
             "type": [
@@ -3228,7 +3358,7 @@
           },
           "personal": {
             "type": "boolean",
-            "description": "From a source that is only for this account."
+            "description": "From a source that this account added."
           },
           "quality": {
             "oneOf": [

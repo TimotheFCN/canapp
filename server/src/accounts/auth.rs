@@ -3,8 +3,9 @@
 //! nobody has to type a password on a television. The password is asked again
 //! before changing what matters.
 
-use crate::accounts::{Account, AccountCard, AccountKind, Hashed};
+use crate::accounts::{Account, AccountCard, AccountKind, Hashed, Rights};
 use crate::catalogue::Shared;
+use crate::catalogue::text::key;
 use crate::store::{Store, now};
 use anyhow::Result;
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -27,6 +28,8 @@ const CODE_LASTS: Duration = Duration::from_secs(10 * 60);
 const CODES_AT_ONCE: usize = 20;
 /// Wrong passwords before each new try has to wait.
 const FREE_TRIES: u32 = 5;
+/// Wrong passwords stop counting after so long.
+const FORGOTTEN_AFTER: Duration = Duration::from_secs(3600);
 const SEEN_EVERY: i64 = 3600;
 /// A profile with a PIN closes after so long without a request.
 const OPEN_FOR: Duration = Duration::from_secs(3600);
@@ -136,11 +139,11 @@ struct Waiting {
 }
 
 /// What someone tries to guess.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Lock {
-    Account(i64),
-    /// Names that do not exist, together.
-    Nobody,
+    /// By the name that was typed. One that does not exist closes too: otherwise
+    /// it would tell who has an account here.
+    Account(String),
     Pin(i64),
 }
 
@@ -256,12 +259,13 @@ impl Door {
     /// Compares a password or a PIN with the right one.
     async fn check(&self, lock: Lock, hash: Hashed, password: String) -> Result<Option<Refused>> {
         let mut all = self.tries.lock().await;
-        let tries = all.entry(lock).or_insert_with(|| Tries { failures: 0, not_before: Instant::now() });
+        all.retain(|_, tries| tries.not_before.elapsed() < FORGOTTEN_AFTER);
+        let tries = all.entry(lock.clone()).or_insert_with(|| Tries { failures: 0, not_before: Instant::now() });
         let wait = tries.not_before.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             return Ok(Some(Refused::TooManyTries(wait.as_secs() + 1)));
         }
-        if hash.is(password).await? && lock != Lock::Nobody {
+        if hash.is(password).await? {
             all.remove(&lock);
             return Ok(None);
         }
@@ -284,8 +288,7 @@ impl Door {
         } else {
             let found = self.store.read().account_named(&who.name)?;
             let (account, hash) = found.map_or((None, Hashed::nobody()), |(a, hash)| (Some(a.id), hash));
-            let lock = account.map_or(Lock::Nobody, Lock::Account);
-            match (self.check(lock, hash, who.password).await?, account) {
+            match (self.check(Lock::Account(key(&who.name)), hash, who.password).await?, account) {
                 (None, Some(account)) => account,
                 (refused, _) => return Ok(Entrance::Refused(refused.unwrap_or(Refused::WrongPassword))),
             }
@@ -300,7 +303,7 @@ impl Door {
     /// Allows changes for a while.
     pub async fn trust(&self, visitor: &Visitor, password: String) -> Result<Option<Refused>> {
         let hash = self.store.read().password_of(visitor.account.id)?.unwrap_or_else(Hashed::nobody);
-        let refused = self.check(Lock::Account(visitor.account.id), hash, password).await?;
+        let refused = self.check(Lock::Account(key(&visitor.account.name)), hash, password).await?;
         if refused.is_none() {
             let mut inside = self.inside.lock().unwrap();
             for known in inside.devices.values_mut().filter(|k| k.device.id == visitor.device) {
@@ -411,14 +414,12 @@ impl Door {
     }
 
     pub fn accounts(&self) -> Result<Vec<AccountCard>> {
-        let store = self.store.read();
-        let card = |account: Account| {
-            let people = store.profiles(account.id)?.into_iter().map(|p| p.profile.name).collect();
-            let inside = self.inside.lock().unwrap();
-            let devices = inside.devices.values().filter(|k| k.account == account.id).count();
-            Ok(AccountCard { account, people, devices })
-        };
-        store.accounts()?.into_iter().map(card).collect()
+        let mut cards = self.store.read().account_cards()?;
+        let inside = self.inside.lock().unwrap();
+        for card in &mut cards {
+            card.devices = inside.devices.values().filter(|k| k.account == card.account.id).count();
+        }
+        Ok(cards)
     }
 
     /// Nothing if the name is taken or empty.
@@ -428,6 +429,15 @@ impl Door {
             self.inside.lock().unwrap().accounts.insert(account.id, account.clone());
         }
         Ok(added)
+    }
+
+    /// False if there is no such account, or if it is the administrator's.
+    pub async fn set_rights(&self, id: i64, rights: Rights) -> Result<bool> {
+        let set = self.store.write(move |store| store.set_rights(id, rights)).await?;
+        if set && let Some(account) = self.inside.lock().unwrap().accounts.get_mut(&id) {
+            account.may_add_sources = rights.may_add_sources;
+        }
+        Ok(set)
     }
 
     pub async fn share_account(&self, id: i64) -> Result<bool> {

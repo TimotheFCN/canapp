@@ -3,28 +3,28 @@ import {
   ExternalLink,
   Images,
   KeyRound,
+  MonitorPlay,
   MonitorSmartphone,
   Pencil,
   Plus,
-  RefreshCw,
   Trash2,
   Tv,
   UserRound,
   UserRoundCog,
   UsersRound,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { type AccountCard, api, guarded, need, type NewSource, queries, queryClient, type Source } from '../api'
+import { useState, type FormEvent } from 'react'
+import { type AccountCard, api, guarded, queries, queryClient, type Rights } from '../api'
 import { useSession } from '../app/session'
 import { BackButton } from '../components/back-button'
-import { Choices } from '../components/choices'
 import { Failed } from '../components/message'
 import { PasswordField } from '../components/password-field'
-import { Group, Line } from '../components/settings-list'
-import { Confirm, Options, PickField, Sheet } from '../components/sheet'
+import { Group, Line, SwitchLine } from '../components/settings-list'
+import { Confirm, Menu, Options, PickField, Sheet } from '../components/sheet'
 import { ConnectDevice } from '../features/account/connect-device'
 import { NewPassword } from '../features/account/password'
 import { languageChoices } from '../features/profiles/profile-form'
+import { Subscriptions, useNewContent } from '../features/subscriptions/subscriptions'
 import { type I18n, useI18n } from '../i18n'
 import { NotFound } from './not-found'
 
@@ -36,79 +36,31 @@ export function Administration() {
 function Space() {
   const t = useI18n()
   const { profile } = useSession()
-  const sources = useQuery(queries.sources())
   const accounts = useQuery(queries.accounts())
   const metadata = useQuery(queries.metadata())
-  const [managed, setManaged] = useState<Source | 'metadata'>()
-  const [doing, setDoing] = useState<'add' | 'connect' | 'remove'>()
-  const finish = () => {
-    setManaged(undefined)
-    setDoing(undefined)
-  }
-
-  // New channels, films and posters appear as soon as they are there.
-  const reading = (sources.data?.some((s) => s.refreshing) ?? false) || (metadata.data?.left ?? 0) > 0
-  const before = useRef(reading)
-  useEffect(() => {
-    if (before.current && !reading)
-      void queryClient.invalidateQueries({
-        predicate: (q) => q.queryKey[0] !== 'sources' && q.queryKey[0] !== 'metadata',
-      })
-    before.current = reading
-  }, [reading])
-
-  const again = () => queryClient.invalidateQueries({ queryKey: ['sources'] })
-  const refresh = async (name: string) => {
-    finish()
-    await need(api.POST('/api/sources/{name}/refresh', { params: { path: { name } } }))
-    await again()
-  }
+  const [doing, setDoing] = useState<'manage' | 'connect' | 'remove'>()
+  const finish = () => setDoing(undefined)
+  useNewContent((metadata.data?.left ?? 0) > 0)
   const remove = async () => {
-    const answer = await guarded(async () =>
-      managed === 'metadata'
-        ? api.DELETE('/api/metadata')
-        : api.DELETE('/api/sources/{name}', { params: { path: { name: managed!.name } } }),
-    )
+    const answer = await guarded(() => api.DELETE('/api/metadata'))
     if (!answer) return
     if (!answer.response.ok) throw new Error(`${answer.response.status}`)
     finish()
     await queryClient.invalidateQueries()
   }
-  const name = managed === 'metadata' ? 'TMDB' : managed?.name
 
   return (
     <div className="page settings">
       <BackButton to="/settings" />
       <h1>{t.administration}</h1>
-      {sources.isError ? (
-        <Failed retry={() => void sources.refetch()} />
-      ) : (
-        <Group title={t.subscriptions}>
-          {sources.data?.map((s) => (
-            <Line
-              key={s.name}
-              icon={s.refreshing ? <RefreshCw className="turning" /> : <Tv />}
-              name={s.name}
-              act={() => setManaged(s)}
-              more={[
-                s.refreshing ? t.reading : !s.playable ? t.fileOnly : s.refreshed ? t.upToDate(t.ago(s.refreshed)) : '',
-                s.account != null && t.onlyFor(accounts.data?.find((a) => a.id === s.account)?.name ?? ''),
-              ]
-                .filter(Boolean)
-                .join('. ')}
-              alert={s.error && !s.refreshing && t.failed}
-            />
-          ))}
-          <Line icon={<Plus />} name={t.addSubscription} act={() => setDoing('add')} />
-        </Group>
-      )}
+      <Subscriptions accounts={accounts.data ?? []} />
       {metadata.data && (
         <Group title={t.descriptions} hint={metadata.data.language ? undefined : t.descriptionsHint}>
           {metadata.data.language ? (
             <Line
               icon={<Images />}
               name="TMDB"
-              act={() => setManaged('metadata')}
+              act={() => setDoing('manage')}
               alert={metadata.data.failing && t.descriptionsFailing}
               more={
                 !metadata.data.failing &&
@@ -121,13 +73,10 @@ function Space() {
         </Group>
       )}
       <Accounts />
-      {managed && !doing && (
-        <Sheet title={name!} close={finish}>
+      {doing === 'manage' && (
+        <Sheet title="TMDB" close={finish}>
           <ul className="lines">
-            {managed === 'metadata' && <Line icon={<Pencil />} name={t.change} act={() => setDoing('connect')} />}
-            {managed !== 'metadata' && managed.playable && !managed.refreshing && (
-              <Line icon={<RefreshCw />} name={t.refresh} act={() => void refresh(managed.name)} />
-            )}
+            <Line icon={<Pencil />} name={t.change} act={() => setDoing('connect')} />
             <Line icon={<Trash2 />} name={t.remove} danger act={() => setDoing('remove')} />
           </ul>
         </Sheet>
@@ -144,22 +93,10 @@ function Space() {
           />
         </Sheet>
       )}
-      {doing === 'add' && (
-        <Sheet title={t.addSubscription} close={finish}>
-          <SourceForm
-            market={profile.market}
-            accounts={accounts.data ?? []}
-            done={() => {
-              finish()
-              void again()
-            }}
-          />
-        </Sheet>
-      )}
       {doing === 'remove' && (
         <Confirm
-          title={`${t.remove} ${name}`}
-          hint={managed === 'metadata' ? t.removeDescriptionsSure : t.removeSubscriptionSure}
+          title={`${t.remove} TMDB`}
+          hint={t.removeDescriptionsSure}
           button={t.remove}
           yes={remove}
           close={finish}
@@ -169,26 +106,38 @@ function Space() {
   )
 }
 
-/** "Shared: Ana, Bo". */
+/** "Shared, 3 profiles, 2 devices". */
 function describe(t: I18n, a: AccountCard): string {
-  const kind = { admin: t.administrator, personal: t.personalAccount, shared: t.sharedAccount }[a.kind]
-  const people = a.kind === 'shared' && a.people.length > 0 ? ` (${a.people.join(', ')})` : ''
-  return `${kind}${people}, ${t.deviceCount(a.devices)}`
+  return [
+    { admin: t.administrator, personal: t.personalAccount, shared: t.sharedAccount }[a.kind],
+    a.kind === 'shared' && t.profileCount(a.profiles),
+    t.deviceCount(a.devices),
+    a.kind !== 'admin' && a.sources > 0 && t.ownSubscriptionCount(a.sources),
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
 function Accounts() {
   const t = useI18n()
   const accounts = useQuery(queries.accounts())
   const [adding, setAdding] = useState(false)
-  const [managed, setManaged] = useState<AccountCard>()
+  const [id, setId] = useState(0)
+  const managed = accounts.data?.find((a) => a.id === id)
   const [doing, setDoing] = useState<'connect' | 'password' | 'remove'>()
+  const [counting, setCounting] = useState<HTMLElement>()
   const again = () => queryClient.invalidateQueries({ queryKey: ['accounts'] })
   const finish = () => {
     setDoing(undefined)
-    setManaged(undefined)
+    setId(0)
     void again()
   }
-  const id = managed?.id ?? 0
+  const allow = async (change: Partial<Rights>) => {
+    const { may_add_sources, screens } = managed!
+    const body = { may_add_sources, screens, ...change }
+    await guarded(() => api.PUT('/api/accounts/{id}/rights', { params: { path: { id } }, body })).catch(() => undefined)
+    await again()
+  }
   const share = async () => {
     const answer = await guarded(() => api.POST('/api/accounts/{id}/share', { params: { path: { id } } }))
     if (answer) finish()
@@ -211,7 +160,7 @@ function Accounts() {
               icon={KINDS[a.kind]}
               name={a.name}
               more={describe(t, a)}
-              act={a.kind === 'admin' ? undefined : () => setManaged(a)}
+              act={a.kind === 'admin' ? undefined : () => setId(a.id)}
             />
           ))}
           <Line icon={<Plus />} name={t.addAccount} act={() => setAdding(true)} />
@@ -228,14 +177,36 @@ function Accounts() {
         </Sheet>
       )}
       {managed && !doing && (
-        <Sheet title={managed.name} close={() => setManaged(undefined)}>
+        <Sheet title={managed.name} close={() => setId(0)}>
           <ul className="lines">
             <Line icon={<MonitorSmartphone />} name={t.connectDevice} act={() => setDoing('connect')} />
             {managed.kind === 'personal' && <Line icon={<UsersRound />} name={t.letShare} act={() => void share()} />}
+            <SwitchLine
+              icon={<Tv />}
+              name={t.mayAddSubscriptions}
+              on={managed.may_add_sources}
+              change={(may_add_sources) => void allow({ may_add_sources })}
+            />
+            <Line
+              icon={<MonitorPlay />}
+              name={t.screens}
+              value={managed.screens ? String(managed.screens) : t.noLimit}
+              act={setCounting}
+            />
             <Line icon={<KeyRound />} name={t.resetPassword} act={() => setDoing('password')} />
             <Line icon={<Trash2 />} name={t.removeAccount} danger act={() => setDoing('remove')} />
           </ul>
         </Sheet>
+      )}
+      {managed && counting && (
+        <Menu
+          title={t.screens}
+          from={counting}
+          close={() => setCounting(undefined)}
+          of={[{ id: 0, text: t.noLimit }, ...[1, 2, 3, 4, 5, 6].map((id) => ({ id, text: String(id) }))]}
+          chosen={managed.screens ?? 0}
+          choose={(screens) => void allow({ screens: screens || null })}
+        />
       )}
       {managed && doing === 'connect' && <ConnectDevice account={managed} close={finish} />}
       {managed && doing === 'password' && (
@@ -318,81 +289,6 @@ function AccountForm({ done }: { done: () => void }) {
         <button className="button main" disabled={asking}>
           {t.addAccount}
         </button>
-      </div>
-    </form>
-  )
-}
-
-function SourceForm({ market, accounts, done }: { market: string; accounts: AccountCard[]; done: () => void }) {
-  const t = useI18n()
-  const [value, setValue] = useState<NewSource>({ name: '', url: '', username: '', password: '', market, streams: 1 })
-  const [failed, setFailed] = useState(false)
-  const change = (c: Partial<NewSource>) => setValue((old) => ({ ...old, ...c }))
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
-    setFailed(false)
-    const url = /^https?:\/\//.test(value.url.trim()) ? value.url.trim() : `http://${value.url.trim()}`
-    const answer = await guarded(() => api.POST('/api/sources', { body: { ...value, url } })).catch(
-      () => 'failed' as const,
-    )
-    if (answer === 'failed' || (answer && !answer.response.ok)) setFailed(true)
-    else if (answer) done()
-  }
-  const text = (key: 'name' | 'url' | 'username' | 'password', label: string, hint?: string) => (
-    <div className="field">
-      <label htmlFor={`source-${key}`}>{label}</label>
-      <input
-        id={`source-${key}`}
-        className="input"
-        required
-        type={key === 'password' ? 'password' : 'text'}
-        inputMode={key === 'url' ? 'url' : undefined}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        value={value[key]}
-        onChange={(e) => change({ [key]: e.target.value })}
-      />
-      {hint && <span className="hint">{hint}</span>}
-    </div>
-  )
-  return (
-    <form className="form" onSubmit={(e) => void save(e)}>
-      <p className="quiet">{t.addSubscriptionHint}</p>
-      {text('name', t.subscriptionName)}
-      {text('url', t.address)}
-      <div className="two">
-        {text('username', t.username)}
-        {text('password', t.password)}
-      </div>
-      <div className="field">
-        <span className="label" aria-hidden="true">
-          {t.screens}
-        </span>
-        <Choices
-          className="switch numbers"
-          of={['1', '2', '3', '4', '5', '6'].map((id) => ({ id, text: id }))}
-          value={String(value.streams)}
-          choose={(n) => change({ streams: Number(n) })}
-          label={t.screens}
-        />
-        <span className="hint">{t.screensHint}</span>
-      </div>
-      {accounts.length > 1 && (
-        <PickField
-          label={t.availableTo}
-          of={[{ id: '', text: t.everyone }, ...accounts.map((a) => ({ id: String(a.id), text: a.name }))]}
-          value={String(value.account ?? '')}
-          choose={(id) => change({ account: Number(id) || null })}
-        />
-      )}
-      {failed && (
-        <p role="alert" className="alert">
-          {t.wrong}. {t.wrongHint}
-        </p>
-      )}
-      <div className="sheet-end">
-        <button className="button main">{t.addSubscription}</button>
       </div>
     </form>
   )

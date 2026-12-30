@@ -28,7 +28,7 @@
     <string name="see_all">See all</string>
     <string name="empty_home">Nothing to watch yet</string>
     <string name="empty_home_hint">Add your TV subscription in the web app.</string>
-    <string name="empty_home_others">The administrator hasn’t added a TV subscription yet.</string>
+    <string name="empty_home_others">No TV subscription is linked to your account yet.</string>
     <string name="all">All</string>
     <string name="genre">Genre</string>
     <string name="sort_by">Sort by</string>
@@ -108,6 +108,7 @@
     <string name="is_live">Live</string>
     <string name="to_live">Back to live</string>
     <string name="busy">All your screens are in use</string>
+    <string name="all_busy">All screens are in use</string>
     <string name="busy_by">In use by %s. Stop watching on another screen to continue.</string>
     <string name="unreachable">Currently unavailable</string>
     <string name="unreachable_hint">Try again in a few moments.</string>

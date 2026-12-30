@@ -41,12 +41,12 @@ async fn house() -> House {
         password: PASSWORD.into(),
         market: None,
         streams: 1,
-        account: None,
+        accounts: None,
     };
-    store.save_source(&source).unwrap();
+    store.save_source(None, None, &source).unwrap();
     let store = Catalogue::new(store).unwrap();
     let app = App::new(store.clone(), "http://127.0.0.1:1").await.unwrap();
-    app.refresher().refresh("first").await;
+    app.refresher().refresh(1).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router(app, None)).await });
@@ -235,7 +235,7 @@ async fn downloads_leave_with_their_source() {
     let kept = house.kept(&[]).await;
     assert!(kept[0]["size"].as_u64().unwrap() > 0);
     assert_eq!(kept[0]["id"], download["id"]);
-    house.http.delete(format!("{}/api/sources/first", house.address)).send().await.unwrap();
+    house.http.delete(format!("{}/api/sources/1", house.address)).send().await.unwrap();
     assert!(house.kept(&[]).await.is_empty());
 }
 

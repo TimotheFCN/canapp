@@ -4,10 +4,13 @@ How the server opens streams without exceeding what a subscription allows, choos
 
 ## Slots
 
-A slot is permission to hold one connection open on one source.
+A slot is permission to hold one connection open on one subscription.
 
-- The administrator says how many screens a subscription allows; without that, it is
-  one. The server never opens more.
+- Who adds a subscription says how many screens it allows; without that, it is
+  one. The server never opens more. The same login added twice, even by two accounts, is
+  one subscription.
+- The administrator can also limit the screens of an account, all its people together, on the
+  server's subscriptions. Its own are not counted, and are used when that limit is reached.
 - A slot is reserved before connecting, in one atomic step, so two requests
   cannot take the last one.
 - A slot belongs to the connection to the source, not to the viewer. It is freed only
@@ -17,7 +20,8 @@ A slot is permission to hold one connection open on one source.
   own stream back instead of finding every slot taken.
 - One version of a channel uses one slot, however many people watch it.
 - Someone watching is never cut off to make room for someone else. When every slot is
-  taken, the app says who is watching. Downloads give way at once.
+  taken, the app says who is watching, if they are of the same account; otherwise only that all
+  are taken. Downloads give way at once.
 - A login may also be used in another app, which the server cannot count. If the source
   refuses a stream, another version is tried and that one is set aside for 10 minutes.
 

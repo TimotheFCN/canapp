@@ -10,6 +10,7 @@
 
 use crate::playback::clock::Clock;
 use crate::playback::keyframes::{Beginning, Found, Wanted};
+use crate::sources::reach::Clients;
 use crate::store::now;
 use anyhow::{Context, Result};
 use axum::Router;
@@ -46,6 +47,8 @@ pub type Enough = Box<dyn Fn() -> bool + Send + Sync>;
 
 struct Line {
     address: Address,
+    /// It only reaches the internet.
+    public: bool,
     sent: Sent,
     enough: Enough,
     /// Whether the source refuses to go on.
@@ -189,7 +192,7 @@ const LOST_AFTER: usize = 3;
 #[derive(Clone)]
 struct Shared {
     lines: Lines,
-    http: reqwest::Client,
+    http: Clients,
 }
 
 /// Opens the only connection of the line, once the previous one is closed.
@@ -207,7 +210,7 @@ async fn connect(
             line.lost.store(true, Ordering::Relaxed);
         }
         tokio::time::sleep(wait).await;
-        let mut request = shared.http.get((line.address)());
+        let mut request = shared.http.of(line.public).get((line.address)());
         if let Some(range) = &range {
             request = request.header(header::RANGE, range);
         }
@@ -252,7 +255,7 @@ async fn go_on(
             () = send.closed() => return None,
         }
         let permit = line.connection.clone().acquire_owned().await.expect("never closed");
-        let request = shared.http.get((line.address)()).header(header::RANGE, range.clone()).send();
+        let request = shared.http.of(line.public).get((line.address)()).header(header::RANGE, range.clone()).send();
         let answer = tokio::select! {
             answer = request => answer,
             () = cancelled.cancelled() => return None,
@@ -457,14 +460,15 @@ async fn stream(State(shared): State<Shared>, Path(id): Path<String>, headers: H
 impl Relay {
     /// Listens on this machine only.
     pub async fn start() -> Result<Relay> {
-        let http = reqwest::Client::builder()
-            .user_agent("Canapp")
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(20))
-            // An idle connection would still be counted.
-            .pool_max_idle_per_host(0)
-            .no_gzip()
-            .build()?;
+        let http = Clients::new(|client| {
+            client
+                .user_agent("Canapp")
+                .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(20))
+                // An idle connection would still be counted.
+                .pool_max_idle_per_host(0)
+                .no_gzip()
+        })?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.context("starting the relay")?;
         let address = format!("http://{}", listener.local_addr()?);
         let shared = Shared { lines: Lines::default(), http };
@@ -473,12 +477,12 @@ impl Relay {
         Ok(Relay { address, shared, films: Films::default() })
     }
 
-    /// The local address that stands for `url` until it is closed. `lost` says
+    /// The local address that stands for `address` until it is closed. `public`: it only reaches the internet. `lost` says
     /// whether the source refuses to go on.
     pub fn open(
         &self,
         id: &str,
-        address: Address,
+        (address, public): (Address, bool),
         sent: Sent,
         enough: Enough,
         lost: Arc<AtomicBool>,
@@ -495,6 +499,7 @@ impl Relay {
         });
         let line = Line {
             address,
+            public,
             sent,
             enough,
             lost,

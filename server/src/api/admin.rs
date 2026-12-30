@@ -1,47 +1,16 @@
-//! What only the administrator does: the sources, the metadata service and the
-//! accounts.
+//! What only the administrator does: the metadata service, which is one for
+//! everyone, and the accounts.
 
 use super::{Answer, App, Failure, done};
 use crate::accounts::auth::Password;
-use crate::accounts::{Account, AccountCard, AccountKind, Hashed};
+use crate::accounts::{Account, AccountCard, AccountKind, Hashed, Rights};
 use crate::metadata::{MetadataState, NewMetadata};
-use crate::sources::{NewSource, Source};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use utoipa::ToSchema;
-
-#[utoipa::path(get, path = "/api/sources", responses((status = 200, body = [Source])))]
-pub(super) async fn sources(State(app): State<App>) -> Answer<Vec<Source>> {
-    let mut sources = app.store.read().sources()?;
-    for s in &mut sources {
-        s.refreshing = app.refresher.is_running(&s.name);
-    }
-    Ok(Json(sources))
-}
-
-/// Adds a source or changes its login, and starts reading it.
-#[utoipa::path(post, path = "/api/sources", request_body = NewSource, responses((status = 202)))]
-pub(super) async fn add_source(State(app): State<App>, Json(s): Json<NewSource>) -> Result<StatusCode, Failure> {
-    let name = s.name.trim().to_owned();
-    app.store.write(move |store| store.save_source(&s)).await?;
-    tokio::spawn(async move { app.refresher.refresh(&name).await });
-    Ok(StatusCode::ACCEPTED)
-}
-
-#[utoipa::path(post, path = "/api/sources/{name}/refresh", params(("name" = String, Path)), responses((status = 202)))]
-pub(super) async fn refresh_source(State(app): State<App>, Path(name): Path<String>) -> StatusCode {
-    tokio::spawn(async move { app.refresher.refresh(&name).await });
-    StatusCode::ACCEPTED
-}
-
-#[utoipa::path(delete, path = "/api/sources/{name}", params(("name" = String, Path)), responses((status = 204)))]
-pub(super) async fn remove_source(State(app): State<App>, Path(name): Path<String>) -> Result<StatusCode, Failure> {
-    app.store.write(move |store| store.remove_source(&name)).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
 
 /// Whether posters and descriptions come from the metadata service.
 #[utoipa::path(get, path = "/api/metadata", responses((status = 200, body = MetadataState)))]
@@ -116,4 +85,15 @@ pub(super) async fn reset_account(
 #[utoipa::path(post, path = "/api/accounts/{id}/share", params(("id" = i64, Path)), responses((status = 204), (status = 404)))]
 pub(super) async fn share_account(State(app): State<App>, Path(id): Path<i64>) -> Result<StatusCode, Failure> {
     Ok(done(app.door.share_account(id).await?))
+}
+
+/// Changes what an account may do.
+#[utoipa::path(put, path = "/api/accounts/{id}/rights", params(("id" = i64, Path)), request_body = Rights,
+    responses((status = 204), (status = 404)))]
+pub(super) async fn set_rights(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(rights): Json<Rights>,
+) -> Result<StatusCode, Failure> {
+    Ok(done(app.door.set_rights(id, rights).await?))
 }

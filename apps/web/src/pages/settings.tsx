@@ -34,6 +34,7 @@ import {
   soundChoices,
   useCountryChoices,
 } from '../features/profiles/profile-form'
+import { Subscriptions } from '../features/subscriptions/subscriptions'
 import { useI18n } from '../i18n'
 
 /** The server notes visits once an hour. */
@@ -149,6 +150,7 @@ export function Settings() {
           />
         )}
       </Group>
+      {account.kind !== 'admin' && !profile.child && <Subscriptions />}
       {devices.isError ? (
         <Failed retry={() => void devices.refetch()} />
       ) : (

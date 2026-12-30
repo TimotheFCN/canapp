@@ -201,9 +201,13 @@ impl Store {
         if keep {
             let entry: Option<i64> = self
                 .db
-                .query_row("SELECT entry_id FROM version WHERE title_id = ?1 ORDER BY rank LIMIT 1", [title], |r| {
-                    r.get(0)
-                })
+                .query_row(
+                    "SELECT v.entry_id FROM version v JOIN access a ON a.source_id = v.source_id
+                     WHERE v.title_id = ?1 AND a.account_id = (SELECT account_id FROM profile WHERE id = ?2)
+                     ORDER BY v.rank LIMIT 1",
+                    params![title, profile],
+                    |r| r.get(0),
+                )
                 .optional()?;
             if let Some(entry) = entry {
                 self.db.execute(

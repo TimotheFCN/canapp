@@ -11,7 +11,7 @@ docker compose up -d
 
 The catalogue is upgraded when the new version starts, and cannot go back to an older one:
 [back it up](#backup) first. `latest` is the newest release. To choose when to change, put a
-version in `compose.yaml` instead, such as `ghcr.io/timothefcn/canapp:0.1.0`.
+version in `compose.yaml` instead, such as `ghcr.io/timothefcn/canapp:0.2.0`.
 
 ## Backup
 
@@ -65,6 +65,12 @@ on their way to an iPhone or iPad wait in `/data`; the server always leaves 5 GB
 
 To keep the data in a folder of your choice rather than in a Docker volume, replace `canapp:/data`
 with its path. It must belong to the user 1000: `sudo chown 1000:1000 <folder>`.
+
+## Subscriptions on your own network
+
+Subscriptions that people add for themselves can only be on the internet, so that nobody with an
+account reaches your network through Canapp. Yours can be anywhere. If theirs should too, because you
+trust everyone, set `CANAPP_LOCAL_SOURCES=true`.
 
 ## Command line
 

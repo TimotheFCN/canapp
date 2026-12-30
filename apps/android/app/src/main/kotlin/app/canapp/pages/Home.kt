@@ -105,7 +105,7 @@ private fun Empty() {
     val hint =
         when {
             session.profile.child -> null
-            session.account.kind == AccountKind.Admin -> t(R.string.empty_home_hint)
+            session.account.kind == AccountKind.Admin || session.account.mayAddSources -> t(R.string.empty_home_hint)
             else -> t(R.string.empty_home_others)
         }
     Message(t(R.string.empty_home), hint = hint, icon = R.drawable.sofa)

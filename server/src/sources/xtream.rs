@@ -2,6 +2,7 @@
 
 use crate::catalogue::entry::{Details, Entry, Episode, Kind, Programme, Technical};
 use crate::catalogue::rules::Hdr;
+use crate::sources::reach;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -9,6 +10,7 @@ use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -18,6 +20,9 @@ pub struct Login {
     pub url: String,
     pub username: String,
     pub password: String,
+    /// It only reaches the internet: see `reach`.
+    #[serde(skip)]
+    pub public: bool,
 }
 
 /// What a source says about one film or series when asked.
@@ -187,7 +192,7 @@ fn programme(v: &Value, guide: &str) -> Option<Programme> {
 
 impl Client {
     pub fn new(login: Login) -> Result<Client> {
-        let http = reqwest::Client::builder()
+        let http = reach::builder(login.public)
             .user_agent("Canapp")
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(60))
@@ -290,6 +295,19 @@ impl Client {
 }
 
 impl Login {
+    /// Whether the address is one, and of those that it may reach.
+    pub fn is_allowed(&self) -> bool {
+        let url = reqwest::Url::parse(&self.url).ok().filter(|url| ["http", "https"].contains(&url.scheme()));
+        url.is_some_and(|url| !self.public || reach::may_be_public(&url))
+    }
+
+    /// Names the subscription without giving anything of it away.
+    pub fn subscription(&self) -> String {
+        let place = reqwest::Url::parse(&self.url).map_or_else(|_| self.url.clone(), String::from);
+        let all = [place.trim_end_matches('/'), &self.username, &self.password];
+        BASE64_STANDARD.encode(Sha256::digest(serde_json::to_vec(&all).expect("only texts")))
+    }
+
     /// What a channel showed for some minutes, from a time in Unix seconds that
     /// is a whole minute. Contains the password too.
     pub fn replay(&self, remote_id: &str, from: i64, minutes: i64, zone: &TimeZone) -> Result<String> {

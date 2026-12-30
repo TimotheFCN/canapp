@@ -10,7 +10,8 @@ use canapp::store::{Search, Store, Title};
 use fake_provider::{PASSWORD, Provider, USERNAME, first, second, start};
 
 async fn fetch(provider: Provider) -> anyhow::Result<Vec<Entry>> {
-    let login = Login { url: start(provider).await, username: USERNAME.into(), password: PASSWORD.into() };
+    let login =
+        Login { url: start(provider).await, username: USERNAME.into(), password: PASSWORD.into(), public: false };
     Client::new(login)?.catalogue().await
 }
 
@@ -148,7 +149,7 @@ fn a_channel_of_one_show_is_not_a_general_channel_and_unknown_ones_come_last() {
         programme("une.fr", "Chaîne deux, le débat", 2),
         programme("ouest.de", "Heute", 0),
     ];
-    store.set_guide("first", &guide).unwrap();
+    store.set_guide(1, &guide).unwrap();
     let french = [
         ("CHAÎNE UNE", "general"),
         ("LE GRAND JEU", "nonstop"),
@@ -196,10 +197,16 @@ async fn a_failed_refresh_changes_nothing() {
 
 #[tokio::test]
 async fn a_wrong_password_is_reported_without_showing_it() {
-    let login = Login { url: start(first()).await, username: USERNAME.into(), password: "hunter2".into() };
+    let login =
+        Login { url: start(first()).await, username: USERNAME.into(), password: "hunter2".into(), public: false };
     let error = format!("{:#}", Client::new(login).unwrap().catalogue().await.unwrap_err());
     assert!(error.contains("refused the login"), "{error}");
-    let login = Login { url: "http://127.0.0.1:1".into(), username: USERNAME.into(), password: "hunter2".into() };
+    let login = Login {
+        url: "http://127.0.0.1:1".into(),
+        username: USERNAME.into(),
+        password: "hunter2".into(),
+        public: false,
+    };
     let error = format!("{:#}", Client::new(login).unwrap().catalogue().await.unwrap_err());
     assert!(!error.contains("hunter2"), "{error}");
 }
@@ -208,7 +215,7 @@ async fn a_wrong_password_is_reported_without_showing_it() {
 async fn removing_a_source_removes_only_its_versions() {
     let mut store = both().await;
     let before = find(&store, "metropolis", Kind::Movie)[0].id.clone();
-    store.remove_source("first").unwrap();
+    assert!(store.remove_source(None, 1).unwrap());
     let after = find(&store, "metropolis", Kind::Movie);
     assert_eq!((after[0].id.as_str(), after[0].versions), (before.as_str(), 1));
 }
@@ -225,9 +232,9 @@ fn logins_are_unreadable_without_their_key() {
         password: "secret-word".into(),
         market: None,
         streams: 1,
-        account: None,
+        accounts: None,
     };
-    store.save_source(&source).unwrap();
+    store.save_source(None, None, &source).unwrap();
     store.set_setting("metadata-token", Some("secret-token")).unwrap();
     drop(store);
     for file in std::fs::read_dir(folder.path()).unwrap() {
@@ -237,14 +244,14 @@ fn logins_are_unreadable_without_their_key() {
     }
 
     let store = Store::open(&db, &key, Rules::default()).unwrap();
-    assert_eq!(store.login("Home").unwrap().unwrap().0.password, "secret-word");
+    assert_eq!(store.login(1).unwrap().unwrap().password, "secret-word");
     assert_eq!(store.setting("metadata-token").unwrap().as_deref(), Some("secret-token"));
     let mut other = Store::open(&db, &folder.path().join("b.key"), Rules::default()).unwrap();
-    assert!(other.login("Home").is_err() && other.setting("metadata-token").is_err());
+    assert!(other.login(1).is_err() && other.setting("metadata-token").is_err());
     // The catalogue is still there, and the login can be given again.
-    assert!(other.sources().unwrap()[0].playable);
-    other.save_source(&source).unwrap();
-    assert!(other.login("Home").unwrap().is_some());
+    assert!(other.sources(None).unwrap()[0].playable);
+    other.save_source(None, Some(1), &source).unwrap();
+    assert!(other.login(1).unwrap().is_some());
 }
 
 /// Matching a large catalogue again takes seconds, which nobody should notice.
@@ -295,7 +302,7 @@ async fn an_evening_is_its_long_programmes() {
         programme(135, 60, "Talk"),
         programme(195, 60, "Late film"),
     ];
-    store.set_guide("first", &programmes).unwrap();
+    store.set_guide(1, &programmes).unwrap();
     let evenings = store.evening(channel.market.as_deref().unwrap(), evening).unwrap();
     let titles: Vec<_> = evenings[&channel.id].iter().map(|p| p.title.as_str()).collect();
     assert_eq!(titles, ["Film", "Talk"]);
@@ -315,7 +322,7 @@ async fn a_channel_shows_one_thing_at_a_time() {
             subtitle: None,
             description: None,
         };
-        store.set_guide("first", &programmes.iter().map(of).collect::<Vec<_>>()).unwrap();
+        store.set_guide(1, &programmes.iter().map(of).collect::<Vec<_>>()).unwrap();
         let programmes = store.schedule(&channel.id).unwrap().programmes;
         programmes.into_iter().map(|p| ((p.start - day) / 60, (p.stop - day) / 60, p.title)).collect()
     };
@@ -351,8 +358,8 @@ async fn a_new_guide_keeps_the_past_that_can_be_watched() {
     };
     let guide = |hours: i64, title: &str| [programme(&kept, hours, title), programme(&not_kept, hours, title)];
     let [a, b] = [guide(-24 * 60, "too old"), guide(-20, "yesterday")];
-    store.set_guide("first", &[a, b, guide(5, "cancelled")].concat()).unwrap();
-    store.set_guide("first", &guide(6, "tonight")).unwrap();
+    store.set_guide(1, &[a, b, guide(5, "cancelled")].concat()).unwrap();
+    store.set_guide(1, &guide(6, "tonight")).unwrap();
     let titles =
         |t: &Title| -> Vec<String> { store.schedule(&t.id).unwrap().programmes.into_iter().map(|p| p.title).collect() };
     assert_eq!(titles(&kept), ["yesterday", "tonight"]);

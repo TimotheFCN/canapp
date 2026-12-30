@@ -12,6 +12,7 @@ use crate::playback::ffmpeg::{Start, look_at, whole};
 use crate::playback::relay::SETTLE;
 use crate::playback::tracks::Track;
 use crate::playback::{Loan, Players};
+use crate::sources::reach::Clients;
 use anyhow::{Context, Result, bail};
 use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,7 @@ pub struct Contents {
 }
 
 struct Job {
-    source: String,
+    subscription: String,
     state: DownloadState,
     share: f64,
     size: Option<u64>,
@@ -65,7 +66,7 @@ struct State {
 pub struct Copies {
     store: Shared,
     players: Arc<Players>,
-    http: reqwest::Client,
+    http: Clients,
     folder: PathBuf,
     state: Mutex<State>,
 }
@@ -127,14 +128,15 @@ impl Part {
 impl Copies {
     pub fn new(store: Shared, players: Arc<Players>) -> Result<Arc<Copies>> {
         let folder = store.read().folder_for("downloads")?;
-        let http = reqwest::Client::builder()
-            .user_agent("Canapp")
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(20))
-            // An idle connection would still be counted.
-            .pool_max_idle_per_host(0)
-            .no_gzip()
-            .build()?;
+        let http = Clients::new(|client| {
+            client
+                .user_agent("Canapp")
+                .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(20))
+                // An idle connection would still be counted.
+                .pool_max_idle_per_host(0)
+                .no_gzip()
+        })?;
         let copies = Arc::new(Copies { store, players, http, folder, state: Mutex::default() });
         let weak = Arc::downgrade(&copies);
         tokio::spawn(async move {
@@ -195,7 +197,7 @@ impl Copies {
             state.failures.retain(|key, _| keys.contains(key.as_str()));
             state.jobs.iter().filter(|(key, _)| !keys.contains(key.as_str())).for_each(|(_, job)| job.stop.cancel());
             let fetching = state.jobs.values().filter(|job| job.state == DownloadState::Fetching);
-            fetching.map(|job| job.source.clone()).collect()
+            fetching.map(|job| job.subscription.clone()).collect()
         };
         for folder in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let key = folder.file_name().to_string_lossy().into_owned();
@@ -222,15 +224,15 @@ impl Copies {
                 None
             } else {
                 // Two at a time would only make both come later.
-                if busy.contains(&wanted.origin.source) {
+                if busy.contains(&wanted.origin.subscription) {
                     continue;
                 }
                 let Some(loan) = self.players.lend(&wanted.origin) else { continue };
-                busy.insert(wanted.origin.source.clone());
+                busy.insert(wanted.origin.subscription.clone());
                 Some(loan)
             };
             let job = Job {
-                source: wanted.origin.source.clone(),
+                subscription: wanted.origin.subscription.clone(),
                 state: if whole { DownloadState::Preparing } else { DownloadState::Fetching },
                 share: 0.0,
                 size: None,
@@ -284,7 +286,7 @@ impl Copies {
         let login = origin.login.as_ref().context("the source has no login")?;
         let url = login.stream(origin.kind, &origin.remote_id, origin.extension.as_deref())?;
         let known = Part::find(folder);
-        let mut request = self.http.get(url);
+        let mut request = self.http.of(login.public).get(url);
         if let Some(part) = known.as_ref().filter(|part| part.size.is_some()) {
             request = request.header(header::RANGE, format!("bytes={}-", part.received));
         }
@@ -375,12 +377,13 @@ impl Copies {
     /// Makes what the device gets.
     async fn prepare(&self, wanted: &Wanted, folder: &Path) -> Result<()> {
         let part = Part::find(folder).context("nothing was received")?;
+        let public = wanted.origin.login.as_ref().is_none_or(|login| login.public);
         let made = async {
             let rules = self.store.read().rules.clone();
             let path = part.path.to_str().context("a folder with a strange name")?;
-            let media = look_at(path, Start::Film(0), Duration::from_secs(60), &rules).await?;
+            let media = look_at(path, Start::Film(0), Duration::from_secs(60), &rules, public).await?;
             let unfinished = folder.join("unfinished.mp4");
-            let status = whole(&part.path, &media, &unfinished).status().await.context("starting ffmpeg")?;
+            let status = whole(&part.path, &media, &unfinished, public).status().await.context("starting ffmpeg")?;
             if !status.success() {
                 bail!("ffmpeg stopped: {status}");
             }

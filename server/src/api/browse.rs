@@ -6,6 +6,7 @@ use crate::accounts::auth::Visitor;
 use crate::catalogue::browse::{Channel, Episodes, Group, Home, Page, Schedule, Showing};
 use crate::catalogue::entry::{Kind, Programme};
 use crate::metadata::platforms::Platform;
+use crate::sources::reach::may_be_public;
 use crate::store::{Search, Sort, Title, Viewer};
 use axum::Json;
 use axum::extract::{Extension, Query, State};
@@ -208,9 +209,16 @@ pub(super) async fn picture(
     State(app): State<App>,
     Mine(view, Query(q)): Mine<Query<TitleQuery>>,
 ) -> Result<Response, Failure> {
-    let url = view.read().title(&q.id)?.and_then(|t| t.image).filter(|u| u.starts_with("http"));
+    let (image, public) = {
+        let store = view.read();
+        // It may be a source of this account that says where the picture is.
+        let personal = store.versions(&q.id)?.iter().any(|v| v.personal);
+        (store.title(&q.id)?.and_then(|t| t.image), personal && !store.allows_local_sources())
+    };
+    let url = image.and_then(|u| reqwest::Url::parse(&u).ok()).filter(|u| u.scheme().starts_with("http"));
+    let url = url.filter(|u| !public || may_be_public(u));
     let Some(url) = url else { return Ok(StatusCode::NOT_FOUND.into_response()) };
-    let answer = app.pictures.get(url).send().await.and_then(|r| r.error_for_status());
+    let answer = app.pictures.of(public).get(url).send().await.and_then(|r| r.error_for_status());
     let Ok(answer) = answer else { return Ok(StatusCode::NOT_FOUND.into_response()) };
     let kind = answer.headers().get(header::CONTENT_TYPE).cloned();
     let Some(kind) = kind.filter(|k| k.to_str().is_ok_and(|k| k.starts_with("image/") && !k.contains("svg"))) else {

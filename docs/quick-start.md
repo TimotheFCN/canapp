@@ -33,7 +33,7 @@ away.
 
 In **Settings → Administration → Add subscription**, give the address, username and
 password. **Simultaneous screens** is how many your provider allows: Canapp never opens
-more.
+more. With several accounts, **Available to** can keep it for some of them.
 
 Channels, films and series appear within a minute or so.
 
@@ -48,7 +48,8 @@ A large catalogue takes about half an hour to be described. You can watch meanwh
 ## 5. Bring everyone in
 
 - **People**: in **Accounts**, add an account for each person, or a shared one with a profile
-  for each.
+  for each. Then open an account in the list to limit its screens, or to choose whether it can add
+  its own subscriptions.
 - **Phones**: open the same address, then add the page to the home screen, from the share menu
   on an iPhone or the browser's menu on Android.
 - **Televisions and other devices**: choose **Use a code** on the new device, and type it on
@@ -63,7 +64,7 @@ That's it. Enjoy!
 - **"Update failed" next to the subscription.** Check the address, with `http://` and its port,
   and that the subscription is active. `docker compose logs` says more.
 - **"All your screens are in use".** Someone is watching, here or in another app with the same
-  login. The message says who, if it is here.
+  login. The message says who, if it is someone of your account.
 - **A film does not play in the browser.** Some 4K films are in a format (HEVC) that some
   browsers cannot show. Choose Full HD in **Language and quality**, or use another browser.
 - **You forgot the administrator's password.** This prints a new one:

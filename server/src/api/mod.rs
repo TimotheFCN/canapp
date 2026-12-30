@@ -8,6 +8,7 @@ use crate::catalogue::entry::Kind;
 use crate::downloads::copies::Copies;
 use crate::metadata::Metadata;
 use crate::playback::Players;
+use crate::sources::reach::Clients;
 use crate::sources::refresh::Refresher;
 use crate::store::{Sort, Store, Viewer};
 use axum::Json;
@@ -30,6 +31,7 @@ mod downloads;
 mod playback;
 mod profiles;
 mod sign_in;
+mod sources;
 
 #[derive(Clone)]
 pub struct App {
@@ -38,7 +40,7 @@ pub struct App {
     metadata: Metadata,
     players: Arc<Players>,
     copies: Arc<Copies>,
-    pictures: reqwest::Client,
+    pictures: Clients,
     door: Arc<Door>,
 }
 
@@ -53,7 +55,7 @@ impl App {
             copies: Copies::new(store.clone(), players.clone())?,
             players,
             // Pictures do not compress, and their size must be known.
-            pictures: reqwest::Client::builder().no_gzip().timeout(Duration::from_secs(10)).build()?,
+            pictures: Clients::new(|client| client.no_gzip().timeout(Duration::from_secs(10)))?,
             door: Arc::new(Door::new(store.clone())?),
             store,
         })
@@ -214,11 +216,15 @@ fn inside() -> OpenApiRouter<App> {
         .routes(routes!(sign_in::trust))
         .routes(routes!(sign_in::devices))
         .routes(routes!(sign_in::dismiss))
+        .routes(routes!(sources::sources))
+        .routes(routes!(sources::refresh_source))
         .merge(
             OpenApiRouter::new()
                 .routes(routes!(sign_in::approve))
                 .routes(routes!(sign_in::change_password))
                 .routes(routes!(profiles::set_pin, profiles::remove_pin))
+                .routes(routes!(sources::add_source))
+                .routes(routes!(sources::change_source, sources::remove_source))
                 .route_layer(from_fn(trusted)),
         )
         .merge(administration().route_layer(from_fn(administrator)))
@@ -227,16 +233,13 @@ fn inside() -> OpenApiRouter<App> {
 /// Only for the administrator.
 fn administration() -> OpenApiRouter<App> {
     let changes = OpenApiRouter::new()
-        .routes(routes!(admin::add_source))
-        .routes(routes!(admin::remove_source))
         .routes(routes!(admin::connect_metadata, admin::disconnect_metadata))
         .routes(routes!(admin::add_account))
         .routes(routes!(admin::remove_account))
         .routes(routes!(admin::reset_account))
-        .routes(routes!(admin::share_account));
+        .routes(routes!(admin::share_account))
+        .routes(routes!(admin::set_rights));
     OpenApiRouter::new()
-        .routes(routes!(admin::sources))
-        .routes(routes!(admin::refresh_source))
         .routes(routes!(admin::metadata))
         .routes(routes!(admin::accounts))
         .merge(changes.route_layer(from_fn(trusted)))

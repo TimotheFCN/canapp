@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/accounts/{id}/rights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes what an account may do. */
+        put: operations["set_rights"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/{id}/share": {
         parameters: {
             query?: never;
@@ -612,7 +629,7 @@ export interface paths {
         };
         get: operations["sources"];
         put?: never;
-        /** Adds a source or changes its login, and starts reading it. */
+        /** Adds a source, and starts reading it. */
         post: operations["add_source"];
         delete?: never;
         options?: never;
@@ -620,7 +637,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/{name}": {
+    "/api/sources/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -628,7 +645,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /** Changes a source. With another login, it is read again. */
+        put: operations["change_source"];
         post?: never;
         delete: operations["remove_source"];
         options?: never;
@@ -636,7 +654,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/{name}/refresh": {
+    "/api/sources/{id}/refresh": {
         parameters: {
             query?: never;
             header?: never;
@@ -711,14 +729,22 @@ export interface components {
             /** Format: int64 */
             id: number;
             kind: components["schemas"]["AccountKind"];
+            /** @description Whether it may add sources of its own. */
+            may_add_sources: boolean;
             /** @description Also typed to sign in. */
             name: string;
         };
-        /** @description An account, for the administrator. */
+        /** @description An account, for the administrator. The names of its people stay in it. */
         AccountCard: components["schemas"]["Account"] & {
             devices: number;
-            /** @description Names of its profiles. */
-            people: string[];
+            profiles: number;
+            /**
+             * Format: int32
+             * @description See `Rights`.
+             */
+            screens?: number | null;
+            /** @description How many sources it added. */
+            sources: number;
         };
         /** @enum {string} */
         AccountKind: "admin" | "personal" | "shared";
@@ -937,21 +963,22 @@ export interface components {
         };
         NewSource: {
             /**
-             * Format: int64
-             * @description The only account that may use it; everyone if there is none.
+             * @description The accounts that may use it; everyone if there is none. Only the
+             *     administrator chooses: what others add is for their account.
              */
-            account?: number | null;
+            accounts?: number[] | null;
             /** @description Country of names that do not say. */
             market?: string | null;
             name: string;
-            password: string;
+            password?: string;
             /**
              * Format: int32
              * @description Streams the subscription allows at the same time.
              */
             streams: number;
-            url: string;
-            username: string;
+            /** @description The login. To change something else, all three can be left out. */
+            url?: string;
+            username?: string;
         };
         /** @description What a device has, told to learn what it may keep. */
         OnDevice: {
@@ -1167,6 +1194,17 @@ export interface components {
             title: components["schemas"]["Title"];
             watch: components["schemas"]["Watch"];
         };
+        /** @description What the administrator allows an account. */
+        Rights: {
+            /** @description Its own sources. Those it has already stay. */
+            may_add_sources: boolean;
+            /**
+             * Format: int32
+             * @description How many screens it may use at once with the sources of the
+             *     administrator; as many as they allow if there is none.
+             */
+            screens?: number | null;
+        };
         Row: {
             kind?: components["schemas"]["Kind"] | null;
             theme: components["schemas"]["Theme"];
@@ -1198,12 +1236,11 @@ export interface components {
         Sort: "name" | "recent" | "popular";
         /** @description Never contains the login. */
         Source: {
-            /**
-             * Format: int64
-             * @description The only account that may use it; everyone if there is none.
-             */
-            account?: number | null;
+            /** @description The accounts that may use it; everyone if there is none. */
+            accounts?: number[] | null;
             error?: string | null;
+            /** Format: int64 */
+            id: number;
             market?: string | null;
             name: string;
             /** @description Imported from a file, it can be browsed but not played. */
@@ -1290,7 +1327,7 @@ export interface components {
             market?: string | null;
             multi_audio: boolean;
             name: string;
-            /** @description From a source that is only for this account. */
+            /** @description From a source that this account added. */
             personal?: boolean;
             quality?: components["schemas"]["Quality"] | null;
             quality_from?: components["schemas"]["Evidence"] | null;
@@ -1438,6 +1475,35 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_rights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rights"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2519,6 +2585,82 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This account may not add any */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another one has this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No name, no login, or an address that is not allowed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSource"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another one has this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No name, a part of a login, or an address that is not allowed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     remove_source: {
@@ -2526,13 +2668,25 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                name: string;
+                id: number;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2545,13 +2699,19 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                name: string;
+                id: number;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

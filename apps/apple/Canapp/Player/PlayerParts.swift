@@ -110,6 +110,8 @@ struct Sorry: View {
 
     private var words: (String, String?) {
         switch trouble.why {
+        // Nobody of this account: who else is watching stays unsaid.
+        case .busy(let watching) where watching.isEmpty: (t(.allBusy), t(.unreachableHint))
         case .busy(let watching): (t(.busy), t(.busyBy(watching.formatted(.list(type: .and).locale(t.locale)))))
         case .unreachable: (t(.unreachable), t(.unreachableHint))
         case .unsupported: (t(.unsupported), t(.unsupportedHint))

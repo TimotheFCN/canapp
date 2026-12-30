@@ -55,16 +55,31 @@ pub struct Account {
     /// Also typed to sign in.
     pub name: String,
     pub kind: AccountKind,
+    /// Whether it may add sources of its own.
+    pub may_add_sources: bool,
 }
 
-/// An account, for the administrator.
+/// What the administrator allows an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+pub struct Rights {
+    /// Its own sources. Those it has already stay.
+    pub may_add_sources: bool,
+    /// How many screens it may use at once with the sources of the
+    /// administrator; as many as they allow if there is none.
+    pub screens: Option<u8>,
+}
+
+/// An account, for the administrator. The names of its people stay in it.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct AccountCard {
     #[serde(flatten)]
     pub account: Account,
-    /// Names of its profiles.
-    pub people: Vec<String>,
+    pub profiles: usize,
     pub devices: usize,
+    /// How many sources it added.
+    pub sources: usize,
+    /// See `Rights`.
+    pub screens: Option<u8>,
 }
 
 /// A password that was accepted, ready to be stored.
@@ -106,10 +121,47 @@ impl Hashed {
 }
 
 fn account(r: &Row) -> rusqlite::Result<Account> {
-    Ok(Account { id: r.get("id")?, name: r.get("name")?, kind: r.get("kind")? })
+    Ok(Account {
+        id: r.get("id")?,
+        name: r.get("name")?,
+        kind: r.get("kind")?,
+        may_add_sources: r.get("may_add_sources")?,
+    })
 }
 
 impl Store {
+    /// Every account, without its devices.
+    pub fn account_cards(&self) -> Result<Vec<AccountCard>> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT *, (SELECT count(*) FROM profile WHERE account_id = account.id) AS profiles,
+                 (SELECT count(*) FROM source WHERE account_id = account.id) AS sources
+             FROM account ORDER BY id",
+        )?;
+        let cards = stmt.query_map([], |r| {
+            Ok(AccountCard {
+                account: account(r)?,
+                profiles: r.get("profiles")?,
+                devices: 0,
+                sources: r.get("sources")?,
+                screens: r.get("screens")?,
+            })
+        })?;
+        Ok(cards.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// See `Rights::screens`.
+    pub fn screens_of(&self, account: i64) -> Result<Option<u8>> {
+        let mut stmt = self.db.prepare_cached("SELECT screens FROM account WHERE id = ?1")?;
+        Ok(stmt.query_row([account], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// False if there is no such account. The administrator's has every right.
+    pub fn set_rights(&self, account: i64, rights: Rights) -> Result<bool> {
+        let sql = "UPDATE account SET may_add_sources = ?2, screens = ?3 WHERE id = ?1 AND kind <> 'admin'";
+        let screens = rights.screens.map(|n| n.max(1));
+        Ok(self.db.execute(sql, params![account, rights.may_add_sources, screens])? > 0)
+    }
+
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let mut stmt = self.db.prepare_cached("SELECT * FROM account ORDER BY id")?;
         let accounts = stmt.query_map([], account)?;
@@ -128,16 +180,26 @@ impl Store {
     }
 
     /// Nothing if another account has this name, or if it has no letter.
-    pub fn add_account(&self, name: &str, password: &Hashed, kind: AccountKind) -> Result<Option<Account>> {
+    pub fn add_account(&mut self, name: &str, password: &Hashed, kind: AccountKind) -> Result<Option<Account>> {
         let (name, key) = (name.trim(), key(name));
         if key.is_empty() {
             return Ok(None);
         }
-        let added = self.db.execute(
-            "INSERT INTO account (name, key, password, kind) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (key) DO NOTHING",
-            params![name, key, password.0, kind.as_str()],
-        )?;
-        Ok((added > 0).then(|| Account { id: self.db.last_insert_rowid(), name: name.to_owned(), kind }))
+        let tx = self.db.transaction()?;
+        let added = tx
+            .prepare(
+                "INSERT INTO account (name, key, password, kind) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (key) DO NOTHING RETURNING *",
+            )?
+            .query_row(params![name, key, password.0, kind.as_str()], account)
+            .optional()?;
+        if let Some(Account { id, .. }) = &added {
+            // What was made for those still to come.
+            tx.execute("INSERT INTO access SELECT ?1, source_id FROM access WHERE account_id = 0", [id])?;
+            tx.execute("INSERT INTO sight SELECT ?1, scope FROM sight WHERE account_id = 0", [id])?;
+        }
+        tx.commit()?;
+        Ok(added)
     }
 
     /// False if there is no such account.
@@ -171,6 +233,10 @@ impl Store {
         let had_sources = tx.query_row("SELECT count(*) FROM source WHERE account_id = ?1", [account], |r| r.get(0));
         let had_sources = had_sources.map(|n: i64| n > 0)?;
         let removed = tx.execute("DELETE FROM account WHERE id = ?1 AND kind <> 'admin'", [account])? > 0;
+        if removed {
+            tx.execute("DELETE FROM access WHERE account_id = ?1", [account])?;
+            tx.execute("DELETE FROM sight WHERE account_id = ?1", [account])?;
+        }
         if removed && had_sources {
             rebuild(&tx, &self.rules)?;
         }

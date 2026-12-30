@@ -154,6 +154,23 @@
         }
       }
     },
+    "all_busy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All screens are in use"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tous les écrans sont utilisés"
+          }
+        }
+      }
+    },
     "alphabetical" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1007,13 +1024,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The administrator hasn’t added a TV subscription yet."
+            "value" : "No TV subscription is linked to your account yet."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L’administrateur n’a pas encore ajouté d’abonnement TV."
+            "value" : "Aucun abonnement TV n’est associé à votre compte."
           }
         }
       }

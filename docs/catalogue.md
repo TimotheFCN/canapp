@@ -5,15 +5,21 @@ How entries from many sources become one clean catalogue of titles and channels,
 ## Sources and ownership
 
 A **source** is an Xtream-compatible service: an address, a login, and the number of
-streams it allows. A source is for everyone, or for one account:
+streams it allows.
 
-| For         | Added by          | Usable by                            |
-| ----------- | ----------------- | ------------------------------------ |
-| Everyone    | The administrator | Every account                        |
-| One account | The administrator | That account only, before the others |
+| Added by          | Usable by                                                     |
+| ----------------- | ------------------------------------------------------------- |
+| The administrator | Every account, those to come too, or only the accounts chosen |
+| An account        | That account only. It leaves with it                          |
 
-Only the administrator adds sources: otherwise anyone with an account could make the
-server open any address. A source leaves with the account it is for.
+- Accounts may add their own sources, unless the administrator turns that off for one.
+  What such an account added before stays, until it removes it.
+- What an account adds only reaches public addresses, checked again each time a name
+  is looked up, and no file that names other addresses is opened: otherwise anyone with an
+  account could make the server open what is next to it.
+  [`--local-sources`](self-hosting.md#subscriptions-on-your-own-network) lifts this.
+- Nobody hears of the sources of others. The administrator only sees how many an account
+  added. Two accounts can use the same name.
 
 What someone may see is decided in one place. The connection that reads the database
 knows who asks, and the names `title` and `version` stand there for what this person
@@ -22,10 +28,12 @@ profile what is not for children.
 
 ## Catalogue
 
-- Title information (poster, description, cast) is stored once and shared.
+- What the metadata service says of a title is stored once and shared.
 - Availability is stored per source. A person sees a title or channel only if
-  a source of their account, or one for everyone, has it.
-- Versions from every usable source are merged under one title.
+  a source they may use has it.
+- Versions from every usable source are merged under one title. Its name, picture,
+  description and number of versions come from these only: people who may use different
+  sources can see the same title differently, so it is kept once for each set of sources.
 - Progress and favourites belong to the profile and the title, not to the source.
   Changing subscription does not lose them.
 
@@ -112,8 +120,8 @@ them as adult. A title it does not know stays visible.
 
 ## The metadata service
 
-- The admin gives their own TMDB key and the language of titles. Without one, what
-  the sources say is shown.
+- The admin gives their own TMDB key and the language of titles. It serves the whole
+  server, the sources that accounts add included. Without one, what the sources say is shown.
 - What someone opens is asked at once. The rest follows in the background: what
   people watch first, then the newest titles, at half of the speed allowed.
 - An answer is shown at once. Matching everything again takes seconds, so it happens
@@ -141,7 +149,8 @@ and each person sees the part they may use.
 - Text, posters and cast come from the metadata service, so sources cannot
   conflict on them. Source data is only used when nothing else exists.
 - Which version plays: one in the person's language, that did not fail in the last 10
-  minutes, from a source of their own first, then the best picture for the screen. A
+  minutes, from a source of their own first, then from one for some accounts only, then
+  the best picture for the screen. A
   source without a free stream is passed over.
 - Series are merged per episode, so one source can fill gaps in another.
 - A channel has one guide. Going back in time belongs to a source: the one that has
@@ -166,6 +175,5 @@ Channels such as "LIVE 1" or "EVENTS 3" carry something only during an event.
 
 - Credentials are encrypted at rest, never returned by the API, never logged. The
   key is in its own file, so that a copy of the database alone reveals nothing.
-- The administrator adds the personal sources too, sees whether they work, and can
-  remove them, but the app does not show their login again. Someone with full access to
+- The app never shows a login again, not even to who gave it. Someone with full access to
   the machine could still recover it.

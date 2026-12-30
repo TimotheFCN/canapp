@@ -401,13 +401,14 @@ impl Store {
             params![kind.as_str(), tmdb, language, now(), known.map(serde_json::to_string).transpose()?],
         )?;
         let id = identify::Identity::Tmdb(kind, tmdb).to_string();
-        if let Some(known) = known
-            && let Some((rowid, mut shown)) = Shown::load(&tx, &id)?
-            // A wrong ID must not rename the title.
-            && identify::is_about(known, &text::key(&shown.name), shown.year)
-        {
-            shown.learn(known);
-            shown.save(&tx, rowid, known.titles.iter().map(|t| text::key(t)))?;
+        if let Some(known) = known {
+            for (rowid, mut shown) in Shown::load(&tx, &id)? {
+                // A wrong ID must not rename the title.
+                if identify::is_about(known, &text::key(&shown.name), shown.year) {
+                    shown.learn(known);
+                    shown.save(&tx, rowid, known.titles.iter().map(|t| text::key(t)))?;
+                }
+            }
         }
         tx.commit()?;
         Ok(())
