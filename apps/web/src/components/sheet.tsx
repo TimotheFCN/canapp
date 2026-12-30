@@ -87,8 +87,12 @@ export function Sheet({
       className={from ? 'sheet menu' : 'sheet'}
       style={{ ...place, '--wide': wide, '--lines': lines }}
       aria-label={title}
-      onClose={close}
+      // React also hands over these events of a menu opened from this sheet.
+      onClose={(e) => {
+        if (e.target === dialog.current) close()
+      }}
       onCancel={(e) => {
+        if (e.target !== dialog.current) return
         e.preventDefault()
         leave()
       }}
